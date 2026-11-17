@@ -1,0 +1,567 @@
+Daymark
+
+## Project Specification and Planning Brief
+
+**Status:** Planning draft  
+**Product type:** Local-first habit, mood, and journaling application  
+**Initial platform:** Offline-capable browser application  
+**Future option:** Installable desktop application
+
+---
+
+## 1. Executive summary
+
+Daymark is a private personal application that combines habit tracking, hourly mood logging, mood trends, and daily journaling in one calm interface.
+
+The primary experience is a monthly habit grid. Habits appear as rows and every day in the selected month appears as a column. Users can tick binary habits or enter quantities for measurable habits. The application calculates the percentage of active habits completed each day and displays it as a line chart.
+
+The selected date also controls the mood and journal sections. Users can record optional mood scores from 1 to 10 at any hour, view daily and weekly averages, navigate through historical dates, and write a private journal entry for each day.
+
+The application should be local-first and privacy-focused. It should not require an account, hosted backend, telemetry, advertising, or cloud storage. Personal data should remain on the user’s machine unless the user explicitly exports it.
+
+This document defines the product, the initial technical direction, the first-release scope, and decisions to resolve during planning.
+
+---
+
+## 2. Product vision
+
+Daymark should help a person answer four questions:
+
+1. What did I intend to do today?
+2. Which habits did I complete?
+3. How did I feel throughout the day?
+4. What do I want to remember about the day?
+
+The product should support incomplete data rather than making the user feel they have failed for not filling every field. A user may track one habit, ten habits, one mood score, or a full day of information.
+
+The app should present trends as aids to reflection, not as medical conclusions or claims of causation.
+
+---
+
+## 3. Goals and non-goals
+
+### Primary goals
+
+- Provide a simple monthly habit-tracking grid.
+- Support unlimited user-defined habits.
+- Support binary habits and numeric target habits.
+- Calculate and display daily habit-completion percentages.
+- Allow optional hourly mood scores from 1 to 10.
+- Calculate daily, weekly, and monthly mood trends.
+- Allow one journal entry for every calendar date.
+- Make date and history navigation obvious.
+- Keep personal data on the user’s local machine.
+- Provide reliable export and restore tools.
+- Work on desktop and mobile screen sizes.
+- Be keyboard and screen-reader accessible.
+- Remain understandable for open-source contributors.
+
+### Non-goals for the first release
+
+- Accounts, profiles, or cloud sync.
+- A server-side database.
+- Social features, public sharing, or leaderboards.
+- AI-generated mental-health advice.
+- Medical diagnosis or treatment.
+- Automatic calendar integration.
+- Backend-dependent notifications.
+- Complex gamification.
+- Multi-user collaboration.
+- A native mobile app.
+
+---
+
+## 4. Target users
+
+The primary user is a person who wants a private and flexible way to track routines, observe mood patterns, and write daily reflections.
+
+Secondary users include privacy-conscious people, open-source contributors, and people who want a lightweight alternative to large productivity platforms.
+
+Assume that users may be beginners, may use the app inconsistently, may not understand browser storage, and may use desktop or mobile devices.
+
+---
+
+## 5. Product principles
+
+### Private by default
+
+The application should not send personal data anywhere. Network activity should not be required for normal use.
+
+### Local-first
+
+The application should continue to work offline. Personal records should be stored locally in the browser for the initial version.
+
+### Optional, not demanding
+
+Mood and journal records are optional. Missing information remains missing rather than being treated as a negative score.
+
+### Clear over clever
+
+Use familiar words, visible states, and obvious controls. Avoid hidden gestures and unnecessary configuration.
+
+### Honest insights
+
+The application may identify associations but must not present correlation as causation or make medical claims.
+
+### Exportable data
+
+The user must be able to take their data out of the application.
+
+---
+
+## 6. Local storage decision
+
+### Initial decision
+
+Use browser IndexedDB through a small wrapper such as Dexie.
+
+### Why IndexedDB instead of a live CSV file
+
+CSV is excellent for exporting rows and columns. It is not a good primary storage format for this product because Daymark has several related record types:
+
+- Habit definitions.
+- Daily entries for each habit.
+- Hourly mood entries.
+- Mood tags and notes.
+- Journal text containing commas and line breaks.
+- Application preferences.
+
+A browser cannot generally open, read, update, and silently save an arbitrary local CSV every time a web app opens. File access requires explicit permissions and differs between browsers. A CSV workflow would make every checkbox update fragile and would require the user to select or approve files repeatedly.
+
+IndexedDB keeps records on the user’s computer while allowing the app to save each change immediately. The user does not have to select a spreadsheet after every click.
+
+### Backup strategy
+
+Provide:
+
+- A full JSON backup and restore feature.
+- Separate CSV exports for habits, habit entries, mood entries, and journals.
+- Clear privacy text explaining that browser cleanup or device failure can remove local data.
+
+### Future desktop option
+
+If a visible database file is required later, wrap the application as a desktop app using a tool such as Tauri. That is a later platform decision, not a first-release requirement.
+
+---
+
+## 7. Technical direction
+
+This is a recommended starting point rather than an irreversible commitment.
+
+- **UI:** React with TypeScript.
+- **Build tool:** Vite.
+- **Styling:** One consistent approach using plain CSS, CSS modules, or Tailwind.
+- **Local database:** IndexedDB through Dexie or an equivalent wrapper.
+- **Charts:** Recharts or another accessible chart library.
+- **Dates:** date-fns or equivalent local-calendar utilities.
+- **Tests:** Vitest plus React Testing Library, or equivalent.
+- **Offline packaging:** PWA first; desktop wrapper later if needed.
+
+### Node.js explanation
+
+Node.js is a local development tool. It installs project libraries, runs the local development server, runs tests, and creates the production build. It does not mean that personal records are uploaded or stored on a remote server. Users of a finished application should not need to understand Node.js.
+
+### Suggested repository layout
+
+```text
+habittracker/
+├── docs/
+├── public/
+├── scripts/
+├── src/
+│   ├── data/
+│   ├── features/
+│   │   ├── habits/
+│   │   ├── mood/
+│   │   ├── journal/
+│   │   └── settings/
+│   ├── utils/
+│   ├── App.tsx
+│   ├── main.tsx
+│   ├── styles.css
+│   └── types.ts
+├── .gitignore
+├── index.html
+├── package.json
+├── README.md
+├── tsconfig.json
+└── vite.config.ts
+```
+
+Feature-specific files should stay near the feature they implement. Shared date, database, and type logic should not be duplicated inside screens.
+
+---
+
+## 8. Functional specification
+
+### 8.1 Application shell
+
+The main screen should include the app name, selected date/month controls, previous/next navigation, a Today action, habit, mood, and journal sections, and access to settings and backup. Theme support is optional but should be stored locally if included.
+
+### 8.2 Habit management
+
+Each habit has a unique ID, name, type, optional numeric target, optional category, optional colour, display order, creation date, and optional archived date.
+
+Required actions:
+
+- Add, edit, archive, restore, and reorder habits.
+- View active and archived habits.
+
+Validation:
+
+- Name is required.
+- Numeric targets must be greater than zero.
+- Archived habits do not count in future completion percentages.
+- Historical records remain available after archiving.
+
+### 8.3 Monthly habit grid
+
+- Habits are rows.
+- Every date in the selected month is a column.
+- Boolean habits use accessible checkboxes.
+- Numeric habits use compact number inputs.
+- The habit-name column remains visible during horizontal scrolling.
+- Today is visually distinct.
+- Changes save immediately.
+- Months with 28, 29, 30, and 31 days must work correctly.
+- Dates use local calendar logic, not UTC strings that can shift around midnight.
+
+### 8.4 Completion calculation
+
+```text
+completion percentage = completed active habits / active habits × 100
+```
+
+A boolean habit is complete when checked. A numeric habit is complete when its value reaches its target. Archived habits are excluded. With no active habits, show “No active habits” rather than 0%.
+
+The app should also report completed count, active count, daily percentage, monthly average, and per-habit monthly percentage.
+
+### 8.5 Completion chart
+
+Place a responsive line chart below the grid. Plot one value for each day of the selected month. Tooltips should show date, completed count, total count, and percentage. The chart updates immediately after an entry changes and has a clear empty state.
+
+### 8.6 Hourly mood logging
+
+Each mood entry contains a local date, hour 0–23, score 1–10, optional tags, optional note, and update time.
+
+Show 24 hourly slots or a compact equivalent. Any slot may remain empty. Users can edit and clear entries. Suggested tags are energy, stress, sleep, work, social, exercise, and health.
+
+The daily average is:
+
+```text
+sum of entered hourly scores / number of entered hourly scores
+```
+
+Empty hours are not zeros. Show the number of check-ins used.
+
+### 8.7 Mood trends
+
+Daily view plots hour against mood score. Weekly view plots a daily average for seven dates. Monthly view plots daily averages across the selected month. Missing dates are gaps, not zeros. Weekly averages use only days with data.
+
+Navigation should include previous day, next day, Today, a date slider or equivalent, and daily/weekly/monthly view switching.
+
+### 8.8 Journaling
+
+Provide one journal entry per local calendar date, a large editor, automatic saving after a short pause, visible save/error status, optional prompts, history of dates containing entries, and local full-text search. Changing dates must not discard already saved content.
+
+Suggested prompts:
+
+- What went well?
+- What was difficult?
+- What did I learn?
+- What matters tomorrow?
+
+### 8.9 Insights
+
+Potential insights include current and best streaks, monthly completion by habit, most consistent habit, average mood by weekday, and mood on days when a selected habit was completed versus not completed.
+
+Require enough data before comparisons. Use wording such as “mood was higher on days when” rather than “the habit caused.” Show “Not enough data yet” when appropriate.
+
+### 8.10 Backup, restore, and export
+
+JSON backups should contain habits, habit entries, mood entries, journal entries, settings, a format version, and an export timestamp.
+
+Restore should validate structure, clearly explain replacement versus merge behaviour, request confirmation, and report errors in plain language.
+
+CSV exports should be provided separately for habit definitions, habit entries, mood entries, and journal entries. CSV escaping must preserve commas, quotes, and line breaks.
+
+Clearing all data should require a confirmation dialog and the user typing `DELETE`.
+
+---
+
+## 9. Data model
+
+The implementation may change, but these conceptual records should remain stable.
+
+### Habit
+
+```text
+id: string
+name: string
+type: "boolean" | "numeric"
+target?: number
+category?: string
+colour?: string
+sortOrder: number
+createdAt: string
+archivedAt?: string
+```
+
+### Habit entry
+
+```text
+id: string
+habitId: string
+date: string              // YYYY-MM-DD local date
+completed?: boolean
+value?: number
+note?: string
+updatedAt: string
+```
+
+### Mood entry
+
+```text
+id: string
+date: string              // YYYY-MM-DD local date
+hour: number              // 0 through 23
+score: number             // 1 through 10
+tags: string[]
+note?: string
+updatedAt: string
+```
+
+### Journal entry
+
+```text
+id: string
+date: string              // one record per date
+content: string
+updatedAt: string
+```
+
+### Settings
+
+```text
+key: string
+value: unknown
+```
+
+Potential settings include theme, last selected date, preferred mood view, and prompt expansion.
+
+Data integrity rules:
+
+- Use `YYYY-MM-DD` local dates.
+- Calculate dates with local calendar logic.
+- Validate mood scores from 1 through 10.
+- Validate numeric habit values as finite numbers.
+- Preserve journal Unicode and line breaks.
+- Include a backup version number.
+
+---
+
+## 10. Interface and accessibility
+
+Recommended page order:
+
+1. Header and selected date/month navigation.
+2. Habit management.
+3. Monthly habit grid.
+4. Daily completion chart.
+5. Mood check-ins.
+6. Mood trends.
+7. Journal.
+8. Insights.
+9. Settings, privacy, and backup.
+
+Every major section needs a useful empty state, such as “Add your first habit to begin tracking” or “No mood check-ins for this day yet.”
+
+Accessibility requirements:
+
+- Semantic headings.
+- Labels for every form control.
+- Keyboard navigation.
+- Visible focus states.
+- No state communicated by colour alone.
+- Adequate contrast in light and dark themes.
+- Text summaries for charts.
+- Reduced-motion support.
+
+Responsive requirements:
+
+- Desktop layout should make the grid the main focus.
+- Mobile layout should permit horizontal grid scrolling.
+- Controls should be easy to tap.
+- No hover-only critical actions.
+
+---
+
+## 11. Privacy and security
+
+- No analytics or telemetry by default.
+- No remote logging of personal records.
+- No advertising scripts.
+- No account requirement.
+- No hidden network requests for normal use.
+- Document exactly where data is stored.
+- Explain browser-storage limitations.
+- Make backup export easy to find.
+- Warn users before destructive actions.
+- Avoid collecting unnecessary identifiers.
+
+Local browser storage is not the same as encryption. Do not claim that IndexedDB is encrypted unless encryption is actually implemented and reviewed. If stronger protection is needed later, consider encrypted exports or encrypted desktop storage.
+
+---
+
+## 12. Roadmap
+
+### Phase 1: Workspace and shell
+
+- Create repository structure.
+- Create planned empty files.
+- Install development tools.
+- Display a basic Daymark screen.
+- Confirm local development works.
+
+### Phase 2: Local data foundation
+
+- Define types.
+- Create IndexedDB database.
+- Add database access functions.
+- Add local date helpers.
+- Confirm a test record survives refresh.
+
+### Phase 3: Habits
+
+- Add, edit, archive, restore, and reorder habits.
+- Build monthly grid.
+- Save boolean and numeric entries.
+- Handle calendar boundaries.
+
+### Phase 4: Habit chart
+
+- Add completion calculations.
+- Add chart and tooltips.
+- Add monthly summaries.
+- Test empty and partial data.
+
+### Phase 5: Mood
+
+- Add hourly entries, tags, notes, and daily average.
+- Add daily, weekly, and monthly views.
+- Add date slider and navigation.
+
+### Phase 6: Journal
+
+- Add date-based entries and autosave.
+- Add prompts, history, and local search.
+
+### Phase 7: Backup and privacy
+
+- Add JSON backup and import validation.
+- Add CSV exports.
+- Add clear-data confirmation.
+- Write privacy documentation.
+
+### Phase 8: Quality and release
+
+- Add automated tests.
+- Improve mobile and keyboard behaviour.
+- Add accessible chart summaries.
+- Add offline/PWA support if appropriate.
+- Write README and contribution documentation.
+
+---
+
+## 13. Testing strategy
+
+### Unit tests
+
+Test month lengths, leap years, local dates, habit completion, numeric targets, daily mood averages, weekly averages with missing days, streaks, backup validation, and CSV escaping.
+
+### Component tests
+
+Test adding a habit, changing and persisting a checkbox, validating numeric input, archiving, editing and clearing mood entries, journal save states, and backup/clear confirmations.
+
+### Manual checks
+
+- Desktop width.
+- Narrow mobile width.
+- No habits.
+- Many habits.
+- Months with 28, 29, 30, and 31 days.
+- Refresh and reopen.
+- Export and restore.
+- Keyboard-only core workflow.
+
+---
+
+## 14. Release requirements
+
+Before the first release:
+
+- The app builds successfully.
+- Core calculations have automated tests.
+- Data survives refresh.
+- Export and restore have been tested.
+- Clear-data behaviour is confirmed.
+- No personal data is sent remotely.
+- README explains setup and privacy.
+- Mobile layout is usable.
+- Keyboard navigation works for the core workflow.
+- License is selected and included.
+
+MIT is a reasonable initial license, subject to confirming that it matches the project’s goals and dependency licenses.
+
+---
+
+## 15. Open planning decisions
+
+1. Should the first release be browser-only, or should desktop packaging be included?
+2. Should numeric habits allow decimals?
+3. Should habits support weekly schedules?
+4. Should skipped days differ from incomplete days?
+5. Should completion percentages include only habits scheduled for that day?
+6. Should mood scores allow half-points?
+7. Which mood tags should be included by default?
+8. Should journal entries support Markdown?
+9. Should imports replace existing data or merge with it?
+10. Should exported backups be encryptable?
+11. Should there be a separate single-day dashboard?
+12. Should reminders be included?
+13. Should multiple local profiles be supported?
+14. How much data is required before showing correlations?
+15. What name, visual identity, and colour system should the project use?
+
+---
+
+## 16. Definition of done for the first usable version
+
+A new user can:
+
+1. Open the app without creating an account.
+2. Add a boolean and a numeric habit.
+3. See every day in the current month.
+4. Record both habit types.
+5. See daily completion percentages update.
+6. Record hourly mood scores.
+7. See a correct daily mood average.
+8. Navigate to another date and view weekly mood information.
+9. Write and retrieve a journal entry.
+10. Refresh without losing records.
+11. Export a backup.
+12. Understand that data is stored locally.
+
+---
+
+## 17. Project brief summary
+
+**Product:** Daymark  
+**Type:** Local-first personal habit, mood, and journaling app  
+**Initial platform:** Offline-capable browser application  
+**Storage:** Browser IndexedDB with JSON backup and CSV export  
+**Primary view:** Monthly habit grid  
+**Core metrics:** Daily habit completion, daily mood average, weekly mood average, and streaks  
+**Privacy position:** No account, server, cloud sync, telemetry, or advertising  
+**First-release focus:** Reliable local tracking, clear navigation, useful summaries, exportability, and accessibility  
+**Future direction:** Optional installable desktop version using the same product model
