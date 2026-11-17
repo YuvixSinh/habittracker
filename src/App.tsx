@@ -1,0 +1,1 @@
+// Root application shell: Codex will implement routes and layout here.
