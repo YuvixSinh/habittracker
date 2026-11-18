@@ -22,7 +22,7 @@ import type { Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry } from "./t
 
 type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
 type Theme = "dark" | "light" | "system";
-const emptyInput: HabitInput = { name: "", target: null, unit: null, color: "#EFB366" };
+const emptyInput: HabitInput = { name: "", target: null, unit: null, color: "#89A9CC" };
 const HOURS = [
   "00",
   "01",

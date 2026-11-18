@@ -49,6 +49,8 @@
 - Monthly summaries show active habits, completed entries, and completion percentage. A local SVG line chart shows recorded daily completion, and each habit has a compact progress summary.
 - The selected month's date range and daily values use local calendar dates. Future dates are excluded from current-month progress, and unlogged days remain blank.
 - The navigation rail can collapse. The dark theme uses a near-black canvas and the rail now shares that canvas color; light and system themes remain available.
+- The dashboard uses a full-width monthly grid with the completion trend placed directly below it. The Add habit action is prominent beside month navigation.
+- The visual system uses a restrained blue-slate palette, a Windows-local Segoe UI font stack, fewer decorative separators, and larger supporting text. Existing saved habit colors are preserved; new habits use the updated slate-blue default.
 - Automated JavaScript and Rust checks pass. Native-window checks confirmed the dashboard, month navigation, date-to-detail navigation, existing mood/journal data, restart persistence, and backup export/restore smoke test. See [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md) for exact results.
 
 ## Not implemented in this MVP
