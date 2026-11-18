@@ -1,51 +1,60 @@
 # Agent handoff
 
-## Current status
+## Current phase and status
 
-Phase 2, simplified MVP habits and local SQLite, is implemented and validated. Phase 1 was accepted previously; a separate audit during this turn also corrected Vite's explicit development port. Do not start mood or journal work under this task.
+Phase 3 — optional hourly mood and energy tracking. Implementation is underway but **not complete**. Do not begin journaling or any later phase. The remaining gate is to diagnose the native dev server/port issue, manually verify all five mood flows in the Daymark window, rerun checks after any fixes, and update docs.
 
-## Files changed
+Phase 1 and Phase 2 were accepted by the user. Two requested audits ran in this turn: Phase 1/2 regression review found no actionable regression; visual review found the existing theme and shell coherent and recommended the compact mood grid be stacked responsively (implemented below). A third agent updated the beginner README.
 
-- `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`: added and locked local SQLite, serialization, date, error, and identifier dependencies.
-- `src-tauri/migrations/001_initial.sql`: created `habits`, `habit_entries`, and `schema_migrations`; includes foreign key cascade, validation checks, indexes, and unique `(habit_id, date)`.
-- `src-tauri/src/database/{connection.rs,migrations.rs,mod.rs}`: local app-data database path, foreign keys, WAL, and idempotent schema migration.
-- `src-tauri/src/models/mod.rs`, `src-tauri/src/error.rs`, `src-tauri/src/commands/{mod.rs,habits.rs}`, `src-tauri/src/lib.rs`: typed payloads/errors, narrow parameterized habit commands, validation, and startup registration.
-- `src/api/habits.ts`, `src/types/models.ts`: frontend validation and the single typed Tauri invocation wrapper.
-- `src/domain/dates.ts`, `src/domain/habitCompletion.ts`, `src/test/habit-domain.test.ts`: local date formatting and completion calculations/tests.
-- `src/App.tsx`, `src/styles/globals.css`: Today dashboard, completion percentage, date navigation, checkbox/numeric logging, habit create/edit/delete view, and form styles.
-- `vite.config.ts`: explicit `127.0.0.1:5173` host/port with `strictPort`; Phase 1 audit fix.
-- `README.md`, `docs/implementation-status.md`: updated MVP scope, setup, local database location, and validation instructions.
+## Files changed so far
 
-## Validation actually run
+- `src-tauri/migrations/002_mood_entries.sql`: only new table for Phase 3; date/hour unique key and CHECK constraints.
+- `src-tauri/src/database/migrations.rs`: applies migration v2 transactionally after v1.
+- `src-tauri/src/models/mod.rs`: typed mood entry and input models.
+- `src-tauri/src/commands/mood.rs`, `commands/mod.rs`, `src-tauri/src/lib.rs`: narrow list/upsert/delete commands and registration. SQL statements are parameterized.
+- `src-tauri/src/commands/habits.rs`: updated migration idempotency test expectation from schema version 1 to 2.
+- `src/types/models.ts`, `src/api/mood.ts`: typed mood data and input/date/score/hour/note validation in the frontend wrapper.
+- `src/domain/dates.ts`: local date/hour helper.
+- `src/domain/mood.ts`: averages based only on logged entries; empty averages are `null`.
+- `src/test/habit-domain.test.ts`: added average, empty-day, score-range, and local date/hour boundary tests.
+- `src/App.tsx`, `src/styles/globals.css`: hourly 00–23 card, per-hour compact editor, save/edit/clear, local averages, and mobile six-column layout.
+- `README.md`: beginner setup/download/run guide; updated by the README agent for Phase 3 current functionality.
 
-In the repository root:
+## Checks actually run
 
-- `npm.cmd run check` — PASS (Biome and TypeScript).
-- `npm.cmd test` — PASS (2 test files, 5 tests).
+These were run after the mood implementation edits:
+
+- `npm.cmd run check` — PASS (Biome, TypeScript).
+- `npm.cmd test` — PASS (2 files, 9 tests).
 - `npm.cmd run build` — PASS (TypeScript and Vite production build).
-
-In `src-tauri`, from a Visual Studio Developer Command Prompt with Cargo on PATH:
-
-- `cargo fmt` — PASS; formatted the new Rust code.
-- `cargo fmt --check` — PASS.
-- `cargo test` — PASS (2 Rust tests: migration is repeatable; duplicate habit/date entries are rejected).
+- In Visual Studio Developer Command Prompt, from `src-tauri`: `cargo fmt` — PASS.
+- `cargo fmt --check` — PASS as part of the same chained validation run.
+- `cargo test` — PASS (4 Rust tests, including mood migration/unique date-hour and upsert replacement).
 - `cargo check` — PASS.
 
-Native-window verification:
+## Native verification and exact blocker
 
-- `npm.cmd run tauri dev` — PASS; Vite served at `http://127.0.0.1:5173` and the Daymark window opened.
-- Manually created `Read 10 pages`, checked it, restarted Daymark, and confirmed the habit remained checked and the dashboard showed `1 of 1` / `100%`.
-- Created numeric habit `Drink water`, target `8`, unit `glasses`; logging `8` made it complete and changed the dashboard from `1 of 2` / `50%` to `2 of 2` / `100%`.
-- Opened the Habits view and confirmed both habits and Edit/Delete controls were visible.
+Phase 3's required native checks have **not** been run. On the latest attempt, `npm.cmd run tauri dev` output Vite as ready at `http://127.0.0.1:5173/`, then Tauri repeatedly warned it was waiting for the frontend server. A separate `curl.exe --fail --silent --show-error http://127.0.0.1:5173/` returned:
 
-The database is stored at `%APPDATA%\app.daymark.local\daymark.sqlite3`. A first launch attempt was denied permission to create the app data directory; access to the specific local app-data parent was granted for this run, and startup then succeeded. No unresolved blocker remains for the Phase 2 requirements.
-
-## Next command
-
-To run the app again from the repository root in a Visual Studio Developer Command Prompt:
-
-```powershell
-npm.cmd run tauri dev
+```text
+curl: (7) Failed to connect to 127.0.0.1 port 5173 after 0 ms: Could not connect to server
 ```
 
-Phase 2 is complete; wait for the owner to define any subsequent feature scope before implementing another phase.
+A hidden independent `npm.cmd run dev` attempt logged:
+
+```text
+Error when starting dev server:
+Error: Port 5173 is already in use
+```
+
+Yet `Get-NetTCPConnection -LocalPort 5173 -State Listen` returned no listener. Diagnose this contradictory port state before proceeding. Do not weaken `strictPort`; preserve Vite `127.0.0.1:5173` and matching Tauri `devUrl`.
+
+## Exact next task and command
+
+First locate what holds/reserves port 5173 and reconcile the Vite error with the failed curl. Start with this exact PowerShell command from the repo root:
+
+```powershell
+Get-NetTCPConnection -LocalPort 5173 -ErrorAction SilentlyContinue | Format-List *; netstat -ano | Select-String ':5173'; Get-Process node -ErrorAction SilentlyContinue | Select-Object Id,Path
+```
+
+Then restore a working native window and manually verify: (1) save entries for two different hours, (2) confirm averages use logged entries only, (3) edit one and observe averages change, (4) restart and confirm entries persist, (5) clear an entry and confirm the grid and averages update. Finally rerun `npm.cmd run check`, `npm.cmd test`, `npm.cmd run build`, and in Visual Studio Developer Command Prompt from `src-tauri`, `cargo fmt --check`, `cargo test`, and `cargo check`; document exact results.

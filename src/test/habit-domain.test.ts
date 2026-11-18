@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { formatLocalDate } from "../domain/dates";
+import { validateMoodInput } from "../api/mood";
+import { formatLocalDate, localDateAndHour } from "../domain/dates";
 import { completionSummary, isHabitComplete } from "../domain/habitCompletion";
+import { moodAverages } from "../domain/mood";
 
 describe("local date formatting", () => {
   it("formats the local calendar date as YYYY-MM-DD", () => {
@@ -26,5 +28,31 @@ describe("habit completion", () => {
   it("uses the target for numeric completion", () => {
     expect(isHabitComplete({ target: 5, completed: true, value: 4 })).toBe(false);
     expect(isHabitComplete({ target: 5, completed: false, value: 5 })).toBe(true);
+  });
+});
+
+describe("mood averages and validation", () => {
+  it("averages logged mood and energy only", () => {
+    expect(
+      moodAverages([
+        { mood: 4, energy: 6 },
+        { mood: 8, energy: 2 },
+      ]),
+    ).toEqual({ mood: 6, energy: 4 });
+  });
+  it("returns no average for an empty day", () => {
+    expect(moodAverages([])).toEqual({ mood: null, energy: null });
+  });
+  it("rejects mood and energy outside 1 through 10", () => {
+    const base = { date: "2026-11-18", hour: 9, mood: 5, energy: 5, note: null };
+    expect(() => validateMoodInput({ ...base, mood: 0 })).toThrow();
+    expect(() => validateMoodInput({ ...base, energy: 11 })).toThrow();
+  });
+  it("uses local date and hour at midnight boundaries", () => {
+    expect(localDateAndHour(new Date(2026, 10, 18, 23, 59))).toEqual({
+      date: "2026-11-18",
+      hour: 23,
+    });
+    expect(localDateAndHour(new Date(2026, 10, 19, 0, 0))).toEqual({ date: "2026-11-19", hour: 0 });
   });
 });

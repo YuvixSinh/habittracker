@@ -1,13 +1,41 @@
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Settings, SunMoon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { habitsApi } from "./api/habits";
+import { type MoodInput, moodApi } from "./api/mood";
 import { formatLocalDate } from "./domain/dates";
 import { completionSummary, isHabitComplete } from "./domain/habitCompletion";
-import type { Habit, HabitEntry, HabitInput } from "./types/models";
+import { moodAverages } from "./domain/mood";
+import type { Habit, HabitEntry, HabitInput, MoodEntry } from "./types/models";
 
 type Page = "today" | "habits" | "settings";
 type Theme = "dark" | "light" | "system";
 const emptyInput: HabitInput = { name: "", target: null, unit: null, color: "#EFB366" };
+const HOURS = [
+  "00",
+  "01",
+  "02",
+  "03",
+  "04",
+  "05",
+  "06",
+  "07",
+  "08",
+  "09",
+  "10",
+  "11",
+  "12",
+  "13",
+  "14",
+  "15",
+  "16",
+  "17",
+  "18",
+  "19",
+  "20",
+  "21",
+  "22",
+  "23",
+] as const;
 
 export default function App() {
   const [page, setPage] = useState<Page>("today");
@@ -15,6 +43,9 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [habits, setHabits] = useState<Habit[]>([]);
   const [entries, setEntries] = useState<HabitEntry[]>([]);
+  const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([]);
+  const [moodHour, setMoodHour] = useState<number | null>(null);
+  const [moodDraft, setMoodDraft] = useState<MoodInput | null>(null);
   const [editing, setEditing] = useState<Habit | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<HabitInput>(emptyInput);
@@ -24,12 +55,14 @@ export default function App() {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextHabits, nextEntries] = await Promise.all([
+      const [nextHabits, nextEntries, nextMoodEntries] = await Promise.all([
         habitsApi.list(),
         habitsApi.entries(date, date),
+        moodApi.list(date),
       ]);
       setHabits(nextHabits);
       setEntries(nextEntries);
+      setMoodEntries(nextMoodEntries);
       setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -98,6 +131,30 @@ export default function App() {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
+  async function saveMood(event: React.FormEvent) {
+    event.preventDefault();
+    if (!moodDraft) return;
+    try {
+      await moodApi.save(moodDraft);
+      setMoodHour(null);
+      setMoodDraft(null);
+      await reload();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+  async function clearMood() {
+    if (moodHour === null) return;
+    try {
+      await moodApi.remove(date, moodHour);
+      setMoodHour(null);
+      setMoodDraft(null);
+      await reload();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+  const averages = moodAverages(moodEntries);
   const dateLabel = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "long",
@@ -309,6 +366,50 @@ export default function App() {
                 </div>
               )}
             </section>
+            {page === "today" && (
+              <section className="panel mood-panel" aria-labelledby="mood-title">
+                <div className="section-heading">
+                  <div>
+                    <span className="section-icon mood">♥</span>
+                    <div>
+                      <h2 id="mood-title">Mood &amp; energy</h2>
+                      <p className="mood-summary">
+                        {averages.mood === null
+                          ? "No check-ins yet"
+                          : `Mood ${averages.mood.toFixed(1)} / 10 · Energy ${averages.energy?.toFixed(1)} / 10`}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="mood-total">{moodEntries.length} logged</span>
+                </div>
+                <div className="mood-hours" aria-label="Hourly mood and energy logs">
+                  {HOURS.map((hourLabel) => {
+                    const hour = Number(hourLabel);
+                    const entry = moodEntries.find((item) => item.hour === hour);
+                    return (
+                      <button
+                        key={`${date}-${hourLabel}`}
+                        className={`mood-hour ${entry ? "logged" : ""}`}
+                        aria-label={`${String(hour).padStart(2, "0")}:00${entry ? `, mood ${entry.mood}, energy ${entry.energy}` : ", not logged"}`}
+                        onClick={() => {
+                          setMoodHour(hour);
+                          setMoodDraft({
+                            date,
+                            hour,
+                            mood: entry?.mood ?? 5,
+                            energy: entry?.energy ?? 5,
+                            note: entry?.note ?? null,
+                          });
+                        }}
+                      >
+                        <span>{String(hour).padStart(2, "0")}</span>
+                        <i style={entry ? { opacity: 0.35 + entry.mood * 0.065 } : undefined} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
           </>
         )}
         {formOpen && (
@@ -386,6 +487,63 @@ export default function App() {
                 </button>
                 <button className="primary-button" type="submit">
                   Save habit
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+        {moodHour !== null && moodDraft && (
+          <div className="modal-backdrop" role="presentation">
+            <form className="mood-form panel" onSubmit={(event) => void saveMood(event)}>
+              <h2>{String(moodHour).padStart(2, "0")}:00 check-in</h2>
+              {(["mood", "energy"] as const).map((key) => (
+                <fieldset key={key}>
+                  <legend>
+                    {key === "mood" ? "Mood" : "Energy"}: {moodDraft[key]}/10
+                  </legend>
+                  <input
+                    aria-label={key === "mood" ? "Mood score" : "Energy score"}
+                    type="range"
+                    min="1"
+                    max="10"
+                    step="1"
+                    value={moodDraft[key]}
+                    onChange={(event) =>
+                      setMoodDraft({ ...moodDraft, [key]: Number(event.target.value) })
+                    }
+                  />
+                </fieldset>
+              ))}
+              <label>
+                Note (optional)
+                <textarea
+                  maxLength={500}
+                  value={moodDraft.note ?? ""}
+                  onChange={(event) => setMoodDraft({ ...moodDraft, note: event.target.value })}
+                />
+              </label>
+              <div className="form-actions">
+                {moodEntries.some((entry) => entry.hour === moodHour) && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => void clearMood()}
+                  >
+                    Clear hour
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    setMoodHour(null);
+                    setMoodDraft(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button className="primary-button" type="submit">
+                  Save check-in
                 </button>
               </div>
             </form>

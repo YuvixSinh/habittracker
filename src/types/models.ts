@@ -21,3 +21,13 @@ export type HabitInput = {
   unit: string | null;
   color: string;
 };
+export type MoodEntry = {
+  id: string;
+  date: string;
+  hour: number;
+  mood: number;
+  energy: number;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+};

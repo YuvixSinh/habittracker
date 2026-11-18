@@ -57,3 +57,26 @@ pub struct SaveHabitEntryInput {
     pub completed: bool,
     pub value: Option<f64>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodEntry {
+    pub id: String,
+    pub date: String,
+    pub hour: u8,
+    pub mood: u8,
+    pub energy: u8,
+    pub note: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveMoodEntryInput {
+    pub date: String,
+    pub hour: u8,
+    pub mood: u8,
+    pub energy: u8,
+    pub note: Option<String>,
+}

@@ -179,6 +179,85 @@ h2 {
   margin-top: 18px;
   padding: 22px;
 }
+.mood-panel {
+  margin-top: 18px;
+  padding: 22px;
+}
+.mood-summary {
+  margin: 5px 0 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+.mood-total {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.mood-hours {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 18px;
+}
+.mood-hour {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 7px 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--ink-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mood-hour:hover,
+.mood-hour:focus-visible {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.mood-hour i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: transparent;
+}
+.mood-hour.logged i {
+  background: var(--accent);
+}
+.mood-form {
+  display: grid;
+  width: min(460px, 100%);
+  gap: 15px;
+  padding: 26px;
+}
+.mood-form fieldset {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--ink-muted);
+}
+.mood-form input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.mood-form label {
+  display: grid;
+  gap: 7px;
+  color: var(--ink-muted);
+}
+.mood-form textarea {
+  min-height: 78px;
+  resize: vertical;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+}
 .habit-list {
   margin-top: 16px;
 }
@@ -404,6 +483,9 @@ footer {
   }
   .content-grid {
     grid-template-columns: 1fr;
+  }
+  .mood-hours {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
   .welcome {
     grid-column: auto;
