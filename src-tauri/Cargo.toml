@@ -1,6 +1,22 @@
 [package]
 name = "daymark"
 version = "0.1.0"
+description = "A private local-first reflection workspace"
+authors = ["Daymark contributors"]
 edition = "2024"
 
+[lib]
+name = "daymark_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
 [dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+strip = true

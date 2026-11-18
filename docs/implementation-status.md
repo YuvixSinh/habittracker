@@ -2,23 +2,41 @@
 
 ## Current phase
 
-Phase 0 — Repository audit and plan alignment. The audit is complete; no product implementation has started.
+Phase 1 — Foundation and app shell.
 
-## Completed in this session
+## Phase 1 checklist
+
+- [x] Inspect scaffold. User confirms Rust, Cargo, MSVC Build Tools, and npm dependencies are ready.
+- [x] Configure frontend scripts, TypeScript, Vite, Vitest, Biome, and Tailwind tokens.
+- [x] Configure Tauri 2 host, local-only CSP, least-privilege capabilities, and NSIS bundling.
+- [x] Implement minimal accessible Today and Settings shell without persistence.
+- [x] Run frontend checks; record native validation blocker below.
+
+## Completed in Phase 0
 
 - Confirmed the project root is `C:\Daily Use\Imperial\Side projects\habittracker`.
 - Inspected the repository inventory, frontend manifests and entry points, Tauri configuration and Rust scaffold, existing migration, documentation, and Git working tree.
 - Recorded the authoritative Version 1 direction below: Windows-only Tauri 2 desktop application, React + TypeScript + Vite frontend, Rust-owned SQLite persistence, local application-data directory, and NSIS installer.
 - No code or user data was changed during the audit; this status document is the only file added.
 
-## Validation run
+## Validation in Phase 0
 
 - command: Repository inventory and read-only inspection using PowerShell and `rg --files`.
 - result: Completed. The Git working tree was clean before this status file was added.
 - command: Build, tests, or package checks.
 - result: Not run. Phase 0 is an inventory and alignment gate; the scaffold does not yet contain usable build configuration.
 
-## Known blockers or failures
+## Phase 0 findings and current risks
+
+## Phase 1 results
+
+- Frontend foundation, theme tokens, Today/Settings shell, shell test, Tauri host/configuration, and Phase 1 documentation are implemented. See `docs/AGENT_HANDOFF.md` for file list and commands.
+- `npm run check`: passed.
+- `npm test`: passed, 1 test.
+- `npm run build`: passed; TypeScript and Vite production build.
+- Rust/Cargo binaries exist at `%USERPROFILE%\\.cargo\\bin`; the current shell PATH omits them. Direct binaries report version 1.100.0.
+- Direct Cargo check was attempted, but Cargo could not resolve `index.crates.io` to fetch the Tauri crate. Native verification is blocked by DNS/network in this environment.
+- Phase 1 is not complete until Cargo check and the Windows Tauri build pass.
 
 - The scaffold is not yet buildable: `package.json` has no scripts or dependencies, `vite.config.ts` and `vitest.config.ts` are placeholders, `tsconfig.json` has empty compiler options, `src-tauri/Cargo.toml` has no dependencies, and `src-tauri/tauri.conf.json` contains only the schema reference.
 - `docs/architecture.md`, `docs/data-contracts.md`, `docs/privacy.md`, `docs/release-checklist.md`, and `docs/ux-flows.md` are currently empty.
