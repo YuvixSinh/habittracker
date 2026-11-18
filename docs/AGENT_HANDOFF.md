@@ -2,59 +2,49 @@
 
 ## Current phase and status
 
-Phase 3 — optional hourly mood and energy tracking. Implementation is underway but **not complete**. Do not begin journaling or any later phase. The remaining gate is to diagnose the native dev server/port issue, manually verify all five mood flows in the Daymark window, rerun checks after any fixes, and update docs.
+Phase 3 — local hourly mood and energy tracking — is implemented, validated, and manually verified in the native Daymark window. Phase 1 and Phase 2 remain accepted and unchanged. Do not start journal/Phase 4 work without a new instruction.
 
-Phase 1 and Phase 2 were accepted by the user. Two requested audits ran in this turn: Phase 1/2 regression review found no actionable regression; visual review found the existing theme and shell coherent and recommended the compact mood grid be stacked responsively (implemented below). A third agent updated the beginner README.
+## Phase 3 native verification
 
-## Files changed so far
+- Diagnosed the prior 5173 bind failure: an old repo Vite process (PID 13840) and its npm parent (PID 13512) from an interrupted run were still active. Stopped only these stale project processes.
+- Relaunched `npm.cmd run tauri dev`; Vite served `http://127.0.0.1:5173/` and Daymark's native WebView rendered the full app. WebView DevTools opened with Ctrl+Shift+I; after it rendered, the UI was accessible normally. No CSP, entrypoint, source, or configuration fix was needed.
+- Logged 09:00 mood 8 / energy 6 and 10:00 mood 4 / energy 10. With only those 2 out of 24 hours logged, averages were mood 6.0 and energy 8.0, confirming blank hours are excluded.
+- Edited the 09:00 mood from 8 to 10. The average changed to mood 7.0 / energy 8.0.
+- Closed and restarted Daymark with a fresh `npm.cmd run tauri dev`. Both entries remained, including the edited score; the averages were still 7.0 / 8.0.
+- Cleared the 10:00 entry. It became unlogged, count changed to 1, and averages became mood 10.0 / energy 6.0.
 
-- `src-tauri/migrations/002_mood_entries.sql`: only new table for Phase 3; date/hour unique key and CHECK constraints.
-- `src-tauri/src/database/migrations.rs`: applies migration v2 transactionally after v1.
-- `src-tauri/src/models/mod.rs`: typed mood entry and input models.
-- `src-tauri/src/commands/mood.rs`, `commands/mod.rs`, `src-tauri/src/lib.rs`: narrow list/upsert/delete commands and registration. SQL statements are parameterized.
-- `src-tauri/src/commands/habits.rs`: updated migration idempotency test expectation from schema version 1 to 2.
-- `src/types/models.ts`, `src/api/mood.ts`: typed mood data and input/date/score/hour/note validation in the frontend wrapper.
-- `src/domain/dates.ts`: local date/hour helper.
-- `src/domain/mood.ts`: averages based only on logged entries; empty averages are `null`.
-- `src/test/habit-domain.test.ts`: added average, empty-day, score-range, and local date/hour boundary tests.
-- `src/App.tsx`, `src/styles/globals.css`: hourly 00–23 card, per-hour compact editor, save/edit/clear, local averages, and mobile six-column layout.
-- `README.md`: beginner setup/download/run guide; updated by the README agent for Phase 3 current functionality.
+The test mood data used for verification is now reduced to the single 09:00 entry (mood 10, energy 6) on 2026-11-18. No habit records were changed.
 
-## Checks actually run
+## Final validation results
 
-These were run after the mood implementation edits:
+After the manual verification, all requested commands passed:
 
-- `npm.cmd run check` — PASS (Biome, TypeScript).
-- `npm.cmd test` — PASS (2 files, 9 tests).
-- `npm.cmd run build` — PASS (TypeScript and Vite production build).
-- In Visual Studio Developer Command Prompt, from `src-tauri`: `cargo fmt` — PASS.
-- `cargo fmt --check` — PASS as part of the same chained validation run.
-- `cargo test` — PASS (4 Rust tests, including mood migration/unique date-hour and upsert replacement).
+- From repo root, `npm.cmd run check` — PASS; Biome and TypeScript.
+- `npm.cmd test` — PASS; 2 files, 9 tests.
+- `npm.cmd run build` — PASS; TypeScript and Vite build.
+- From `src-tauri` in Visual Studio Developer Command Prompt with Cargo on PATH, `cargo fmt --check` — PASS.
+- `cargo test` — PASS; 4 Rust tests, 0 failed (including mood migration, unique date/hour, and same-hour upsert coverage).
 - `cargo check` — PASS.
 
-## Native verification and exact blocker
+## Files changed in Phase 3
 
-Phase 3's required native checks have **not** been run. On the latest attempt, `npm.cmd run tauri dev` output Vite as ready at `http://127.0.0.1:5173/`, then Tauri repeatedly warned it was waiting for the frontend server. A separate `curl.exe --fail --silent --show-error http://127.0.0.1:5173/` returned:
+- `src-tauri/migrations/002_mood_entries.sql`
+- `src-tauri/src/database/migrations.rs`
+- `src-tauri/src/models/mod.rs`
+- `src-tauri/src/commands/mood.rs`
+- `src-tauri/src/commands/mod.rs`
+- `src-tauri/src/commands/habits.rs` (migration-version test expectation)
+- `src-tauri/src/lib.rs`
+- `src/types/models.ts`
+- `src/api/mood.ts`
+- `src/domain/dates.ts`
+- `src/domain/mood.ts`
+- `src/test/habit-domain.test.ts`
+- `src/App.tsx`
+- `src/styles/globals.css`
+- `README.md`
+- `docs/implementation-status.md`
 
-```text
-curl: (7) Failed to connect to 127.0.0.1 port 5173 after 0 ms: Could not connect to server
-```
+## Next action
 
-A hidden independent `npm.cmd run dev` attempt logged:
-
-```text
-Error when starting dev server:
-Error: Port 5173 is already in use
-```
-
-Yet `Get-NetTCPConnection -LocalPort 5173 -State Listen` returned no listener. Diagnose this contradictory port state before proceeding. Do not weaken `strictPort`; preserve Vite `127.0.0.1:5173` and matching Tauri `devUrl`.
-
-## Exact next task and command
-
-First locate what holds/reserves port 5173 and reconcile the Vite error with the failed curl. Start with this exact PowerShell command from the repo root:
-
-```powershell
-Get-NetTCPConnection -LocalPort 5173 -ErrorAction SilentlyContinue | Format-List *; netstat -ano | Select-String ':5173'; Get-Process node -ErrorAction SilentlyContinue | Select-Object Id,Path
-```
-
-Then restore a working native window and manually verify: (1) save entries for two different hours, (2) confirm averages use logged entries only, (3) edit one and observe averages change, (4) restart and confirm entries persist, (5) clear an entry and confirm the grid and averages update. Finally rerun `npm.cmd run check`, `npm.cmd test`, `npm.cmd run build`, and in Visual Studio Developer Command Prompt from `src-tauri`, `cargo fmt --check`, `cargo test`, and `cargo check`; document exact results.
+No Phase 3 task remains. The native app is running from the current dev session. Wait for the owner to provide the next scope; do not implement journaling or other deferred features independently.
