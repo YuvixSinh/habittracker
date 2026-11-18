@@ -1,6 +1,28 @@
+use tauri::Manager;
+
+pub mod commands;
+pub mod database;
+pub mod error;
+pub mod models;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let app_data = app.path().app_data_dir()?;
+            let connection =
+                database::connection::open_database(&app_data).map_err(std::io::Error::other)?;
+            app.manage(database::Database(std::sync::Mutex::new(connection)));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::habits::habit_list,
+            commands::habits::habit_create,
+            commands::habits::habit_update,
+            commands::habits::habit_delete,
+            commands::habits::habit_entries_list,
+            commands::habits::habit_entry_save_today,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Daymark");
 }

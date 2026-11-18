@@ -1,45 +1,51 @@
 # Daymark
 
-Daymark is a Windows desktop workspace for private habit tracking, mood and energy check-ins, and journaling. Version 1 uses Tauri 2, React, TypeScript, Rust, and SQLite. Personal records are intended to remain in the application data folder on the user's computer.
+Daymark is a private, local-first Windows desktop habit tracker. Its current MVP stores habits and daily habit entries in a SQLite database on the user's computer. It does not use accounts, cloud services, analytics, telemetry, or remote APIs.
 
-## Prerequisites
+## What works now
 
-- Windows 10 or later.
-- Node.js LTS compatible with the Vite toolchain (see `.nvmrc`).
-- Rust stable toolchain with the MSVC target.
-- Visual Studio C++ Build Tools and Windows SDK. Run native commands from a Visual Studio Developer Command Prompt.
+- Create checkbox habits and numeric habits with an optional unit and target.
+- Check off checkbox habits or enter a number. A numeric habit counts as complete when its value reaches its target.
+- View today's completed count and percentage, and navigate between dates.
+- Manage habits in the Habits view by editing or deleting them.
+- Choose dark, light, or system appearance.
+- Keep data across app restarts in the local SQLite database.
 
-## Development
+Mood check-ins, journaling, charts, backup/export, reminders, and installer packaging are not part of this MVP yet.
+
+## Where data is stored
+
+On Windows, the database is:
+
+```text
+%APPDATA%\app.daymark.local\daymark.sqlite3
+```
+
+This folder is private to the Windows user account running Daymark. Copying the project or app to another computer does not copy the database automatically.
+
+## Run the desktop app for development
+
+Install Node.js and the Rust stable MSVC toolchain. Windows native builds also need Visual Studio C++ Build Tools and the Windows SDK. Run native commands from a Visual Studio Developer Command Prompt.
 
 ```powershell
 npm install
-npm run dev
-```
-
-For the desktop host, use a second Developer Command Prompt:
-
-```powershell
 npm run tauri dev
 ```
 
-## Validation
+## Validate changes
 
 ```powershell
 npm run check
 npm test
 npm run build
-cargo check --manifest-path src-tauri/Cargo.toml
-npm run tauri build
 ```
 
-`npm run tauri build` targets the Windows NSIS installer. The Rust and Tauri build commands require the Windows native build prerequisites above.
+From `src-tauri` in a Visual Studio Developer Command Prompt:
 
-## Phase 1 scope
+```powershell
+cargo fmt --check
+cargo test
+cargo check
+```
 
-Phase 1 provides only the app shell, Today and Settings views, theme selection, and build/test configuration. Habit tracking, mood, journal, database persistence, and backup are implemented in later phases. Theme selection is currently session-only.
-
-## Privacy
-
-The application is designed for offline local use and should make no routine network requests. No account, analytics, telemetry, advertisements, or cloud sync are included. Phase 1 contains no personal-data persistence yet. Future database and backup behavior will be documented here before user data is stored.
-
-See `docs/architecture.md`, `docs/privacy.md`, and `docs/release-checklist.md` for project notes.
+See [`docs/architecture.md`](docs/architecture.md), [`docs/privacy.md`](docs/privacy.md), and [`docs/AGENT_HANDOFF.md`](docs/AGENT_HANDOFF.md) for implementation details and verified status.

@@ -1,53 +1,51 @@
-# NEXT AGENT HANDOFF
+# Agent handoff
 
-## Current phase
+## Current status
 
-Phase 1 — Foundation and app shell. Runtime gate is complete: the desktop app opened and the Today/Settings shell was verified. NSIS packaging remains a separate distribution blocker.
+Phase 2, simplified MVP habits and local SQLite, is implemented and validated. Phase 1 was accepted previously; a separate audit during this turn also corrected Vite's explicit development port. Do not start mood or journal work under this task.
 
-## Files changed for this icon/runtime task
+## Files changed
 
-- `src-tauri/icons/generate-icons.ps1` — local original icon artwork and generation script.
-- `src-tauri/icons/32.png`, `src-tauri/icons/128.png`, `src-tauri/icons/256.png`, `src-tauri/icons/icon.ico` — generated local icon files.
-- `src-tauri/tauri.conf.json` — references all generated icon sizes.
-- `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` — Cargo metadata/lock for the existing Tauri host.
-- `vite.config.ts` — explicitly binds 127.0.0.1:5173 with strictPort and ignores Rust target output.
-- `docs/AGENT_HANDOFF.md` — current results and follow-up.
+- `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock`: added and locked local SQLite, serialization, date, error, and identifier dependencies.
+- `src-tauri/migrations/001_initial.sql`: created `habits`, `habit_entries`, and `schema_migrations`; includes foreign key cascade, validation checks, indexes, and unique `(habit_id, date)`.
+- `src-tauri/src/database/{connection.rs,migrations.rs,mod.rs}`: local app-data database path, foreign keys, WAL, and idempotent schema migration.
+- `src-tauri/src/models/mod.rs`, `src-tauri/src/error.rs`, `src-tauri/src/commands/{mod.rs,habits.rs}`, `src-tauri/src/lib.rs`: typed payloads/errors, narrow parameterized habit commands, validation, and startup registration.
+- `src/api/habits.ts`, `src/types/models.ts`: frontend validation and the single typed Tauri invocation wrapper.
+- `src/domain/dates.ts`, `src/domain/habitCompletion.ts`, `src/test/habit-domain.test.ts`: local date formatting and completion calculations/tests.
+- `src/App.tsx`, `src/styles/globals.css`: Today dashboard, completion percentage, date navigation, checkbox/numeric logging, habit create/edit/delete view, and form styles.
+- `vite.config.ts`: explicit `127.0.0.1:5173` host/port with `strictPort`; Phase 1 audit fix.
+- `README.md`, `docs/implementation-status.md`: updated MVP scope, setup, local database location, and validation instructions.
 
-Earlier Phase 1 foundation files are listed in `docs/implementation-status.md`.
+## Validation actually run
 
-## Validation run
+In the repository root:
 
-- `src-tauri/icons/generate-icons.ps1` — PASS; created 32, 128, and 256 pixel PNGs and a multi-size 32-bit DIB ICO locally.
-- Initial `cargo check` — FAIL: Windows Resource Compiler rejected PNG-compressed ICO data with `RC2176 : old DIB ... pass it through SDKPAINT`.
-- Rebuilt ICO payloads as classic 32-bit DIB entries and reran `cargo check` in `src-tauri` — PASS; completed in 3.83s.
-- `npm.cmd run check` — PASS; Biome checked 25 files and TypeScript build passed.
-- `npm.cmd test` — PASS; 1 test passed.
-- `npm.cmd run build` — PASS; Vite production bundle built.
-- `npm.cmd run tauri -- info` with `%USERPROFILE%\.cargo\bin` on PATH — PASS for environment detection: WebView2, MSVC Build Tools, Rust, Cargo, Node/npm, Tauri packages, React/Vite setup, and CSP detected. Online crate-version lookups printed DNS warnings.
-- First `npm.cmd run tauri dev` — FAIL: Vite was watching Rust build output and threw `EBUSY` on `src-tauri\target\debug\build\daymark\f8a16d5ce124c34d\out\daymark_lib.dll` while Cargo compiled.
-- Added `server.watch.ignored: ["**/src-tauri/target/**"]` and reran `npm.cmd run tauri dev` from Visual Studio Developer Command Prompt — PASS; `target\debug\daymark.exe` started.
-- Native window inspection — PASS; Daymark window displayed and its accessibility tree showed Today, Settings, date controls, and habit/mood/journal placeholder panels. Screenshot showed the rendered dark theme shell.
-- `npm.cmd run check` after watcher fix — PASS.
-- `npm.cmd test` after watcher fix — PASS; 1 test passed.
-- `npm.cmd run build` after watcher fix — PASS.
-- `cargo check` after watcher fix — PASS.
-- `npm.cmd run tauri build` — frontend build and Rust release executable passed. NSIS packaging failed with exact error `failed to bundle project: Access is denied. (os error 5)` during extraction after `Info Downloading ... nsis-3.13.zip`, `Info validating hash`, and `Info extracting NSIS`.
-- Launching release `src-tauri\target\release\daymark.exe` did not leave a visible window. The verified dev executable did display correctly, so runtime validation was performed against the running dev build.
+- `npm.cmd run check` — PASS (Biome and TypeScript).
+- `npm.cmd test` — PASS (2 test files, 5 tests).
+- `npm.cmd run build` — PASS (TypeScript and Vite production build).
 
-## Remaining Phase 1 work
+In `src-tauri`, from a Visual Studio Developer Command Prompt with Cargo on PATH:
 
-- No remaining runtime shell work for the user-requested gate.
-- NSIS extraction access-denied is a separate packaging issue. Do not change Windows security settings to work around it.
-- Reconcile `docs/implementation-status.md` with the runtime pass and NSIS limitation.
+- `cargo fmt` — PASS; formatted the new Rust code.
+- `cargo fmt --check` — PASS.
+- `cargo test` — PASS (2 Rust tests: migration is repeatable; duplicate habit/date entries are rejected).
+- `cargo check` — PASS.
 
-## Known blocker
+Native-window verification:
 
-NSIS package extraction fails with `Access is denied. (os error 5)` after hash validation. The app exe itself builds successfully. Packaging is not necessary to verify the current development shell, which was visibly confirmed.
+- `npm.cmd run tauri dev` — PASS; Vite served at `http://127.0.0.1:5173` and the Daymark window opened.
+- Manually created `Read 10 pages`, checked it, restarted Daymark, and confirmed the habit remained checked and the dashboard showed `1 of 1` / `100%`.
+- Created numeric habit `Drink water`, target `8`, unit `glasses`; logging `8` made it complete and changed the dashboard from `1 of 2` / `50%` to `2 of 2` / `100%`.
+- Opened the Habits view and confirmed both habits and Edit/Delete controls were visible.
 
-## Exact next task and command
+The database is stored at `%APPDATA%\app.daymark.local\daymark.sqlite3`. A first launch attempt was denied permission to create the app data directory; access to the specific local app-data parent was granted for this run, and startup then succeeded. No unresolved blocker remains for the Phase 2 requirements.
 
-Update `docs/implementation-status.md` to reflect Phase 1 runtime completion and the NSIS packaging limitation. If distribution packaging must be fixed before Phase 2, investigate the specific NSIS extraction path and Windows access denial without weakening security. Start with:
+## Next command
+
+To run the app again from the repository root in a Visual Studio Developer Command Prompt:
 
 ```powershell
-npm.cmd run tauri build
+npm.cmd run tauri dev
 ```
+
+Phase 2 is complete; wait for the owner to define any subsequent feature scope before implementing another phase.
