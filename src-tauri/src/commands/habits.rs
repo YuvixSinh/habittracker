@@ -44,7 +44,10 @@ fn validate_color(color: &str) -> Result<(), AppError> {
 }
 
 fn validate_date(date: &str) -> Result<(), AppError> {
-    if NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+    let valid = date.len() == 10
+        && NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .is_ok_and(|parsed| parsed.format("%Y-%m-%d").to_string() == date);
+    if !valid {
         return Err(AppError::Validation(
             "Date must use YYYY-MM-DD format.".into(),
         ));
@@ -256,6 +259,7 @@ pub fn habit_entry_save_today(
 
 #[cfg(test)]
 mod tests {
+    use super::validate_date;
     use rusqlite::Connection;
 
     use crate::database::migrations::apply_migrations;
@@ -268,6 +272,14 @@ mod tests {
         connection.execute("INSERT INTO habit_entries (id,habit_id,date,completed,updated_at) VALUES ('e1','h1','2026-11-18',1,'now')", []).unwrap();
         let duplicate = connection.execute("INSERT INTO habit_entries (id,habit_id,date,completed,updated_at) VALUES ('e2','h1','2026-11-18',0,'now')", []);
         assert!(duplicate.is_err());
+    }
+
+    #[test]
+    fn habit_dates_require_exact_local_date_format() {
+        assert!(validate_date("2026-11-18").is_ok());
+        assert!(validate_date("2026-1-18").is_err());
+        assert!(validate_date("2026-11-8").is_err());
+        assert!(validate_date("2026-02-30").is_err());
     }
 
     #[test]

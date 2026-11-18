@@ -4,6 +4,10 @@ Daymark is a private Windows desktop app for tracking daily habits, mood, and en
 
 ## What you can do today
 
+- Open Daymark on a monthly habit dashboard with one column for each calendar date. The large habit grid is the main focus of the opening screen.
+- Click any date at the top of the grid to open that exact day's habits, mood and energy check-ins, and journal entry.
+- See the selected month's daily completion trend and a small progress summary for each active habit. Dates with no saved check-in stay blank rather than counting as failures.
+- Collapse the left navigation to a narrow icon rail when you want more space for the dashboard.
 - Add checkbox habits, such as “Read”.
 - Add numeric habits with a target and unit, such as “Drink 8 glasses”.
 - Mark habits complete or enter a numeric value; the daily percentage updates straight away.

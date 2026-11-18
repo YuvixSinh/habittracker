@@ -2,7 +2,41 @@
 
 ## Current phase and status
 
-Phase 5 — local JSON backup and restore — is implemented, manually verified in the native Daymark window, and all required automated checks pass. Phase 5 is complete. Do not start Phase 6 or deferred features without a new instruction.
+Phase 6 — monthly habit dashboard and visual simplification — is implemented and manually verified in the native Daymark window. The default view is the monthly calendar; date headers navigate to the matching daily detail page; the collapsible navigation rail shares the dark canvas color. The selected date's existing habit, mood, and journal records were confirmed. Backup export and replacement import were smoke-tested with a temporary JSON backup, and the temporary test habit was removed afterward. The exported test file remains in `%TEMP%` because sandbox permissions denied its removal; it is outside the repository and named `daymark-phase6-smoke.json`.
+
+### Phase 6 files changed
+
+- `src/App.tsx` — default monthly dashboard and selected-date daily detail navigation.
+- `src/components/MonthlyDashboard.tsx` — month controls, habit matrix, metrics, daily trend, and per-habit progress.
+- `src/domain/monthlyDashboard.ts` — local month/date calculations and dashboard view-model helpers.
+- `src/test/monthly-dashboard.test.ts` and `src/test/shell.test.tsx` — focused dashboard and shell coverage.
+- `src-tauri/src/commands/habits.rs`, `src-tauri/src/commands/mood.rs`, and `src-tauri/src/commands/journal.rs` — exact local-date validation; tests reject malformed/nonexistent dates.
+- `src/domain/dates.ts` — local date helpers.
+- `src/styles/globals.css` and `src/styles/theme.css` — minimal dark-first dashboard and matching sidebar theme.
+- `README.md` and `docs/implementation-status.md` — usage and implementation notes.
+
+### Phase 6 validation and manual results
+
+- `npm.cmd run check` — PASS; Biome checked 38 files and TypeScript passed.
+- `npm.cmd test` — PASS; 5 files, 24 tests.
+- `npm.cmd run build` — PASS; Vite production build completed.
+- In the Visual Studio Developer Command Prompt: `cargo fmt --check` — PASS; `cargo test` — PASS, 18 Rust tests; `cargo check` — PASS.
+- Native monthly dashboard — PASS; November 2026 shows 30 actual date columns, 3 active habits, 4 completed entries, and 7% month completion over 18 elapsed days.
+- Trend chart — PASS; logged dates Nov 16 and 17 show 33% each; Nov 18 shows 67%; the average across the 3 tracked dates is 44%.
+- Month navigation — PASS; November and October 2026 were opened and displayed the correct 30 and 31 days respectively.
+- Date navigation — PASS; clicking the Nov 17 header opened the Nov 17 daily page, with its specific habit state. After restart, Nov 18 showed the existing 2/3 habit progress, mood average 10/10 and energy average 6/10, and the saved journal entry.
+- Restart persistence — PASS; temporary Nov 16 and Nov 17 checkbox entries were still present after relaunch.
+- Backup smoke test — PASS; native export created a valid Daymark v1 JSON file with counts 3 habits, 4 habit entries, 1 mood entry, and 1 journal entry. After deleting the temporary habit, validation and replacement import restored the exported records; the temporary habit was then deleted again so the original two habits and their original history remain.
+- `git diff --check` — BLOCKED; exact output: `fatal: this operation must be run in a work tree`. `git status --short --branch` fails with the same output, even though `git rev-parse --is-inside-work-tree` returns `true`, the repository root resolves correctly, and `git ls-files -m` lists the intended modified files. Explicit `--git-dir` / `--work-tree` paths and `GIT_DIR` / `GIT_WORK_TREE` environment variables did not resolve it. Do not stage, commit, or push until status and the full diff can be reviewed.
+- Temporary smoke-test export — `C:\Users\Yuvraj Singh\AppData\Local\Temp\daymark-phase6-smoke.json` is outside the repository and is ignored by Git. A cleanup attempt using `Remove-Item -LiteralPath ... -Force` returned `Access to the path ... is denied` under the current filesystem sandbox. The JSON is valid and contains test habit data; it can be deleted manually after review if desired.
+
+### Exact next task and command
+
+Resolve the Git status/diff failure without changing repository metadata. Exact next command from the repository root: `git status --short --branch`. After status works, run `git diff --check`, review all intended changes, and only then decide whether a commit/push is safe.
+
+## Previous phase: Phase 5 status (complete)
+
+Phase 5 — local JSON backup and restore — is implemented, manually verified in the native Daymark window, and all required automated checks pass. Phase 5 is complete.
 
 ### Phase 5 current state
 

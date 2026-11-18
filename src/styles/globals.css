@@ -27,8 +27,8 @@ button:focus-visible,
   display: flex;
   flex-direction: column;
   padding: 26px 16px;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
+  border-right: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  background: var(--canvas);
 }
 .brand-mark {
   width: 38px;
@@ -41,6 +41,24 @@ button:focus-visible,
   border-radius: 12px;
   font-weight: 800;
   font-size: 20px;
+}
+.sidebar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 30px;
+  margin: -29px 0 17px auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.sidebar-toggle:hover,
+.sidebar-toggle:focus-visible {
+  border-color: var(--accent);
+  color: var(--ink);
 }
 .nav-list {
   display: grid;
@@ -61,11 +79,13 @@ button:focus-visible,
 }
 .nav-button:hover,
 .nav-button.active {
-  background: var(--surface-raised);
+  background: transparent;
   color: var(--ink);
 }
 .nav-button.active {
-  border-color: var(--border);
+  border-left-color: var(--accent);
+  border-left-width: 2px;
+  border-radius: 0;
 }
 .rail-bottom {
   display: flex;
@@ -77,9 +97,9 @@ button:focus-visible,
   font-size: 12px;
 }
 .main-content {
-  width: min(1180px, 100%);
+  width: min(1540px, 100%);
   margin: 0 auto;
-  padding: 36px clamp(20px, 5vw, 64px) 24px;
+  padding: 30px clamp(18px, 3vw, 48px) 22px;
 }
 .topbar {
   display: flex;
@@ -117,6 +137,12 @@ h2 {
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
+.month-metrics > div {
+  display: grid;
+  gap: 5px;
+  padding: 12px 16px;
+  border-right: 0;
+}
 .icon-button {
   display: grid;
   place-items: center;
@@ -133,9 +159,9 @@ h2 {
   gap: 16px;
 }
 .panel {
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .welcome {
   grid-column: 1 / -1;
@@ -159,8 +185,6 @@ h2 {
   justify-items: center;
   min-width: 74px;
   padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
   font-variant-numeric: tabular-nums;
 }
 .day-count strong {
@@ -177,15 +201,18 @@ h2 {
 }
 .habit-panel {
   margin-top: 18px;
-  padding: 22px;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--border);
 }
 .mood-panel {
   margin-top: 18px;
-  padding: 22px;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--border);
 }
 .journal-panel {
   margin-top: 18px;
-  padding: 22px;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--border);
 }
 .journal-meta {
   margin: 0;
@@ -235,9 +262,9 @@ h2 {
   justify-items: center;
   gap: 5px;
   padding: 7px 2px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--surface-raised);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--ink-muted);
   font-size: 11px;
   cursor: pointer;
@@ -364,6 +391,12 @@ h2 {
   gap: 15px;
   padding: 26px;
   box-shadow: 0 18px 70px #0008;
+}
+.habit-form.panel,
+.mood-form.panel {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
 }
 .habit-form h2 {
   margin-bottom: 4px;
@@ -497,10 +530,9 @@ button:disabled {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 18px;
   margin: 18px 0 0;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-raised);
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 .backup-panel .backup-summary div.backup-summary-row {
   display: flex;
@@ -566,6 +598,416 @@ footer {
   color: var(--ink-muted);
   font-size: 13px;
 }
+.dashboard-view {
+  display: grid;
+  gap: 16px;
+}
+.dashboard-heading {
+  padding: 8px 0 2px;
+}
+.month-title-row,
+.panel-title-row,
+.summary-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.month-title-row h2 {
+  font-size: clamp(26px, 3vw, 34px);
+  letter-spacing: -0.035em;
+}
+.month-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.today-button {
+  min-height: 36px;
+}
+.month-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(105px, 1fr)) minmax(160px, 1.2fr);
+  align-items: center;
+  gap: 0;
+  margin-top: 18px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.month-metrics span,
+.metric-note {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.month-metrics strong {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.metric-note {
+  margin: 0;
+  padding: 12px 16px;
+  text-align: right;
+}
+.dashboard-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 250px;
+  align-items: start;
+  gap: 14px;
+}
+.dashboard-main-column {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+.matrix-panel,
+.habit-summary-panel,
+.trend-panel {
+  min-width: 0;
+  padding: 18px 0 0;
+  border-top: 1px solid var(--border);
+}
+.panel-title-row h2,
+.summary-panel-heading h2 {
+  font-size: 15px;
+}
+.panel-title-row p,
+.summary-panel-heading p {
+  margin: 4px 0 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.neutral-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.matrix-panel .neutral-key i {
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+}
+.matrix-scroll {
+  width: 100%;
+  min-height: 340px;
+  max-height: min(58vh, 540px);
+  margin-top: 15px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--border);
+  scrollbar-color: var(--border) transparent;
+}
+.habit-matrix {
+  width: max-content;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 11px;
+  table-layout: fixed;
+}
+.habit-matrix th,
+.habit-matrix td {
+  width: 24px;
+  min-width: 24px;
+  height: 44px;
+  padding: 3px;
+  border-right: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+  background: transparent;
+  text-align: center;
+}
+.habit-matrix thead th {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  height: 48px;
+  background: var(--canvas);
+}
+.habit-matrix .habit-sticky {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
+  text-align: left;
+}
+.habit-matrix col.habit-column {
+  width: 140px;
+}
+.habit-matrix col.date-column {
+  width: 28px;
+}
+.habit-matrix .matrix-corner {
+  z-index: 4;
+  padding-left: 12px;
+  color: var(--ink-muted);
+}
+.habit-matrix thead .habit-sticky,
+.habit-matrix tbody .habit-sticky {
+  background: var(--canvas);
+}
+.habit-matrix thead .habit-sticky {
+  background: var(--canvas);
+}
+.habit-matrix .weekend {
+  color: var(--ink-muted);
+}
+.habit-matrix th.is-today,
+.habit-matrix td.is-today {
+  box-shadow: none;
+}
+.habit-matrix td.is-today {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.day-header-button {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.day-header-button:hover,
+.day-header-button:focus-visible {
+  color: var(--ink);
+}
+.day-header-button strong {
+  color: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.habit-matrix .habit-cell-label {
+  padding: 7px 11px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.habit-label-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.habit-cell-label small {
+  display: block;
+  margin: 4px 0 0 18px;
+  color: var(--ink-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+.habit-cell-label .habit-month-stat {
+  color: var(--ink-muted);
+}
+.habit-matrix .habit-color,
+.habit-progress-list .progress-label i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+}
+.habit-check-cell {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.habit-check-cell:hover {
+  border-color: var(--border);
+  background: var(--surface-raised);
+}
+.habit-check-cell.is-done {
+  border-color: transparent;
+  background: transparent;
+}
+.numeric-cell {
+  width: 22px;
+  height: 26px;
+  padding: 1px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.numeric-cell::placeholder {
+  color: var(--ink-muted);
+  opacity: 0.7;
+}
+.numeric-cell:hover,
+.numeric-cell:focus {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+}
+.numeric-cell.is-done {
+  color: var(--accent);
+  font-weight: 700;
+}
+.dashboard-empty,
+.chart-empty {
+  display: grid;
+  min-height: 130px;
+  align-content: center;
+  justify-items: center;
+  gap: 7px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+.dashboard-empty strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.dashboard-empty span {
+  font-size: 12px;
+}
+.habit-summary-panel {
+  min-height: 180px;
+}
+.summary-empty {
+  margin: 22px 0 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.habit-progress-list {
+  display: grid;
+  gap: 17px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.habit-progress-list li {
+  min-width: 0;
+}
+.progress-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+.progress-label span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.progress-label strong {
+  font-variant-numeric: tabular-nums;
+}
+.progress-track {
+  height: 5px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--surface-raised);
+}
+.progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+.habit-progress-list small,
+.denominator-note {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+.denominator-note {
+  margin-top: 18px;
+  line-height: 1.4;
+}
+.trend-panel {
+  overflow: hidden;
+}
+.trend-title-row {
+  align-items: start;
+}
+.trend-average {
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.trend-average small {
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.chart-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+.trend-chart {
+  display: block;
+  width: 100%;
+  min-width: 500px;
+  height: auto;
+  margin-top: 13px;
+  overflow: visible;
+}
+.chart-grid-line {
+  stroke: var(--border);
+  stroke-dasharray: 3 5;
+  stroke-width: 1;
+}
+.chart-axis-label {
+  fill: var(--ink-muted);
+  font-size: 10px;
+}
+.trend-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+.trend-point {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 2;
+  cursor: pointer;
+}
+.trend-point:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.trend-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px 18px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+.trend-summary strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 680px) {
   .rail {
     width: 64px;
@@ -607,6 +1049,37 @@ footer {
   .welcome {
     grid-column: auto;
   }
+  .dashboard-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .month-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .metric-note {
+    grid-column: 1 / -1;
+    padding-top: 2px;
+    text-align: left;
+  }
+  .month-metrics > div:nth-child(3) {
+    border-right: 0;
+  }
+  .month-title-row {
+    align-items: start;
+  }
+  .habit-matrix .habit-sticky,
+  .habit-matrix col.habit-column {
+    width: 132px;
+    min-width: 132px;
+    max-width: 132px;
+  }
+  .matrix-scroll {
+    min-height: 280px;
+  }
+}
+@media (max-width: 1600px) {
+  .dashboard-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -616,4 +1089,30 @@ footer {
     animation-duration: 0.01ms;
     transition-duration: 0.01ms;
   }
+}
+.app.sidebar-collapsed .rail {
+  width: 72px;
+  flex-basis: 72px;
+  align-items: center;
+  padding-right: 9px;
+  padding-left: 9px;
+}
+.app.sidebar-collapsed .brand-mark {
+  margin-right: 0;
+  margin-left: 0;
+}
+.app.sidebar-collapsed .sidebar-toggle {
+  margin: -29px 0 17px;
+}
+.app.sidebar-collapsed .nav-button {
+  width: 48px;
+  justify-content: center;
+  padding: 0;
+}
+.app.sidebar-collapsed .nav-button span,
+.app.sidebar-collapsed .rail-bottom span {
+  display: none;
+}
+.app.sidebar-collapsed .rail-bottom {
+  justify-content: center;
 }

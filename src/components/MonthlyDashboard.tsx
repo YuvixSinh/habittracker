@@ -1,0 +1,498 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  buildMonthGrid,
+  calculateDailyCompletion,
+  calculateHabitMonthCompletion,
+  getElapsedMonthDates,
+  getGridEntry,
+  getMonthDates,
+  type MonthEntry,
+  type MonthHabit,
+  monthSummary,
+} from "../domain/monthlyDashboard";
+
+type Props = {
+  month: Date;
+  today: Date;
+  habits: MonthHabit[];
+  entries: MonthEntry[];
+  onMonthChange: (date: Date) => void;
+  onToday: () => void;
+  onSelectDate: (date: string) => void;
+  onSave: (habit: MonthHabit, date: string, completed: boolean, value: number | null) => void;
+};
+
+export function MonthlyDashboard({
+  month,
+  today,
+  habits,
+  entries,
+  onMonthChange,
+  onToday,
+  onSelectDate,
+  onSave,
+}: Props) {
+  const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
+  const year = month.getFullYear();
+  const monthIndex = month.getMonth();
+  const dates = useMemo(() => getMonthDates(year, monthIndex), [year, monthIndex]);
+  const elapsedDates = useMemo(
+    () => getElapsedMonthDates(year, monthIndex, today),
+    [year, monthIndex, today],
+  );
+  const todayKey = localDate(today);
+  const grid = useMemo(() => buildMonthGrid(entries), [entries]);
+  const summary = useMemo(
+    () => monthSummary(habits, entries, elapsedDates),
+    [habits, entries, elapsedDates],
+  );
+  const daily = useMemo(
+    () =>
+      dates.map((date) => {
+        const completion = calculateDailyCompletion(habits, entries, date);
+        return date > todayKey ? { ...completion, percentage: null } : completion;
+      }),
+    [dates, habits, entries, todayKey],
+  );
+  const recordedDays = daily.filter((day) => day.percentage !== null);
+  const average = recordedDays.length
+    ? Math.round(
+        recordedDays.reduce((sum, day) => sum + (day.percentage ?? 0), 0) / recordedDays.length,
+      )
+    : null;
+  const best = recordedDays.reduce<(typeof recordedDays)[number] | null>(
+    (current, day) =>
+      current === null || (day.percentage ?? 0) > (current.percentage ?? 0) ? day : current,
+    null,
+  );
+  const title = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(
+    month,
+  );
+  const isCurrentMonth = year === today.getFullYear() && monthIndex === today.getMonth();
+
+  function moveMonth(offset: number) {
+    onMonthChange(new Date(year, monthIndex + offset, 1));
+  }
+
+  function dateLabel(date: string) {
+    return new Intl.DateTimeFormat(undefined, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }).format(new Date(`${date}T12:00:00`));
+  }
+
+  function saveNumeric(habit: MonthHabit, date: string, text: string) {
+    const key = `${habit.id}:${date}`;
+    setNumericDrafts((previous) => {
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+    if (text.trim() === "") {
+      onSave(habit, date, false, null);
+      return;
+    }
+    const value = Number(text);
+    if (Number.isFinite(value) && value >= 0) onSave(habit, date, false, value);
+  }
+
+  return (
+    <div className="dashboard-view">
+      <section className="dashboard-heading">
+        <div className="month-title-row">
+          <div>
+            <p className="eyebrow">MONTHLY OVERVIEW</p>
+            <h2>{title}</h2>
+          </div>
+          <div className="month-controls" aria-label="Month navigation">
+            <button
+              className="icon-button"
+              onClick={() => moveMonth(-1)}
+              aria-label="Previous month"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              className="secondary-button today-button"
+              onClick={onToday}
+              disabled={isCurrentMonth}
+            >
+              Today
+            </button>
+            <button className="icon-button" onClick={() => moveMonth(1)} aria-label="Next month">
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        </div>
+        <div className="month-metrics" aria-label="Month summary">
+          <div>
+            <span>Active habits</span>
+            <strong>{habits.length}</strong>
+          </div>
+          <div>
+            <span>Completed entries</span>
+            <strong>{summary.completedEntries}</strong>
+          </div>
+          <div>
+            <span>Completion</span>
+            <strong>{summary.percentage === null ? "—" : `${summary.percentage}%`}</strong>
+          </div>
+          <p className="metric-note">
+            {elapsedDates.length === 0
+              ? "No days elapsed in this month yet"
+              : `Based on ${elapsedDates.length} elapsed ${elapsedDates.length === 1 ? "day" : "days"}`}
+          </p>
+        </div>
+      </section>
+
+      <section className="dashboard-workspace" aria-label={`${title} habits`}>
+        <div className="dashboard-main-column">
+          <div className="panel matrix-panel">
+            <div className="panel-title-row">
+              <div>
+                <h2>Habit calendar</h2>
+                <p>Choose a day to open its check-ins and journal.</p>
+              </div>
+              <span className="neutral-key">
+                <i /> Not logged
+              </span>
+            </div>
+            {habits.length === 0 ? (
+              <div className="dashboard-empty">
+                <strong>Your monthly grid starts with a habit</strong>
+                <span>Open Habits to add your first checkbox or numeric habit.</span>
+              </div>
+            ) : (
+              <div
+                className="matrix-scroll"
+                role="region"
+                aria-label="Scrollable monthly habit grid"
+              >
+                <table className="habit-matrix">
+                  <colgroup>
+                    <col className="habit-column" />
+                    {dates.map((date) => (
+                      <col className="date-column" key={date} />
+                    ))}
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th className="habit-sticky matrix-corner" scope="col">
+                        Habit
+                      </th>
+                      {dates.map((date) => {
+                        const weekday = new Date(`${date}T12:00:00`).getDay();
+                        const dateNumber = Number(date.slice(-2));
+                        return (
+                          <th
+                            className={`${weekday === 0 || weekday === 6 ? "weekend" : ""} ${date === todayKey ? "is-today" : ""}`}
+                            key={date}
+                            scope="col"
+                          >
+                            <button
+                              className="day-header-button"
+                              onClick={() => onSelectDate(date)}
+                              aria-label={`Open ${dateLabel(date)}`}
+                              title={`Open ${dateLabel(date)}`}
+                            >
+                              <span>
+                                {new Intl.DateTimeFormat(undefined, { weekday: "short" })
+                                  .format(new Date(`${date}T12:00:00`))
+                                  .slice(0, 2)}
+                              </span>
+                              <strong
+                                style={{ color: date === todayKey ? "var(--accent)" : undefined }}
+                              >
+                                {dateNumber}
+                              </strong>
+                            </button>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {habits.map((habit) => {
+                      const monthly = calculateHabitMonthCompletion(habit, entries, elapsedDates);
+                      return (
+                        <tr key={habit.id}>
+                          <th className="habit-sticky habit-cell-label" scope="row">
+                            <span className="habit-label-line">
+                              <i className="habit-color" style={{ backgroundColor: habit.color }} />
+                              <span>{habit.name}</span>
+                            </span>
+                            {habit.target !== null && (
+                              <small>{`Target ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}`}</small>
+                            )}
+                            <small className="habit-month-stat">
+                              {monthly.percentage === null
+                                ? "No check-ins yet"
+                                : `${monthly.percentage}% this month`}
+                            </small>
+                          </th>
+                          {dates.map((date) => {
+                            const entry = getGridEntry(grid, habit.id, date);
+                            const done = entry
+                              ? habit.target === null
+                                ? entry.completed
+                                : entry.value !== null && entry.value >= habit.target
+                              : false;
+                            const weekday = new Date(`${date}T12:00:00`).getDay();
+                            const cellClass = `${weekday === 0 || weekday === 6 ? "weekend" : ""} ${date === todayKey ? "is-today" : ""}`;
+                            if (habit.target === null) {
+                              return (
+                                <td className={cellClass} key={date}>
+                                  <button
+                                    className={`habit-check-cell ${done ? "is-done" : ""}`}
+                                    onClick={() => onSave(habit, date, !done, null)}
+                                    aria-label={`${habit.name}, ${dateLabel(date)}, ${done ? "complete" : "not complete"}`}
+                                    aria-pressed={done}
+                                    title={`${habit.name} · ${dateLabel(date)}${done ? " · complete" : " · not logged"}`}
+                                  >
+                                    {done ? "✓" : ""}
+                                  </button>
+                                </td>
+                              );
+                            }
+                            const key = `${habit.id}:${date}`;
+                            const draft = numericDrafts[key];
+                            return (
+                              <td className={cellClass} key={date}>
+                                <input
+                                  className={`numeric-cell ${done ? "is-done" : ""}`}
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={
+                                    draft ??
+                                    (entry?.value === null || entry?.value === undefined
+                                      ? ""
+                                      : String(entry.value))
+                                  }
+                                  placeholder="—"
+                                  aria-label={`${habit.name}, ${dateLabel(date)} value; target ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}`}
+                                  title={`${habit.name} · ${dateLabel(date)} · target ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}${entry?.value == null ? " · not logged" : ` · value ${entry.value}`}`}
+                                  onChange={(event) =>
+                                    setNumericDrafts((previous) => ({
+                                      ...previous,
+                                      [key]: event.target.value,
+                                    }))
+                                  }
+                                  onBlur={(event) =>
+                                    saveNumeric(habit, date, event.currentTarget.value)
+                                  }
+                                  onKeyDown={(event) => {
+                                    if (event.key === "Enter") event.currentTarget.blur();
+                                    if (event.key === "Escape") {
+                                      setNumericDrafts((previous) => {
+                                        const next = { ...previous };
+                                        delete next[key];
+                                        return next;
+                                      });
+                                      event.currentTarget.blur();
+                                    }
+                                  }}
+                                />
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <DailyTrend
+            days={daily}
+            average={average}
+            best={best}
+            onSelectDate={onSelectDate}
+            formatDate={dateLabel}
+          />
+        </div>
+
+        <aside className="panel habit-summary-panel" aria-label="Monthly habit progress">
+          <div className="summary-panel-heading">
+            <div>
+              <h2>Habit progress</h2>
+              <p>Completion across elapsed days</p>
+            </div>
+          </div>
+          {habits.length === 0 ? (
+            <p className="summary-empty">Add a habit to see monthly progress.</p>
+          ) : (
+            <ul className="habit-progress-list">
+              {habits.map((habit) => {
+                const progress = calculateHabitMonthCompletion(habit, entries, elapsedDates);
+                return (
+                  <li key={habit.id}>
+                    <div className="progress-label">
+                      <i style={{ backgroundColor: habit.color }} />
+                      <span>{habit.name}</span>
+                      <strong>
+                        {progress.percentage === null ? "—" : `${progress.percentage}%`}
+                      </strong>
+                    </div>
+                    <div
+                      className="progress-track"
+                      aria-label={`${habit.name}: ${progress.percentage === null ? "no logged data" : `${progress.percentage}% complete`}`}
+                    >
+                      <span
+                        style={{
+                          width: `${progress.percentage ?? 0}%`,
+                          backgroundColor: habit.color,
+                        }}
+                      />
+                    </div>
+                    <small>
+                      {progress.percentage === null
+                        ? "No check-ins yet"
+                        : `${progress.completed} of ${progress.total} elapsed days`}
+                    </small>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {elapsedDates.length > 0 && (
+            <p className="denominator-note">Unlogged days remain visually blank in the calendar.</p>
+          )}
+        </aside>
+      </section>
+    </div>
+  );
+}
+
+function DailyTrend({
+  days,
+  average,
+  best,
+  onSelectDate,
+  formatDate,
+}: {
+  days: ReturnType<typeof calculateDailyCompletion>[];
+  average: number | null;
+  best: ReturnType<typeof calculateDailyCompletion> | null;
+  onSelectDate: (date: string) => void;
+  formatDate: (date: string) => string;
+}) {
+  const points = days
+    .map((day, index) => (day.percentage === null ? null : { day, index }))
+    .filter((point): point is { day: (typeof days)[number]; index: number } => point !== null);
+  const width = 760;
+  const height = 220;
+  const left = 42;
+  const right = width - 14;
+  const top = 16;
+  const bottom = height - 30;
+  const xFor = (index: number) =>
+    left + (days.length <= 1 ? 0 : (index / (days.length - 1)) * (right - left));
+  const yFor = (percentage: number) => bottom - (percentage / 100) * (bottom - top);
+  const polyline = points
+    .map(({ day, index }) => `${xFor(index)},${yFor(day.percentage ?? 0)}`)
+    .join(" ");
+  const trackedDates = points.length;
+
+  return (
+    <section className="panel trend-panel" aria-labelledby="trend-title">
+      <div className="panel-title-row trend-title-row">
+        <div>
+          <h2 id="trend-title">Daily completion trend</h2>
+          <p>Only days with at least one saved habit entry are plotted.</p>
+        </div>
+        <span className="trend-average">
+          {average === null ? "—" : `${average}%`}
+          <small> average</small>
+        </span>
+      </div>
+      {trackedDates === 0 ? (
+        <div className="chart-empty">Log a habit on a day to start this month’s trend.</div>
+      ) : (
+        <div className="chart-scroll">
+          <svg
+            className="trend-chart"
+            viewBox={`0 0 ${width} ${height}`}
+            role="group"
+            aria-label={`Daily habit completion trend. Average ${average} percent across ${trackedDates} tracked days.`}
+          >
+            {[0, 50, 100].map((value) => (
+              <g key={value}>
+                <line
+                  x1={left}
+                  x2={right}
+                  y1={yFor(value)}
+                  y2={yFor(value)}
+                  className="chart-grid-line"
+                />
+                <text
+                  x={left - 9}
+                  y={yFor(value) + 4}
+                  textAnchor="end"
+                  className="chart-axis-label"
+                >
+                  {value}%
+                </text>
+              </g>
+            ))}
+            {days.map((day, index) =>
+              index % 5 === 0 || index === days.length - 1 ? (
+                <text
+                  key={day.date}
+                  x={xFor(index)}
+                  y={height - 7}
+                  textAnchor="middle"
+                  className="chart-axis-label"
+                >
+                  {Number(day.date.slice(-2))}
+                </text>
+              ) : null,
+            )}
+            {points.length > 1 && <polyline points={polyline} className="trend-line" />}
+            {points.map(({ day, index }) => (
+              <circle
+                key={day.date}
+                className="trend-point"
+                cx={xFor(index)}
+                cy={yFor(day.percentage ?? 0)}
+                r="5"
+                role="button"
+                tabIndex={0}
+                aria-label={`${formatDate(day.date)}: ${day.percentage}% complete, ${day.completed} of ${day.total} habits`}
+                onClick={() => onSelectDate(day.date)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onSelectDate(day.date);
+                  }
+                }}
+              >
+                <title>{`${formatDate(day.date)} · ${day.percentage}% · ${day.completed} of ${day.total} habits`}</title>
+              </circle>
+            ))}
+          </svg>
+        </div>
+      )}
+      <div className="trend-summary" aria-live="polite">
+        <span>
+          <strong>{average === null ? "—" : `${average}%`}</strong> average daily completion
+        </span>
+        <span>
+          <strong>{best === null ? "—" : `${best.percentage}%`}</strong> best recorded day
+          {best ? ` · ${formatDate(best.date)}` : ""}
+        </span>
+        <span>
+          <strong>{trackedDates}</strong> tracked {trackedDates === 1 ? "day" : "days"}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function localDate(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}

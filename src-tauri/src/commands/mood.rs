@@ -10,7 +10,10 @@ use crate::{
 };
 
 fn validate_date(date: &str) -> Result<(), AppError> {
-    if NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() || date.len() != 10 {
+    let valid = date.len() == 10
+        && NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .is_ok_and(|parsed| parsed.format("%Y-%m-%d").to_string() == date);
+    if !valid {
         return Err(AppError::Validation(
             "Date must use YYYY-MM-DD format.".into(),
         ));
@@ -125,6 +128,7 @@ pub fn mood_entry_delete(
 
 #[cfg(test)]
 mod tests {
+    use super::validate_date;
     use crate::database::migrations::apply_migrations;
     use rusqlite::{Connection, params};
 
@@ -152,5 +156,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!((count, mood), (1, 8));
+    }
+
+    #[test]
+    fn mood_dates_require_exact_local_date_format() {
+        assert!(validate_date("2026-11-18").is_ok());
+        assert!(validate_date("2026-1-18").is_err());
+        assert!(validate_date("2026-11-8").is_err());
+        assert!(validate_date("2026-02-30").is_err());
     }
 }

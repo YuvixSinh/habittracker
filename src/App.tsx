@@ -12,13 +12,15 @@ import { habitsApi } from "./api/habits";
 import { journalApi, validateJournalContent } from "./api/journal";
 import { type MoodInput, moodApi } from "./api/mood";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
-import { formatLocalDate } from "./domain/dates";
+import { MonthlyDashboard } from "./components/MonthlyDashboard";
+import { formatLocalDate, parseLocalDate, shiftLocalDate } from "./domain/dates";
 import { completionSummary, isHabitComplete } from "./domain/habitCompletion";
 import { journalWordCount, shouldPersistJournalContent } from "./domain/journal";
+import { getMonthDates } from "./domain/monthlyDashboard";
 import { moodAverages } from "./domain/mood";
 import type { Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry } from "./types/models";
 
-type Page = "today" | "habits" | "journal" | "settings";
+type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
 type Theme = "dark" | "light" | "system";
 const emptyInput: HabitInput = { name: "", target: null, unit: null, color: "#EFB366" };
 const HOURS = [
@@ -49,11 +51,13 @@ const HOURS = [
 ] as const;
 
 export default function App() {
-  const [page, setPage] = useState<Page>("today");
+  const [page, setPage] = useState<Page>("dashboard");
   const [theme, setTheme] = useState<Theme>("dark");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [habits, setHabits] = useState<Habit[]>([]);
   const [entries, setEntries] = useState<HabitEntry[]>([]);
+  const [monthEntries, setMonthEntries] = useState<HabitEntry[]>([]);
   const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([]);
   const [moodHour, setMoodHour] = useState<number | null>(null);
   const [moodDraft, setMoodDraft] = useState<MoodInput | null>(null);
@@ -68,6 +72,20 @@ export default function App() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const date = formatLocalDate(selectedDate);
+  const monthYear = selectedDate.getFullYear();
+  const monthIndex = selectedDate.getMonth();
+  const today = new Date();
+  const reloadMonth = useCallback(async () => {
+    const firstDate = `${String(monthYear).padStart(4, "0")}-${String(monthIndex + 1).padStart(2, "0")}-01`;
+    const monthDates = getMonthDates(monthYear, monthIndex);
+    const lastDate = monthDates[monthDates.length - 1];
+    if (!lastDate) return;
+    try {
+      setMonthEntries(await habitsApi.entries(firstDate, lastDate));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }, [monthYear, monthIndex]);
   const reload = useCallback(async () => {
     setLoading(true);
     try {
@@ -95,6 +113,9 @@ export default function App() {
   useEffect(() => {
     void reload();
   }, [reload]);
+  useEffect(() => {
+    void reloadMonth();
+  }, [reloadMonth]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
@@ -162,23 +183,34 @@ export default function App() {
       setFormOpen(false);
       setForm(emptyInput);
       await reload();
+      await reloadMonth();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+  async function saveForDate(
+    habit: Pick<Habit, "id">,
+    targetDate: string,
+    completed: boolean,
+    value: number | null,
+  ) {
+    try {
+      await habitsApi.saveToday(habit.id, targetDate, completed, value);
+      await reloadMonth();
+      if (targetDate === date) await reload();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
   async function save(habit: Habit, completed: boolean, value: number | null) {
-    try {
-      await habitsApi.saveToday(habit.id, date, completed, value);
-      await reload();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
+    await saveForDate(habit, date, completed, value);
   }
   async function remove(habit: Habit) {
     if (!window.confirm(`Delete “${habit.name}” and its history?`)) return;
     try {
       await habitsApi.remove(habit.id);
       await reload();
+      await reloadMonth();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -220,9 +252,7 @@ export default function App() {
       const saved = await persistJournal(journalContent, date);
       if (!saved) return;
     }
-    setSelectedDate(
-      (current) => new Date(current.getFullYear(), current.getMonth(), current.getDate() + days),
-    );
+    setSelectedDate((current) => shiftLocalDate(current, days));
   }
   const averages = moodAverages(moodEntries);
   const dateLabel = new Intl.DateTimeFormat(undefined, {
@@ -232,15 +262,25 @@ export default function App() {
     year: "numeric",
   }).format(selectedDate);
   return (
-    <div className="app" data-theme={theme}>
+    <div className={`app ${sidebarCollapsed ? "sidebar-collapsed" : ""}`} data-theme={theme}>
       <aside className="rail" aria-label="Main navigation">
         <div className="brand-mark" aria-hidden="true">
           D
         </div>
-        <nav className="nav-list">
+        <button
+          className="sidebar-toggle"
+          onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!sidebarCollapsed}
+          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        >
+          {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+        </button>
+        <nav className="nav-list" id="daymark-navigation">
           {(
             [
-              ["today", "Today", CalendarDays],
+              ["dashboard", "Dashboard", CalendarDays],
+              ["today", "Day detail", Check],
               ["habits", "Habits", Check],
               ["journal", "Journal", BookOpen],
               ["settings", "Settings", Settings],
@@ -251,6 +291,7 @@ export default function App() {
               className={`nav-button ${page === key ? "active" : ""}`}
               onClick={() => setPage(key)}
               aria-current={page === key ? "page" : undefined}
+              aria-label={label}
             >
               {(() => {
                 const Icon = icon;
@@ -270,16 +311,18 @@ export default function App() {
           <div>
             <p className="eyebrow">DAYMARK</p>
             <h1>
-              {page === "today"
-                ? "Today"
-                : page === "habits"
-                  ? "Habits"
-                  : page === "journal"
-                    ? "Journal"
-                    : "Settings"}
+              {page === "dashboard"
+                ? "Dashboard"
+                : page === "today"
+                  ? "Day detail"
+                  : page === "habits"
+                    ? "Habits"
+                    : page === "journal"
+                      ? "Journal"
+                      : "Settings"}
             </h1>
           </div>
-          {page !== "settings" && (
+          {(page === "today" || page === "journal") && (
             <div className="date-controls" aria-label="Date navigation">
               <button
                 className="icon-button"
@@ -329,8 +372,30 @@ export default function App() {
                 SQLite database on this computer.
               </p>
             </section>
-            <BackupRestorePanel onRestored={reload} />
+            <BackupRestorePanel
+              onRestored={async () => {
+                await reload();
+                await reloadMonth();
+              }}
+            />
           </>
+        ) : page === "dashboard" ? (
+          <MonthlyDashboard
+            month={selectedDate}
+            today={today}
+            habits={habits}
+            entries={monthEntries}
+            onMonthChange={setSelectedDate}
+            onToday={() => setSelectedDate(new Date())}
+            onSelectDate={(targetDate) => {
+              const parsedDate = parseLocalDate(targetDate);
+              if (parsedDate) setSelectedDate(parsedDate);
+              setPage("today");
+            }}
+            onSave={(habit, targetDate, completed, value) => {
+              void saveForDate(habit, targetDate, completed, value);
+            }}
+          />
         ) : (
           <>
             {(page === "today" || page === "journal") && (
@@ -399,7 +464,7 @@ export default function App() {
                     <span className="section-icon">
                       <Check size={17} />
                     </span>
-                    <h2>{page === "today" ? "Today’s habits" : "Your habits"}</h2>
+                    <h2>{page === "today" ? `Habits for ${dateLabel}` : "Your habits"}</h2>
                   </div>
                   <button className="primary-button" onClick={() => openForm()}>
                     Add habit

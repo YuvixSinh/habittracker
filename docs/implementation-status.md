@@ -42,6 +42,15 @@
 - Settings uses native JSON file dialogs, shows safe record counts and export time, and asks for explicit confirmation before replacement.
 - Native-window export, validation summary, explicit replacement confirmation, restoration of all four data categories, restart persistence, and rejection of malformed JSON without changing current data were manually verified. Automated checks also pass; see [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md) for exact commands and results.
 
+### Phase 6: monthly habit dashboard and visual simplification
+
+- Daymark opens on a month-by-month habit grid with every real calendar date, live checkbox/numeric entries, previous/next month navigation, and a Today control.
+- Clicking a date header opens the daily detail view for that exact local date, including its existing habit, mood/energy, and journal data.
+- Monthly summaries show active habits, completed entries, and completion percentage. A local SVG line chart shows recorded daily completion, and each habit has a compact progress summary.
+- The selected month's date range and daily values use local calendar dates. Future dates are excluded from current-month progress, and unlogged days remain blank.
+- The navigation rail can collapse. The dark theme uses a near-black canvas and the rail now shares that canvas color; light and system themes remain available.
+- Automated JavaScript and Rust checks pass. Native-window checks confirmed the dashboard, month navigation, date-to-detail navigation, existing mood/journal data, restart persistence, and backup export/restore smoke test. See [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md) for exact results.
+
 ## Not implemented in this MVP
 
 Mood charts/history, emotions/tags, insights, journal search, CSV export, reminders, tray behavior, encryption, PWA support, cloud sync, and installer packaging are deferred.
