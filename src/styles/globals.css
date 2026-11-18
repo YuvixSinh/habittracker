@@ -183,6 +183,38 @@ h2 {
   margin-top: 18px;
   padding: 22px;
 }
+.journal-panel {
+  margin-top: 18px;
+  padding: 22px;
+}
+.journal-meta {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.journal-editor {
+  display: block;
+  width: 100%;
+  min-height: 280px;
+  margin-top: 18px;
+  padding: 15px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.65;
+}
+.journal-editor:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.journal-hint {
+  margin: 9px 0 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
 .mood-summary {
   margin: 5px 0 0;
   color: var(--ink-muted);
@@ -373,6 +405,10 @@ h2 {
 }
 .section-heading > div {
   gap: 10px;
+}
+.journal-panel .section-heading > div > div {
+  display: grid;
+  gap: 4px;
 }
 .section-icon {
   display: grid;

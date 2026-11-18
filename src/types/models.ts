@@ -31,3 +31,10 @@ export type MoodEntry = {
   createdAt: string;
   updatedAt: string;
 };
+export type JournalEntry = {
+  id: string;
+  date: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+};

@@ -1,13 +1,23 @@
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Settings, SunMoon } from "lucide-react";
+import {
+  BookOpen,
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Settings,
+  SunMoon,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { habitsApi } from "./api/habits";
+import { journalApi, validateJournalContent } from "./api/journal";
 import { type MoodInput, moodApi } from "./api/mood";
 import { formatLocalDate } from "./domain/dates";
 import { completionSummary, isHabitComplete } from "./domain/habitCompletion";
+import { journalWordCount, shouldPersistJournalContent } from "./domain/journal";
 import { moodAverages } from "./domain/mood";
-import type { Habit, HabitEntry, HabitInput, MoodEntry } from "./types/models";
+import type { Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry } from "./types/models";
 
-type Page = "today" | "habits" | "settings";
+type Page = "today" | "habits" | "journal" | "settings";
 type Theme = "dark" | "light" | "system";
 const emptyInput: HabitInput = { name: "", target: null, unit: null, color: "#EFB366" };
 const HOURS = [
@@ -46,6 +56,11 @@ export default function App() {
   const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([]);
   const [moodHour, setMoodHour] = useState<number | null>(null);
   const [moodDraft, setMoodDraft] = useState<MoodInput | null>(null);
+  const [journalEntry, setJournalEntry] = useState<JournalEntry | null>(null);
+  const [journalContent, setJournalContent] = useState("");
+  const [journalLoadedDate, setJournalLoadedDate] = useState("");
+  const [journalDirty, setJournalDirty] = useState(false);
+  const [journalStatus, setJournalStatus] = useState<"saved" | "saving" | "unsaved">("saved");
   const [editing, setEditing] = useState<Habit | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<HabitInput>(emptyInput);
@@ -55,14 +70,20 @@ export default function App() {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextHabits, nextEntries, nextMoodEntries] = await Promise.all([
+      const [nextHabits, nextEntries, nextMoodEntries, nextJournalEntry] = await Promise.all([
         habitsApi.list(),
         habitsApi.entries(date, date),
         moodApi.list(date),
+        journalApi.get(date),
       ]);
       setHabits(nextHabits);
       setEntries(nextEntries);
       setMoodEntries(nextMoodEntries);
+      setJournalEntry(nextJournalEntry);
+      setJournalContent(nextJournalEntry?.content ?? "");
+      setJournalLoadedDate(date);
+      setJournalDirty(false);
+      setJournalStatus("saved");
       setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -76,6 +97,36 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+  const persistJournal = useCallback(
+    async (content: string, targetDate: string): Promise<boolean> => {
+      try {
+        validateJournalContent(content);
+        setJournalStatus("saving");
+        if (shouldPersistJournalContent(content)) {
+          const saved = await journalApi.save(targetDate, content);
+          if (targetDate === date) setJournalEntry(saved);
+        } else {
+          await journalApi.remove(targetDate);
+          if (targetDate === date) setJournalEntry(null);
+        }
+        if (targetDate === date) {
+          setJournalDirty(false);
+          setJournalStatus("saved");
+        }
+        return true;
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+        if (targetDate === date) setJournalStatus("unsaved");
+        return false;
+      }
+    },
+    [date],
+  );
+  useEffect(() => {
+    if (!journalDirty || journalLoadedDate !== date) return;
+    const timer = window.setTimeout(() => void persistJournal(journalContent, date), 500);
+    return () => window.clearTimeout(timer);
+  }, [date, journalContent, journalDirty, journalLoadedDate, persistJournal]);
   const entryFor = (habitId: string) => entries.find((entry) => entry.habitId === habitId);
   const summary = useMemo(
     () =>
@@ -154,6 +205,24 @@ export default function App() {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
+  function changeJournalContent(content: string) {
+    if (content.length > 100_000) {
+      setError("Journal entries must be 100,000 characters or fewer.");
+      return;
+    }
+    setJournalContent(content);
+    setJournalDirty(true);
+    setJournalStatus("unsaved");
+  }
+  async function changeDateBy(days: number) {
+    if (journalDirty && journalLoadedDate === date) {
+      const saved = await persistJournal(journalContent, date);
+      if (!saved) return;
+    }
+    setSelectedDate(
+      (current) => new Date(current.getFullYear(), current.getMonth(), current.getDate() + days),
+    );
+  }
   const averages = moodAverages(moodEntries);
   const dateLabel = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
@@ -172,6 +241,7 @@ export default function App() {
             [
               ["today", "Today", CalendarDays],
               ["habits", "Habits", Check],
+              ["journal", "Journal", BookOpen],
               ["settings", "Settings", Settings],
             ] as const
           ).map(([key, label, icon]) => (
@@ -198,26 +268,32 @@ export default function App() {
         <header className="topbar">
           <div>
             <p className="eyebrow">DAYMARK</p>
-            <h1>{page === "today" ? "Today" : page === "habits" ? "Habits" : "Settings"}</h1>
+            <h1>
+              {page === "today"
+                ? "Today"
+                : page === "habits"
+                  ? "Habits"
+                  : page === "journal"
+                    ? "Journal"
+                    : "Settings"}
+            </h1>
           </div>
           {page !== "settings" && (
             <div className="date-controls" aria-label="Date navigation">
               <button
                 className="icon-button"
-                onClick={() =>
-                  setSelectedDate((d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1))
-                }
+                onClick={() => void changeDateBy(-1)}
                 aria-label="Previous day"
+                disabled={journalStatus === "saving"}
               >
                 <ChevronLeft size={18} />
               </button>
               <span>{dateLabel}</span>
               <button
                 className="icon-button"
-                onClick={() =>
-                  setSelectedDate((d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1))
-                }
+                onClick={() => void changeDateBy(1)}
                 aria-label="Next day"
+                disabled={journalStatus === "saving"}
               >
                 <ChevronRight size={18} />
               </button>
@@ -252,6 +328,48 @@ export default function App() {
           </section>
         ) : (
           <>
+            {(page === "today" || page === "journal") && (
+              <section className="panel journal-panel" aria-labelledby="journal-title">
+                <div className="section-heading">
+                  <div>
+                    <span className="section-icon journal">✎</span>
+                    <div>
+                      <h2 id="journal-title">Daily journal</h2>
+                      <p className="journal-meta">
+                        {journalWordCount(journalContent)} words{" "}
+                        <span aria-live="polite">
+                          ·{" "}
+                          {journalStatus === "saved"
+                            ? "Saved locally"
+                            : journalStatus === "saving"
+                              ? "Saving…"
+                              : "Unsaved changes"}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    className="primary-button"
+                    onClick={() => void persistJournal(journalContent, date)}
+                    disabled={!journalDirty && !journalEntry}
+                  >
+                    {journalStatus === "saving" ? "Saving…" : "Save"}
+                  </button>
+                </div>
+                <textarea
+                  className="journal-editor"
+                  aria-label="Daily journal Markdown text"
+                  maxLength={100_000}
+                  disabled={journalLoadedDate !== date || journalStatus === "saving"}
+                  value={journalContent}
+                  onChange={(event) => changeJournalContent(event.target.value)}
+                  placeholder="Write a few thoughts about your day… Markdown is welcome."
+                />
+                <p className="journal-hint">
+                  Plain text with Markdown support. Your writing stays on this computer.
+                </p>
+              </section>
+            )}
             {page === "today" && (
               <section className="welcome panel">
                 <div>
@@ -269,103 +387,108 @@ export default function App() {
                 </div>
               </section>
             )}
-            <section className="panel habit-panel">
-              <div className="section-heading">
-                <div>
-                  <span className="section-icon">
-                    <Check size={17} />
-                  </span>
-                  <h2>{page === "today" ? "Today’s habits" : "Your habits"}</h2>
+            {(page === "today" || page === "habits") && (
+              <section className="panel habit-panel">
+                <div className="section-heading">
+                  <div>
+                    <span className="section-icon">
+                      <Check size={17} />
+                    </span>
+                    <h2>{page === "today" ? "Today’s habits" : "Your habits"}</h2>
+                  </div>
+                  <button className="primary-button" onClick={() => openForm()}>
+                    Add habit
+                  </button>
                 </div>
-                <button className="primary-button" onClick={() => openForm()}>
-                  Add habit
-                </button>
-              </div>
-              {loading ? (
-                <p className="empty-copy">Loading your local habits…</p>
-              ) : habits.length === 0 ? (
-                <p className="empty-copy">
-                  No habits yet. Add one small thing you want to do today.
-                </p>
-              ) : (
-                <div className="habit-list">
-                  {habits.map((habit) => {
-                    const entry = entryFor(habit.id);
-                    const done = isHabitComplete({
-                      target: habit.target,
-                      completed: entry?.completed ?? false,
-                      value: entry?.value ?? null,
-                    });
-                    return (
-                      <article className="habit-row" key={habit.id}>
-                        {page === "today" &&
-                          (habit.target === null ? (
-                            <label className="check-line">
-                              <input
-                                type="checkbox"
-                                checked={done}
-                                onChange={(event) => void save(habit, event.target.checked, null)}
-                              />
-                              <span className="habit-color" style={{ background: habit.color }} />
-                              {habit.name}
-                            </label>
-                          ) : (
-                            <label className="numeric-line">
-                              <span className="habit-color" style={{ background: habit.color }} />
-                              <span>
+                {loading ? (
+                  <p className="empty-copy">Loading your local habits…</p>
+                ) : habits.length === 0 ? (
+                  <p className="empty-copy">
+                    No habits yet. Add one small thing you want to do today.
+                  </p>
+                ) : (
+                  <div className="habit-list">
+                    {habits.map((habit) => {
+                      const entry = entryFor(habit.id);
+                      const done = isHabitComplete({
+                        target: habit.target,
+                        completed: entry?.completed ?? false,
+                        value: entry?.value ?? null,
+                      });
+                      return (
+                        <article className="habit-row" key={habit.id}>
+                          {page === "today" &&
+                            (habit.target === null ? (
+                              <label className="check-line">
+                                <input
+                                  type="checkbox"
+                                  checked={done}
+                                  onChange={(event) => void save(habit, event.target.checked, null)}
+                                />
+                                <span className="habit-color" style={{ background: habit.color }} />
                                 {habit.name}
-                                {habit.unit ? ` (${habit.unit})` : ""}
-                              </span>
-                              <input
-                                aria-label={`${habit.name} value`}
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={entry?.value ?? ""}
-                                placeholder={`Target ${habit.target}`}
-                                onChange={(event) => {
-                                  const value =
-                                    event.target.value === "" ? null : Number(event.target.value);
-                                  if (value === null || Number.isFinite(value))
-                                    void save(habit, false, value);
-                                }}
-                              />
-                            </label>
-                          ))}
-                        {page === "habits" && (
-                          <>
-                            <span className="habit-color" style={{ background: habit.color }} />
-                            <div className="habit-info">
-                              <strong>{habit.name}</strong>
-                              <span>
-                                {habit.target === null
-                                  ? "Checkbox habit"
-                                  : `Target: ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}`}
-                              </span>
-                            </div>
-                            <button className="secondary-button" onClick={() => openForm(habit)}>
-                              Edit
-                            </button>
-                            <button className="secondary-button" onClick={() => void remove(habit)}>
-                              Delete
-                            </button>
-                          </>
-                        )}
-                        {page === "today" && (
-                          <span className={`completion-tag ${done ? "done" : ""}`}>
-                            {done
-                              ? "Complete"
-                              : habit.target === null
-                                ? "Not done"
-                                : `Target ${habit.target}`}
-                          </span>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+                              </label>
+                            ) : (
+                              <label className="numeric-line">
+                                <span className="habit-color" style={{ background: habit.color }} />
+                                <span>
+                                  {habit.name}
+                                  {habit.unit ? ` (${habit.unit})` : ""}
+                                </span>
+                                <input
+                                  aria-label={`${habit.name} value`}
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={entry?.value ?? ""}
+                                  placeholder={`Target ${habit.target}`}
+                                  onChange={(event) => {
+                                    const value =
+                                      event.target.value === "" ? null : Number(event.target.value);
+                                    if (value === null || Number.isFinite(value))
+                                      void save(habit, false, value);
+                                  }}
+                                />
+                              </label>
+                            ))}
+                          {page === "habits" && (
+                            <>
+                              <span className="habit-color" style={{ background: habit.color }} />
+                              <div className="habit-info">
+                                <strong>{habit.name}</strong>
+                                <span>
+                                  {habit.target === null
+                                    ? "Checkbox habit"
+                                    : `Target: ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}`}
+                                </span>
+                              </div>
+                              <button className="secondary-button" onClick={() => openForm(habit)}>
+                                Edit
+                              </button>
+                              <button
+                                className="secondary-button"
+                                onClick={() => void remove(habit)}
+                              >
+                                Delete
+                              </button>
+                            </>
+                          )}
+                          {page === "today" && (
+                            <span className={`completion-tag ${done ? "done" : ""}`}>
+                              {done
+                                ? "Complete"
+                                : habit.target === null
+                                  ? "Not done"
+                                  : `Target ${habit.target}`}
+                            </span>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
             {page === "today" && (
               <section className="panel mood-panel" aria-labelledby="mood-title">
                 <div className="section-heading">

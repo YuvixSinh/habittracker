@@ -80,3 +80,20 @@ pub struct SaveMoodEntryInput {
     pub energy: u8,
     pub note: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalEntry {
+    pub id: String,
+    pub date: String,
+    pub content: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveJournalEntryInput {
+    pub date: String,
+    pub content: String,
+}

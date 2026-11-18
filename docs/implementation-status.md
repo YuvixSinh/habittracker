@@ -25,6 +25,15 @@
 - Native-window logging, averages, editing, restart persistence, and clearing were manually verified.
 - Automated validation passed; see [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md) for exact commands and results.
 
+### Phase 4: local daily journal
+
+- A versioned SQLite migration adds only `journal_entries`, with one unique row per local date.
+- Rust owns typed get, upsert, and delete commands; journal text is parameterized, validated, and limited to 100,000 characters.
+- Today and Journal views show a plain Markdown-text editor for the selected date, with a word count, explicit Save button, and 500 ms debounced local save.
+- Blank or whitespace-only content removes its row; an empty new entry does not create a row.
+- The Journal view provides date-by-date navigation without search or templates.
+- Native-window tests confirmed saving, independent dates, restart persistence, and deletion. JavaScript and Rust checks passed; see [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md).
+
 ## Not implemented in this MVP
 
-Journaling, mood charts/history, emotions/tags, insights, backup/export, reminders, tray behavior, encryption, PWA support, cloud sync, and installer packaging are deferred.
+Mood charts/history, emotions/tags, insights, journal search, backup/export, reminders, tray behavior, encryption, PWA support, cloud sync, and installer packaging are deferred.

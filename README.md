@@ -10,8 +10,9 @@ Daymark is a private Windows desktop app for tracking daily habits, mood, and en
 - View, edit, and delete habits in the Habits screen.
 - Record an optional mood and energy score from 1 to 10 for any hour of the day, with an optional note.
 - See daily mood and energy averages calculated from logged hours only. Empty hours never lower an average.
+- Write one plain-text Markdown journal entry for each date. Entries save locally after a short pause, or with the Save button, and can be revisited in the Journal view.
 - Choose dark, light, or system appearance.
-- Close and reopen the app without losing your habits or check-ins.
+- Close and reopen the app without losing your habits, check-ins, or journal entries.
 
 ## Before you start
 
@@ -58,7 +59,7 @@ Daymark should open in its own desktop window. Leave the command prompt open whi
 
 ## Your local data
 
-All habits and mood check-ins are kept in one SQLite database on your Windows account:
+All habits, mood check-ins, and journal entries are kept in one SQLite database on your Windows account:
 
 ```text
 %APPDATA%\app.daymark.local\daymark.sqlite3
@@ -86,6 +87,6 @@ cargo check
 
 ## Not included yet
 
-Daymark does not currently include journaling, mood charts or history views, exports/backups, reminders, tray behavior, installer packaging, encryption, cloud sync, or a web/mobile version.
+Daymark does not currently include mood charts or history views, journal search, exports/backups, reminders, tray behavior, installer packaging, encryption, cloud sync, or a web/mobile version.
 
 For the detailed implementation record, see [`docs/AGENT_HANDOFF.md`](docs/AGENT_HANDOFF.md).

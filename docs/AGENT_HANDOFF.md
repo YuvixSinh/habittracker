@@ -2,7 +2,58 @@
 
 ## Current phase and status
 
-Phase 3 — local hourly mood and energy tracking — is implemented, validated, and manually verified in the native Daymark window. Phase 1 and Phase 2 remain accepted and unchanged. Do not start journal/Phase 4 work without a new instruction.
+Phase 4 — local daily journal — is implemented, validated, and manually verified in the native Daymark window. Phases 1–3 remain accepted and unchanged. Do not start Phase 5 or deferred features without a new instruction.
+
+## Phase 4 journal implementation and verification
+
+### Files changed
+
+- `src-tauri/migrations/003_journal_entries.sql` — one unique entry per local date; content length constraint.
+- `src-tauri/src/database/migrations.rs` — applies migration version 3.
+- `src-tauri/src/models/mod.rs` — typed journal entry and save input.
+- `src-tauri/src/commands/journal.rs` — validated typed get/upsert/delete commands using parameterized SQL; Rust migration/upsert/delete tests.
+- `src-tauri/src/commands/mod.rs` and `src-tauri/src/lib.rs` — command module and handler registration.
+- `src-tauri/src/commands/habits.rs` — migration idempotency test now expects version 3.
+- `src/types/models.ts`, `src/api/journal.ts`, `src/domain/journal.ts` — frontend type, typed API wrapper/validation, word count and blank-content helper.
+- `src/App.tsx` — Today and Journal editors, selected-date loading, 500 ms autosave, explicit Save, deletion on clearing, and save-safe date navigation.
+- `src/styles/globals.css` — journal card and editor styling.
+- `src/test/journal.test.ts` — word count, whitespace-only content, and local-date tests.
+- `README.md` and `docs/implementation-status.md` — user setup and implementation notes updated.
+- `docs/AGENT_HANDOFF.md` — this record.
+
+### Validation actually run
+
+- `npm.cmd run check` — PASS; Biome checked 32 files and TypeScript passed.
+- `npm.cmd test` — PASS; 3 test files, 12 tests, 0 failures.
+- `npm.cmd run build` — PASS; TypeScript and Vite production build completed.
+- From `src-tauri` in the Visual Studio Developer Command Prompt: `cargo fmt --check` — PASS.
+- `cargo test` — PASS; 7 Rust tests, 0 failures, including journal date/content validation.
+- `cargo check` — PASS.
+- `git diff --check` — PASS; only standard Git LF-to-CRLF working-copy notices appeared.
+
+### Native-window verification
+
+- Started `npm.cmd run tauri dev` from the Visual Studio Developer Command Prompt; Vite served `http://127.0.0.1:5173/` and the native Daymark window rendered.
+- Wrote a test entry for 2026-11-18 and observed `Saved locally` after autosave.
+- Wrote a different test entry for 2026-11-19; it appeared independently. Navigating back showed the original 2026-11-18 entry.
+- Closed and restarted the native app. Both date-specific entries were present again.
+- Cleared the 2026-11-18 entry, used Save, restarted again, and confirmed it remained empty.
+- Cleared and saved the temporary 2026-11-19 test entry. The temporary journal rows are removed; existing habit and mood data were left unchanged.
+- Native development session is currently running in terminal session 78531. Stop it with `Ctrl+C` in that terminal, or close the Daymark window.
+
+### Port conflict encountered and resolved
+
+- First native launch reported `Error: Port 5173 is already in use` from the Vite beforeDevCommand.
+- Port owner was PID 31304, `node.exe` running the repository's `node_modules\\vite\\bin\\vite.js --host 127.0.0.1` command (created 2026-11-18 10:23:02).
+- Closed only confirmed project-local Daymark/Vite processes, then relaunched successfully on the required port. No project configuration change was needed.
+
+### Remaining Phase 4 work
+
+- None. Phase 4 is complete. Do not proceed beyond the journal MVP until the owner gives the next phase scope.
+
+### Exact next command
+
+- No implementation command is pending. If resuming the app for a visual spot-check, run from the repo root in the Visual Studio Developer Command Prompt: `npm.cmd run tauri dev`.
 
 ## Phase 3 native verification
 

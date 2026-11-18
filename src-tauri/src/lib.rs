@@ -25,6 +25,9 @@ pub fn run() {
             commands::mood::mood_entries_list,
             commands::mood::mood_entry_upsert,
             commands::mood::mood_entry_delete,
+            commands::journal::journal_entry_get,
+            commands::journal::journal_entry_upsert,
+            commands::journal::journal_entry_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Daymark");
