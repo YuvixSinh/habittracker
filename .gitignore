@@ -10,4 +10,9 @@ src-tauri/target/
 *.db
 *.db-shm
 *.db-wal
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+daymark-backup-*.json
+*.log
 .DS_Store

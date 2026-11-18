@@ -40,7 +40,7 @@
 - Rust validates the full backup, including field types, IDs, unique pairs, and habit references, before any import.
 - Replacement import uses one SQLite transaction and preserves schema migration metadata; failures roll back the replacement.
 - Settings uses native JSON file dialogs, shows safe record counts and export time, and asks for explicit confirmation before replacement.
-- Automated checks pass. Native-window verification is still in progress because the Windows file picker became unavailable to the automation; see [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md) for the exact remaining manual steps.
+- Native-window export, validation summary, explicit replacement confirmation, restoration of all four data categories, restart persistence, and rejection of malformed JSON without changing current data were manually verified. Automated checks also pass; see [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md) for exact commands and results.
 
 ## Not implemented in this MVP
 

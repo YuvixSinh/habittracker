@@ -75,7 +75,7 @@ The database is not uploaded anywhere. If you move to another computer, the proj
 3. To restore a backup, choose **Choose backup to import**, select a Daymark JSON backup, and review the counts shown.
 4. Choose **Review and replace data**, then confirm **Replace data** in the warning dialog.
 
-Import replaces the current habits, habit history, mood entries, and journal entries with the records in that backup. Daymark validates the entire file before making any changes. The JSON file stays at the location you choose and is not uploaded.
+Import replaces the current habits, habit history, mood entries, and journal entries with the records in that backup. Daymark checks the complete file and shows its record counts before asking you to confirm. If the file is invalid, no data is imported. Keep a copy of any data you want to preserve before confirming replacement. The JSON file stays at the location you choose and is not uploaded.
 
 ## Checking that changes work
 
