@@ -18,6 +18,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "icon": ["icons/32.png", "icons/128.png", "icons/256.png", "icons/icon.ico"],
     "category": "Productivity",
     "shortDescription": "Private habit, mood, and journal workspace",
     "longDescription": "A local-first personal reflection workspace.",

@@ -10,7 +10,7 @@ Phase 1 — Foundation and app shell.
 - [x] Configure frontend scripts, TypeScript, Vite, Vitest, Biome, and Tailwind tokens.
 - [x] Configure Tauri 2 host, local-only CSP, least-privilege capabilities, and NSIS bundling.
 - [x] Implement minimal accessible Today and Settings shell without persistence.
-- [x] Run frontend checks; record native validation blocker below.
+- [x] Run frontend checks and `cargo check`; native dev shell opened and was visually verified.
 
 ## Completed in Phase 0
 
@@ -36,7 +36,18 @@ Phase 1 — Foundation and app shell.
 - `npm run build`: passed; TypeScript and Vite production build.
 - Rust/Cargo binaries exist at `%USERPROFILE%\\.cargo\\bin`; the current shell PATH omits them. Direct binaries report version 1.100.0.
 - Direct Cargo check was attempted, but Cargo could not resolve `index.crates.io` to fetch the Tauri crate. Native verification is blocked by DNS/network in this environment.
-- Phase 1 is not complete until Cargo check and the Windows Tauri build pass.
+- Phase 1 native runtime gate is complete after `cargo check` and visible desktop-window verification; NSIS packaging remains a separately documented release blocker.
+
+### Final Phase 1 runtime verification
+
+- `npm.cmd run check`: PASS.
+- `npm.cmd test`: PASS, 1 test.
+- `npm.cmd run build`: PASS.
+- `cargo check` from `src-tauri`: PASS.
+- `npm.cmd run tauri -- info` with Cargo on PATH: toolchains, WebView2, MSVC, packages, app config, and CSP detected.
+- `npm.cmd run tauri dev` from Visual Studio Developer Command Prompt: PASS after Vite was configured to ignore `src-tauri/target`; the Daymark desktop window opened and the Today/Settings shell was verified.
+- Release frontend and Rust executable build succeeded via `npm.cmd run tauri build`; NSIS bundling separately failed during NSIS extraction with Windows `Access is denied. (os error 5)`. Exact details are in `docs/AGENT_HANDOFF.md`.
+- Phase 1 runtime and development gates are complete. NSIS packaging remains a known separate blocker. Do not start Phase 2 until the packaging decision is resolved or the owner explicitly accepts it as a follow-up.
 
 - The scaffold is not yet buildable: `package.json` has no scripts or dependencies, `vite.config.ts` and `vitest.config.ts` are placeholders, `tsconfig.json` has empty compiler options, `src-tauri/Cargo.toml` has no dependencies, and `src-tauri/tauri.conf.json` contains only the schema reference.
 - `docs/architecture.md`, `docs/data-contracts.md`, `docs/privacy.md`, `docs/release-checklist.md`, and `docs/ux-flows.md` are currently empty.

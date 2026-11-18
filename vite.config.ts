@@ -5,7 +5,11 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
-  server: { host: "127.0.0.1", strictPort: true },
+  server: {
+    host: "127.0.0.1",
+    strictPort: true,
+    watch: { ignored: ["**/src-tauri/target/**"] },
+  },
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: { target: "chrome105" },
 });

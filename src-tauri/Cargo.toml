@@ -3,6 +3,7 @@ name = "daymark"
 version = "0.1.0"
 description = "A private local-first reflection workspace"
 authors = ["Daymark contributors"]
+license = "MIT"
 edition = "2024"
 
 [lib]

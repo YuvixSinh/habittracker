@@ -2,51 +2,52 @@
 
 ## Current phase
 
-Phase 1 — Foundation and app shell. Frontend setup and shell are implemented. Native Tauri validation is blocked because this environment cannot resolve crates.io.
+Phase 1 — Foundation and app shell. Runtime gate is complete: the desktop app opened and the Today/Settings shell was verified. NSIS packaging remains a separate distribution blocker.
 
-## Completed files
+## Files changed for this icon/runtime task
 
-- `package.json`, `package-lock.json`
-- `vite.config.ts`, `vitest.config.ts`, `tsconfig.json`, `tsconfig.app.json`, `tsconfig.node.json`, `biome.json`
-- `index.html`
-- `src/main.tsx`, `src/App.tsx`, `src/styles/theme.css`, `src/styles/globals.css`
-- `src/test/shell.test.tsx`
-- `src-tauri/Cargo.toml`, `src-tauri/build.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/main.rs`
-- `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`
-- `README.md`, `docs/architecture.md`, `docs/privacy.md`
-- `docs/implementation-status.md`
+- `src-tauri/icons/generate-icons.ps1` — local original icon artwork and generation script.
+- `src-tauri/icons/32.png`, `src-tauri/icons/128.png`, `src-tauri/icons/256.png`, `src-tauri/icons/icon.ico` — generated local icon files.
+- `src-tauri/tauri.conf.json` — references all generated icon sizes.
+- `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` — Cargo metadata/lock for the existing Tauri host.
+- `vite.config.ts` — explicitly binds 127.0.0.1:5173 with strictPort and ignores Rust target output.
+- `docs/AGENT_HANDOFF.md` — current results and follow-up.
+
+Earlier Phase 1 foundation files are listed in `docs/implementation-status.md`.
 
 ## Validation run
 
-- `npm run build` — PASS; TypeScript project build and Vite production bundle completed.
-- `npm test` — PASS; 1 shell/theme test passed.
-- `npm run check` — PASS; Biome checked 25 files and TypeScript project build completed.
-- `npm run tauri -- info` — ran; detected WebView2 and Visual Studio Build Tools, but did not find Rust because this shell PATH omits `C:\Users\Yuvraj Singh\.cargo\bin`.
-- `C:\Users\Yuvraj Singh\.cargo\bin\rustc.exe --version` — PASS; rustc 1.100.0.
-- `C:\Users\Yuvraj Singh\.cargo\bin\cargo.exe --version` — PASS; cargo 1.100.0.
-- `C:\Users\Yuvraj Singh\.cargo\bin\cargo.exe check --manifest-path src-tauri\Cargo.toml` — BLOCKED; Cargo could not resolve `index.crates.io` while fetching the Tauri crate.
-- `npm install --package-lock-only --offline` — PASS; lockfile synchronized, audit reported 0 vulnerabilities for this lockfile-only operation.
+- `src-tauri/icons/generate-icons.ps1` — PASS; created 32, 128, and 256 pixel PNGs and a multi-size 32-bit DIB ICO locally.
+- Initial `cargo check` — FAIL: Windows Resource Compiler rejected PNG-compressed ICO data with `RC2176 : old DIB ... pass it through SDKPAINT`.
+- Rebuilt ICO payloads as classic 32-bit DIB entries and reran `cargo check` in `src-tauri` — PASS; completed in 3.83s.
+- `npm.cmd run check` — PASS; Biome checked 25 files and TypeScript build passed.
+- `npm.cmd test` — PASS; 1 test passed.
+- `npm.cmd run build` — PASS; Vite production bundle built.
+- `npm.cmd run tauri -- info` with `%USERPROFILE%\.cargo\bin` on PATH — PASS for environment detection: WebView2, MSVC Build Tools, Rust, Cargo, Node/npm, Tauri packages, React/Vite setup, and CSP detected. Online crate-version lookups printed DNS warnings.
+- First `npm.cmd run tauri dev` — FAIL: Vite was watching Rust build output and threw `EBUSY` on `src-tauri\target\debug\build\daymark\f8a16d5ce124c34d\out\daymark_lib.dll` while Cargo compiled.
+- Added `server.watch.ignored: ["**/src-tauri/target/**"]` and reran `npm.cmd run tauri dev` from Visual Studio Developer Command Prompt — PASS; `target\debug\daymark.exe` started.
+- Native window inspection — PASS; Daymark window displayed and its accessibility tree showed Today, Settings, date controls, and habit/mood/journal placeholder panels. Screenshot showed the rendered dark theme shell.
+- `npm.cmd run check` after watcher fix — PASS.
+- `npm.cmd test` after watcher fix — PASS; 1 test passed.
+- `npm.cmd run build` after watcher fix — PASS.
+- `cargo check` after watcher fix — PASS.
+- `npm.cmd run tauri build` — frontend build and Rust release executable passed. NSIS packaging failed with exact error `failed to bundle project: Access is denied. (os error 5)` during extraction after `Info Downloading ... nsis-3.13.zip`, `Info validating hash`, and `Info extracting NSIS`.
+- Launching release `src-tauri\target\release\daymark.exe` did not leave a visible window. The verified dev executable did display correctly, so runtime validation was performed against the running dev build.
 
 ## Remaining Phase 1 work
 
-- Restore network/DNS access to crates.io (or populate Cargo's cache) and run Cargo dependency resolution/check.
-- Run `npm run tauri build` from a Visual Studio Developer Command Prompt after Cargo dependencies are available.
-- Fix any native Rust/Tauri build issues found there.
-- Consider adding an explicit reset-to-Today control; current date arrows navigate and theme buttons work.
-- Update `docs/implementation-status.md` with final gate results when native checks pass.
+- No remaining runtime shell work for the user-requested gate.
+- NSIS extraction access-denied is a separate packaging issue. Do not change Windows security settings to work around it.
+- Reconcile `docs/implementation-status.md` with the runtime pass and NSIS limitation.
 
-## Known blockers
+## Known blocker
 
-- Current execution shell cannot resolve `index.crates.io`; the Tauri Rust dependencies are not cached.
-- Current shell PATH omits Cargo/Rust, although the binaries exist in the standard user `.cargo\bin` directory. Use the Visual Studio Developer Command Prompt or prepend that path for native commands.
+NSIS package extraction fails with `Access is denied. (os error 5)` after hash validation. The app exe itself builds successfully. Packaging is not necessary to verify the current development shell, which was visibly confirmed.
 
-## Exact next command
+## Exact next task and command
 
-From a Visual Studio Developer Command Prompt in the repository root, run:
+Update `docs/implementation-status.md` to reflect Phase 1 runtime completion and the NSIS packaging limitation. If distribution packaging must be fixed before Phase 2, investigate the specific NSIS extraction path and Windows access denial without weakening security. Start with:
 
-```bat
-set PATH=%USERPROFILE%\.cargo\bin;%PATH%
-cargo check --manifest-path src-tauri\Cargo.toml
+```powershell
+npm.cmd run tauri build
 ```
-
-If crate downloads succeed, follow with `npm run tauri build`, fix any reported native errors, then rerun `npm run check`, `npm test`, and `npm run build`.
