@@ -82,6 +82,23 @@ button:focus-visible,
   background: transparent;
   color: var(--ink);
 }
+.nav-button,
+.sidebar-toggle,
+.primary-button,
+.secondary-button,
+.theme-option,
+.habit-check-cell,
+.numeric-cell,
+.day-header-button {
+  transition:
+    color 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 160ms ease;
+}
+.primary-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
 .nav-button.active {
   border-left-color: var(--accent);
   border-left-width: 2px;
@@ -620,7 +637,14 @@ footer {
 .month-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.add-habit-button {
+  min-height: 44px;
+  padding-inline: 16px;
+  font-size: 15px;
+  font-weight: 650;
 }
 .today-button {
   min-height: 36px;
@@ -651,38 +675,50 @@ footer {
 }
 .dashboard-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 250px;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 14px;
 }
 .dashboard-main-column {
-  display: grid;
+  display: block;
   min-width: 0;
-  gap: 14px;
 }
 .matrix-panel,
 .habit-summary-panel,
 .trend-panel {
   min-width: 0;
-  padding: 18px 0 0;
-  border-top: 1px solid var(--border);
+  padding: 12px 0 0;
 }
 .panel-title-row h2,
 .summary-panel-heading h2 {
-  font-size: 15px;
+  font-size: 17px;
 }
 .panel-title-row p,
 .summary-panel-heading p {
   margin: 4px 0 0;
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: 13px;
+}
+.matrix-title-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.add-habit-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
 }
 .neutral-key {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .matrix-panel .neutral-key i {
@@ -694,24 +730,22 @@ footer {
 }
 .matrix-scroll {
   width: 100%;
-  min-height: 340px;
-  max-height: min(58vh, 540px);
   margin-top: 15px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scrollbar-color: var(--border) transparent;
 }
 .habit-matrix {
-  width: max-content;
+  width: 100%;
+  min-width: 940px;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 11px;
+  font-size: 12px;
   table-layout: fixed;
 }
 .habit-matrix th,
 .habit-matrix td {
-  width: 24px;
   min-width: 24px;
   height: 44px;
   padding: 3px;
@@ -731,16 +765,13 @@ footer {
   position: sticky;
   z-index: 1;
   left: 0;
-  width: 140px;
-  min-width: 140px;
-  max-width: 140px;
+  width: 184px;
+  min-width: 184px;
+  max-width: 184px;
   text-align: left;
 }
 .habit-matrix col.habit-column {
-  width: 140px;
-}
-.habit-matrix col.date-column {
-  width: 28px;
+  width: 184px;
 }
 .habit-matrix .matrix-corner {
   z-index: 4;
@@ -783,7 +814,7 @@ footer {
 }
 .day-header-button strong {
   color: var(--ink);
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .habit-matrix .habit-cell-label {
@@ -803,7 +834,7 @@ footer {
   display: block;
   margin: 4px 0 0 18px;
   color: var(--ink-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 400;
 }
 .habit-cell-label .habit-month-stat {
@@ -881,8 +912,11 @@ footer {
 .dashboard-empty span {
   font-size: 12px;
 }
+.dashboard-empty .primary-button {
+  margin-top: 8px;
+}
 .habit-summary-panel {
-  min-height: 180px;
+  min-height: 0;
 }
 .summary-empty {
   margin: 22px 0 0;
@@ -892,8 +926,9 @@ footer {
 }
 .habit-progress-list {
   display: grid;
-  gap: 17px;
-  margin: 20px 0 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 16px 22px;
+  margin: 16px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -940,7 +975,7 @@ footer {
   line-height: 1.4;
 }
 .trend-panel {
-  overflow: hidden;
+  min-width: 0;
 }
 .trend-title-row {
   align-items: start;
@@ -963,7 +998,7 @@ footer {
 .trend-chart {
   display: block;
   width: 100%;
-  min-width: 500px;
+  min-width: 640px;
   height: auto;
   margin-top: 13px;
   overflow: visible;
@@ -999,10 +1034,9 @@ footer {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px 18px;
-  padding-top: 13px;
-  border-top: 1px solid var(--border);
+  padding-top: 10px;
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .trend-summary strong {
   color: var(--ink);
@@ -1068,17 +1102,9 @@ footer {
   }
   .habit-matrix .habit-sticky,
   .habit-matrix col.habit-column {
-    width: 132px;
-    min-width: 132px;
-    max-width: 132px;
-  }
-  .matrix-scroll {
-    min-height: 280px;
-  }
-}
-@media (max-width: 1600px) {
-  .dashboard-workspace {
-    grid-template-columns: minmax(0, 1fr);
+    width: 144px;
+    min-width: 144px;
+    max-width: 144px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

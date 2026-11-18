@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   buildMonthGrid,
@@ -19,6 +19,7 @@ type Props = {
   entries: MonthEntry[];
   onMonthChange: (date: Date) => void;
   onToday: () => void;
+  onAddHabit: () => void;
   onSelectDate: (date: string) => void;
   onSave: (habit: MonthHabit, date: string, completed: boolean, value: number | null) => void;
 };
@@ -30,6 +31,7 @@ export function MonthlyDashboard({
   entries,
   onMonthChange,
   onToday,
+  onAddHabit,
   onSelectDate,
   onSave,
 }: Props) {
@@ -108,6 +110,9 @@ export function MonthlyDashboard({
             <h2>{title}</h2>
           </div>
           <div className="month-controls" aria-label="Month navigation">
+            <button className="primary-button add-habit-button" onClick={onAddHabit}>
+              <Plus size={16} aria-hidden="true" /> Add habit
+            </button>
             <button
               className="icon-button"
               onClick={() => moveMonth(-1)}
@@ -151,19 +156,21 @@ export function MonthlyDashboard({
       <section className="dashboard-workspace" aria-label={`${title} habits`}>
         <div className="dashboard-main-column">
           <div className="panel matrix-panel">
-            <div className="panel-title-row">
+            <div className="panel-title-row matrix-title-row">
               <div>
                 <h2>Habit calendar</h2>
                 <p>Choose a day to open its check-ins and journal.</p>
               </div>
-              <span className="neutral-key">
-                <i /> Not logged
-              </span>
+              <div className="matrix-title-actions">
+                <span className="neutral-key">
+                  <i /> Not logged
+                </span>
+              </div>
             </div>
             {habits.length === 0 ? (
               <div className="dashboard-empty">
                 <strong>Your monthly grid starts with a habit</strong>
-                <span>Open Habits to add your first checkbox or numeric habit.</span>
+                <span>Add a checkbox or numeric habit to start tracking.</span>
               </div>
             ) : (
               <div
@@ -306,15 +313,15 @@ export function MonthlyDashboard({
               </div>
             )}
           </div>
-
-          <DailyTrend
-            days={daily}
-            average={average}
-            best={best}
-            onSelectDate={onSelectDate}
-            formatDate={dateLabel}
-          />
         </div>
+
+        <DailyTrend
+          days={daily}
+          average={average}
+          best={best}
+          onSelectDate={onSelectDate}
+          formatDate={dateLabel}
+        />
 
         <aside className="panel habit-summary-panel" aria-label="Monthly habit progress">
           <div className="summary-panel-heading">
@@ -384,8 +391,8 @@ function DailyTrend({
   const points = days
     .map((day, index) => (day.percentage === null ? null : { day, index }))
     .filter((point): point is { day: (typeof days)[number]; index: number } => point !== null);
-  const width = 760;
-  const height = 220;
+  const width = 1200;
+  const height = 240;
   const left = 42;
   const right = width - 14;
   const top = 16;

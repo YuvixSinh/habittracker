@@ -22,4 +22,10 @@ describe("Daymark shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
   });
+
+  it("opens the habit form from the dashboard calendar", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Add habit" }));
+    expect(screen.getByRole("heading", { name: "Add a habit" })).toBeTruthy();
+  });
 });

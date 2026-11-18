@@ -387,6 +387,7 @@ export default function App() {
             entries={monthEntries}
             onMonthChange={setSelectedDate}
             onToday={() => setSelectedDate(new Date())}
+            onAddHabit={() => openForm()}
             onSelectDate={(targetDate) => {
               const parsedDate = parseLocalDate(targetDate);
               if (parsedDate) setSelectedDate(parsedDate);
