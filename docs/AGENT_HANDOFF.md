@@ -2,7 +2,49 @@
 
 ## Current phase and status
 
-Phase 4 — local daily journal — is implemented, validated, and manually verified in the native Daymark window. Phases 1–3 remain accepted and unchanged. Do not start Phase 5 or deferred features without a new instruction.
+Phase 5 — local JSON backup and restore — is implemented and automated validation passes. **Phase 5 is not complete:** native manual import/replace/restart/invalid-file checks remain unfinished. Do not start Phase 6 or deferred features.
+
+### Phase 5 current state
+
+The Settings backup panel, typed frontend wrapper, Rust-owned export/validation/replacement commands, strict JSON validation, and transactional replacement are implemented. The temporary backup file below was exported through Daymark Settings and parsed successfully. Before stopping, a temporary journal-only verification entry was cleared and saved; the backup contains the entry so it can be restored by completing the UI flow.
+
+The native export flow succeeded and reported counts: 2 habits, 2 habit entries, 1 mood entry, and 1 journal entry. The initial save dialog wrote its default filename to the project's `src-tauri` folder despite an attempted path-field edit. That generated backup was moved out of the source tree and preserved at:
+
+`%TEMP%\daymark-phase5-backup.json`
+
+PowerShell confirmed it is readable JSON with `app: Daymark`, `version: 1`, an export timestamp, and arrays for all four required tables with those counts. No journal content was printed.
+
+Native import verification is blocked at the Windows file picker. The picker visibly showed the generated backup, but its UI Automation element actions were unavailable; a coordinate action changed foreground focus to another app. Recovery rehydrated and activated the Daymark window once, but `get_window_state` then reported `window is minimized`. Per the computer-use recovery rules, do not reuse stale handles, element IDs, or coordinates. The Daymark webview currently shows Settings; the journal test entry has been cleared locally and must be restored from the backup before completion.
+
+### Phase 5 commands run and results
+
+- `npm.cmd run check` — PASS; Biome checked 35 files and TypeScript passed.
+- `npm.cmd test` — PASS; 4 files, 14 tests, 0 failures.
+- `npm.cmd run build` — PASS; TypeScript and Vite production build completed.
+- From the Visual Studio Developer Command Prompt in `src-tauri`: `cargo fmt --check` — PASS.
+- `cargo test` — PASS; 16 Rust tests, 0 failures, including export envelope, validation, duplicate/FK rejection, transactional rollback, and replacement round trip.
+- `cargo check` — PASS.
+- `git diff --check` — PASS; Git printed only LF-to-CRLF working-copy notices.
+- PowerShell JSON inspection of `%TEMP%\daymark-phase5-backup.json` — PASS; Daymark/version 1 and four table arrays found, counts 2 / 2 / 1 / 1.
+
+### Remaining Phase 5 work
+
+1. Restore/focus the Daymark desktop window (the automation last reported it minimized). The existing Tauri dev terminal session may still be running; if it is not, start it from a Visual Studio Developer Command Prompt with `npm.cmd run tauri dev`.
+2. In Settings, choose `%TEMP%\daymark-phase5-backup.json`; confirm the validation summary says 2 habits, 2 habit entries, 1 mood entry, and 1 journal entry with its export date.
+3. Choose **Review and replace data** and accept the app's native confirmation. Verify the test journal entry and the existing habit, habit entry, and mood data are restored.
+4. Restart Daymark and confirm the restored four categories remain.
+5. Create a deliberately invalid `.json` file in `%TEMP%`, select it through Settings, confirm readable validation failure, and verify existing data is unchanged.
+6. Record actual manual results here, rerun `git diff --check` if docs change, and only then mark Phase 5 complete.
+
+Exact next command if the dev process is no longer running:
+
+```powershell
+npm.cmd run tauri dev
+```
+
+If the window remains minimized or the file picker still cannot be operated after the desktop is restored, ask the owner to bring Daymark to the foreground and complete the file-picker interaction; do not claim Phase 5 complete.
+
+## Previous phase: Phase 4 journal (accepted)
 
 ## Phase 4 journal implementation and verification
 

@@ -8,6 +8,7 @@ pub mod models;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_data = app.path().app_data_dir()?;
             let connection =
@@ -16,6 +17,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::backup::export_backup,
+            commands::backup::validate_backup,
+            commands::backup::import_backup_replace,
             commands::habits::habit_list,
             commands::habits::habit_create,
             commands::habits::habit_update,

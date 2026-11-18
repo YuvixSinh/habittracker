@@ -10,6 +10,8 @@ pub enum AppError {
     NotFound,
     #[error("Local database error: {0}")]
     Database(String),
+    #[error("Backup operation failed: {0}")]
+    Backup(String),
     #[error("Local application state is unavailable")]
     StateUnavailable,
 }

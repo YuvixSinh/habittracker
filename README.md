@@ -11,6 +11,7 @@ Daymark is a private Windows desktop app for tracking daily habits, mood, and en
 - Record an optional mood and energy score from 1 to 10 for any hour of the day, with an optional note.
 - See daily mood and energy averages calculated from logged hours only. Empty hours never lower an average.
 - Write one plain-text Markdown journal entry for each date. Entries save locally after a short pause, or with the Save button, and can be revisited in the Journal view.
+- Export your habits, check-ins, and journal entries together into one local JSON backup, or replace your data from a validated backup.
 - Choose dark, light, or system appearance.
 - Close and reopen the app without losing your habits, check-ins, or journal entries.
 
@@ -67,6 +68,15 @@ All habits, mood check-ins, and journal entries are kept in one SQLite database 
 
 The database is not uploaded anywhere. If you move to another computer, the project files alone do not bring your records with them; copy this database file separately if you need it later.
 
+## Make or restore a backup
+
+1. Open **Settings** and find **Backup & Restore**.
+2. Choose **Export backup** and select where to save the suggested `daymark-backup-YYYY-MM-DD.json` file.
+3. To restore a backup, choose **Choose backup to import**, select a Daymark JSON backup, and review the counts shown.
+4. Choose **Review and replace data**, then confirm **Replace data** in the warning dialog.
+
+Import replaces the current habits, habit history, mood entries, and journal entries with the records in that backup. Daymark validates the entire file before making any changes. The JSON file stays at the location you choose and is not uploaded.
+
 ## Checking that changes work
 
 These commands are mainly useful when you are editing the project:
@@ -87,6 +97,6 @@ cargo check
 
 ## Not included yet
 
-Daymark does not currently include mood charts or history views, journal search, exports/backups, reminders, tray behavior, installer packaging, encryption, cloud sync, or a web/mobile version.
+Daymark does not currently include mood charts or history views, journal search, CSV export, reminders, tray behavior, installer packaging, encrypted backups, cloud sync, or a web/mobile version.
 
 For the detailed implementation record, see [`docs/AGENT_HANDOFF.md`](docs/AGENT_HANDOFF.md).

@@ -34,6 +34,14 @@
 - The Journal view provides date-by-date navigation without search or templates.
 - Native-window tests confirmed saving, independent dates, restart persistence, and deletion. JavaScript and Rust checks passed; see [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md).
 
+### Phase 5: local JSON backup and restore
+
+- Tauri/Rust exports only habits, habit entries, mood entries, and journal entries in a versioned Daymark JSON envelope.
+- Rust validates the full backup, including field types, IDs, unique pairs, and habit references, before any import.
+- Replacement import uses one SQLite transaction and preserves schema migration metadata; failures roll back the replacement.
+- Settings uses native JSON file dialogs, shows safe record counts and export time, and asks for explicit confirmation before replacement.
+- Automated checks pass. Native-window verification is still in progress because the Windows file picker became unavailable to the automation; see [`AGENT_HANDOFF.md`](AGENT_HANDOFF.md) for the exact remaining manual steps.
+
 ## Not implemented in this MVP
 
-Mood charts/history, emotions/tags, insights, journal search, backup/export, reminders, tray behavior, encryption, PWA support, cloud sync, and installer packaging are deferred.
+Mood charts/history, emotions/tags, insights, journal search, CSV export, reminders, tray behavior, encryption, PWA support, cloud sync, and installer packaging are deferred.

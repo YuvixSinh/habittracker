@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { habitsApi } from "./api/habits";
 import { journalApi, validateJournalContent } from "./api/journal";
 import { type MoodInput, moodApi } from "./api/mood";
+import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { formatLocalDate } from "./domain/dates";
 import { completionSummary, isHabitComplete } from "./domain/habitCompletion";
 import { journalWordCount, shouldPersistJournalContent } from "./domain/journal";
@@ -306,26 +307,30 @@ export default function App() {
           </p>
         )}
         {page === "settings" ? (
-          <section className="panel settings-panel">
-            <p className="eyebrow">PERSONALISE YOUR SPACE</p>
-            <h2>Appearance</h2>
-            <p>Choose how Daymark looks on this device.</p>
-            <div className="theme-options" role="group" aria-label="Choose appearance">
-              {(["dark", "light", "system"] as const).map((option) => (
-                <button
-                  key={option}
-                  className={`theme-option ${theme === option ? "selected" : ""}`}
-                  onClick={() => setTheme(option)}
-                  aria-pressed={theme === option}
-                >
-                  {option[0].toUpperCase() + option.slice(1)}
-                </button>
-              ))}
-            </div>
-            <p className="settings-note">
-              Your habits are stored in a local SQLite database on this computer.
-            </p>
-          </section>
+          <>
+            <section className="panel settings-panel">
+              <p className="eyebrow">PERSONALISE YOUR SPACE</p>
+              <h2>Appearance</h2>
+              <p>Choose how Daymark looks on this device.</p>
+              <div className="theme-options" role="group" aria-label="Choose appearance">
+                {(["dark", "light", "system"] as const).map((option) => (
+                  <button
+                    key={option}
+                    className={`theme-option ${theme === option ? "selected" : ""}`}
+                    onClick={() => setTheme(option)}
+                    aria-pressed={theme === option}
+                  >
+                    {option[0].toUpperCase() + option.slice(1)}
+                  </button>
+                ))}
+              </div>
+              <p className="settings-note">
+                Your habits, mood and energy check-ins, and journal entries are stored in a local
+                SQLite database on this computer.
+              </p>
+            </section>
+            <BackupRestorePanel onRestored={reload} />
+          </>
         ) : (
           <>
             {(page === "today" || page === "journal") && (
