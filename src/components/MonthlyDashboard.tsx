@@ -112,9 +112,6 @@ export function MonthlyDashboard({
       <section className="dashboard-heading">
         <div className="month-title-row">
           <div className="month-controls" aria-label="Month navigation">
-            <button className="primary-button add-habit-button" onClick={onAddHabit}>
-              <Plus size={16} aria-hidden="true" /> Add habit
-            </button>
             <button
               className="icon-button"
               onClick={() => moveMonth(-1)}
@@ -169,6 +166,9 @@ export function MonthlyDashboard({
                 <span className="neutral-key">
                   <i /> Not logged
                 </span>
+                <button className="secondary-button add-habit-button" onClick={onAddHabit}>
+                  <Plus size={16} aria-hidden="true" /> Add habit
+                </button>
               </div>
             </div>
             {habits.length === 0 ? (

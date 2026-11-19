@@ -2365,3 +2365,55 @@ footer,
     transition: none;
   }
 }
+.habit-form-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.habit-form-header h2 {
+  margin: 0;
+}
+.delete-habit-button {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--danger);
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+.delete-habit-button:hover,
+.delete-habit-button:focus-visible {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.month-controls {
+  width: 100%;
+  justify-content: flex-start;
+}
+.add-habit-button {
+  min-height: 38px;
+  margin-left: auto;
+  padding-inline: 11px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 14px;
+  font-weight: 550;
+}
+.add-habit-button > svg {
+  color: var(--accent);
+}
+.add-habit-button:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}

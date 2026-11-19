@@ -7,6 +7,7 @@ import {
   Pencil,
   Settings,
   SunMoon,
+  Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { habitsApi } from "./api/habits";
@@ -54,7 +55,7 @@ const HOURS = [
 export default function App() {
   const [page, setPage] = useState<Page>("dashboard");
   const [theme, setTheme] = useState<Theme>("dark");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [habits, setHabits] = useState<Habit[]>([]);
   const [entries, setEntries] = useState<HabitEntry[]>([]);
@@ -220,6 +221,11 @@ export default function App() {
     if (!window.confirm(`Delete “${habit.name}” and its history?`)) return;
     try {
       await habitsApi.remove(habit.id);
+      if (editing?.id === habit.id) {
+        setEditing(null);
+        setFormOpen(false);
+        setForm(emptyInput);
+      }
       await reload();
       await reloadMonth();
     } catch (reason) {
@@ -705,7 +711,20 @@ export default function App() {
         {formOpen && (
           <div className="modal-backdrop" role="presentation">
             <form className="habit-form panel" onSubmit={(event) => void submit(event)}>
-              <h2>{editing ? "Edit habit" : "Add a habit"}</h2>
+              <div className="habit-form-header">
+                <h2>{editing ? "Edit habit" : "Add a habit"}</h2>
+                {editing && (
+                  <button
+                    className="delete-habit-button"
+                    type="button"
+                    onClick={() => void remove(editing)}
+                    aria-label={`Delete ${editing.name}`}
+                    title={`Delete ${editing.name}`}
+                  >
+                    <Trash2 size={17} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
               <label>
                 Habit name
                 <input

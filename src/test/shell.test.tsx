@@ -5,7 +5,7 @@ import App from "../App";
 afterEach(cleanup);
 
 describe("Daymark shell", () => {
-  it("opens on the monthly dashboard and allows collapsing the sidebar", () => {
+  it("opens on the monthly dashboard with a collapsed, expandable sidebar", () => {
     render(<App />);
     const monthTitle = new Intl.DateTimeFormat(undefined, {
       month: "long",
@@ -18,8 +18,12 @@ describe("Daymark shell", () => {
     const habitCalendar = document.querySelector(".dashboard-workspace");
     expect(summary.compareDocumentPosition(journal!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(journal?.compareDocumentPosition(habitCalendar!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    const toggle = screen.getByRole("button", { name: "Collapse sidebar" });
-    fireEvent.click(toggle);
+    const expand = screen.getByRole("button", { name: "Expand sidebar" });
+    expect(expand.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(expand);
+    const collapse = screen.getByRole("button", { name: "Collapse sidebar" });
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(collapse);
     expect(
       screen.getByRole("button", { name: "Expand sidebar" }).getAttribute("aria-expanded"),
     ).toBe("false");
