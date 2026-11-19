@@ -29,4 +29,9 @@ export const habitsApi = {
       input: { habitId, date, completed, value },
     });
   },
+  deleteEntry: (habitId: string, date: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Date must use YYYY-MM-DD format.");
+    if (!habitId.trim()) throw new Error("Habit id is required.");
+    return invoke<void>("habit_entry_delete", { habitId, date });
+  },
 };

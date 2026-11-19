@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateMoodInput } from "../api/mood";
+import { validateMoodDate, validateMoodHour, validateMoodInput } from "../api/mood";
 import { formatLocalDate, localDateAndHour } from "../domain/dates";
 import {
   completionSummary,
@@ -65,5 +65,13 @@ describe("mood averages and validation", () => {
       hour: 23,
     });
     expect(localDateAndHour(new Date(2026, 10, 19, 0, 0))).toEqual({ date: "2026-11-19", hour: 0 });
+  });
+  it("validates dates and hours at the list and delete API boundary", () => {
+    expect(validateMoodDate("2026-11-18")).toBe("2026-11-18");
+    expect(() => validateMoodDate("2026-02-30")).toThrow();
+    expect(validateMoodHour(0)).toBe(0);
+    expect(validateMoodHour(23)).toBe(23);
+    expect(() => validateMoodHour(-1)).toThrow();
+    expect(() => validateMoodHour(24)).toThrow();
   });
 });

@@ -23,6 +23,7 @@ type Props = {
   onEditHabit: (habit: MonthHabit) => void;
   onSelectDate: (date: string) => void;
   onSave: (habit: MonthHabit, date: string, completed: boolean, value: number | null) => void;
+  onClearNumeric: (habit: MonthHabit, date: string) => void;
   journalSlot: ReactNode;
 };
 
@@ -37,6 +38,7 @@ export function MonthlyDashboard({
   onEditHabit,
   onSelectDate,
   onSave,
+  onClearNumeric,
   journalSlot,
 }: Props) {
   const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
@@ -100,7 +102,7 @@ export function MonthlyDashboard({
       return next;
     });
     if (text.trim() === "") {
-      onSave(habit, date, false, null);
+      onClearNumeric(habit, date);
       return;
     }
     const value = Number(text);

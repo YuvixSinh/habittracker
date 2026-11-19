@@ -47,14 +47,17 @@ export function BackupRestorePanel({ onRestored }: BackupRestorePanelProps) {
     setBusy(true);
     setError("");
     setMessage("");
+    // A validation summary is tied to the selected import path. Clear both before
+    // exporting so the replace action can never describe a different file.
+    setPendingPath(null);
+    setSummary(null);
     try {
       const destinationPath = await save({
         defaultPath: `daymark-backup-${formatLocalDate(new Date())}.json`,
         filters: [{ name: "Daymark JSON backup", extensions: ["json"] }],
       });
       if (!destinationPath) return;
-      const result = await backupApi.exportTo(destinationPath);
-      setSummary(result);
+      await backupApi.exportTo(destinationPath);
       setMessage("Backup exported successfully. The JSON file is saved on this computer.");
     } catch (reason) {
       setError(errorMessage(reason));

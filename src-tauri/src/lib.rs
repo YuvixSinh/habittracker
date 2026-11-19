@@ -26,6 +26,7 @@ pub fn run() {
             commands::habits::habit_delete,
             commands::habits::habit_entries_list,
             commands::habits::habit_entry_save_today,
+            commands::habits::habit_entry_delete,
             commands::mood::mood_entries_list,
             commands::mood::mood_entry_upsert,
             commands::mood::mood_entry_delete,

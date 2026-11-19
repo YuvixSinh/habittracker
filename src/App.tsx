@@ -9,7 +9,7 @@ import {
   SunMoon,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { habitsApi } from "./api/habits";
 import { journalApi, validateJournalContent } from "./api/journal";
 import { type MoodInput, moodApi } from "./api/mood";
@@ -71,6 +71,8 @@ export default function App() {
   const [journalLoadedDate, setJournalLoadedDate] = useState("");
   const [journalDirty, setJournalDirty] = useState(false);
   const [journalStatus, setJournalStatus] = useState<"saved" | "saving" | "unsaved">("saved");
+  const journalRevision = useRef(0);
+  const journalWriteQueue = useRef<Promise<void>>(Promise.resolve());
   const [editing, setEditing] = useState<Habit | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<HabitInput>(emptyInput);
@@ -105,6 +107,7 @@ export default function App() {
       setEntries(nextEntries);
       setMoodEntries(nextMoodEntries);
       setJournalEntry(nextJournalEntry);
+      journalRevision.current += 1;
       setJournalContent(nextJournalEntry?.content ?? "");
       setJournalLoadedDate(date);
       setJournalDirty(false);
@@ -132,33 +135,41 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   const persistJournal = useCallback(
-    async (content: string, targetDate: string): Promise<boolean> => {
-      try {
+    (content: string, targetDate: string, revision = journalRevision.current): Promise<boolean> => {
+      const write = journalWriteQueue.current.then(async () => {
+        if (revision !== journalRevision.current) return true;
         validateJournalContent(content);
-        setJournalStatus("saving");
+        if (targetDate === date) setJournalStatus("saving");
         if (shouldPersistJournalContent(content)) {
           const saved = await journalApi.save(targetDate, content);
-          if (targetDate === date) setJournalEntry(saved);
+          if (targetDate === date && revision === journalRevision.current) setJournalEntry(saved);
         } else {
           await journalApi.remove(targetDate);
-          if (targetDate === date) setJournalEntry(null);
+          if (targetDate === date && revision === journalRevision.current) setJournalEntry(null);
         }
-        if (targetDate === date) {
+        if (targetDate === date && revision === journalRevision.current) {
           setJournalDirty(false);
           setJournalStatus("saved");
         }
         return true;
-      } catch (reason) {
+      });
+      journalWriteQueue.current = write.then(
+        () => undefined,
+        () => undefined,
+      );
+      return write.catch((reason) => {
         setError(reason instanceof Error ? reason.message : String(reason));
-        if (targetDate === date) setJournalStatus("unsaved");
+        if (targetDate === date && revision === journalRevision.current)
+          setJournalStatus("unsaved");
         return false;
-      }
+      });
     },
     [date],
   );
   useEffect(() => {
     if (!journalDirty || journalLoadedDate !== date) return;
-    const timer = window.setTimeout(() => void persistJournal(journalContent, date), 500);
+    const revision = journalRevision.current;
+    const timer = window.setTimeout(() => void persistJournal(journalContent, date, revision), 500);
     return () => window.clearTimeout(timer);
   }, [date, journalContent, journalDirty, journalLoadedDate, persistJournal]);
   const entryFor = (habitId: string) => entries.find((entry) => entry.habitId === habitId);
@@ -201,13 +212,15 @@ export default function App() {
     }
   }
   async function saveForDate(
-    habit: Pick<Habit, "id">,
+    habit: Pick<Habit, "id" | "target">,
     targetDate: string,
     completed: boolean,
     value: number | null,
   ) {
     try {
-      await habitsApi.saveToday(habit.id, targetDate, completed, value);
+      if (habit.target !== null && value === null)
+        await habitsApi.deleteEntry(habit.id, targetDate);
+      else await habitsApi.saveToday(habit.id, targetDate, completed, value);
       await reloadMonth();
       if (targetDate === date) await reload();
     } catch (reason) {
@@ -274,10 +287,13 @@ export default function App() {
     }
   }
   function changeJournalContent(content: string) {
-    if (content.length > 100_000) {
-      setError("Journal entries must be 100,000 characters or fewer.");
+    try {
+      validateJournalContent(content);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
       return;
     }
+    journalRevision.current += 1;
     setJournalContent(content);
     setJournalDirty(true);
     setJournalStatus("unsaved");
@@ -288,16 +304,20 @@ export default function App() {
     if (!addition) return;
     try {
       setQuickJournalStatus("Saving…");
+      const revision = ++journalRevision.current;
       const existingContent =
         journalDirty && journalLoadedDate === todayDate
           ? journalContent
           : ((await journalApi.get(todayDate))?.content ?? "");
       const nextContent = appendJournalLine(existingContent, addition);
       validateJournalContent(nextContent);
+      const pendingWrites = journalWriteQueue.current;
+      await pendingWrites;
       const saved = await journalApi.save(todayDate, nextContent);
       if (date === todayDate) {
         setJournalEntry(saved);
         setJournalContent(saved.content);
+        journalRevision.current = revision;
         setJournalLoadedDate(todayDate);
         setJournalDirty(false);
         setJournalStatus("saved");
@@ -468,6 +488,14 @@ export default function App() {
               onSave={(habit, targetDate, completed, value) => {
                 void saveForDate(habit, targetDate, completed, value);
               }}
+              onClearNumeric={async (habit, targetDate) => {
+                try {
+                  await habitsApi.deleteEntry(habit.id, targetDate);
+                  await reloadMonth();
+                } catch (reason) {
+                  setError(reason instanceof Error ? reason.message : String(reason));
+                }
+              }}
               journalSlot={
                 <form className="quick-journal" onSubmit={(event) => void saveQuickJournal(event)}>
                   <div>
@@ -539,8 +567,8 @@ export default function App() {
                 </div>
                 <textarea
                   className="journal-editor"
+                  maxLength={200_000}
                   aria-label="Daily journal Markdown text"
-                  maxLength={100_000}
                   disabled={journalLoadedDate !== date || journalStatus === "saving"}
                   value={journalContent}
                   onChange={(event) => changeJournalContent(event.target.value)}
@@ -636,16 +664,17 @@ export default function App() {
                                 </span>
                                 <span className="numeric-progress-label">{progress}%</span>
                                 <input
+                                  key={`${habit.id}:${date}`}
                                   aria-label={`${habit.name} value`}
                                   type="number"
                                   min="0"
                                   step="any"
-                                  value={entry?.value ?? ""}
+                                  defaultValue={entry?.value ?? ""}
                                   placeholder={`Target ${habit.target}`}
-                                  onChange={(event) => {
-                                    const value =
-                                      event.target.value === "" ? null : Number(event.target.value);
-                                    if (value === null || Number.isFinite(value))
+                                  onBlur={(event) => {
+                                    const text = event.currentTarget.value;
+                                    const value = text === "" ? null : Number(text);
+                                    if (value === null || (Number.isFinite(value) && value >= 0))
                                       void save(habit, false, value);
                                   }}
                                 />

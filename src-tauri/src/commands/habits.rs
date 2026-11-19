@@ -257,6 +257,24 @@ pub fn habit_entry_save_today(
     })
 }
 
+#[tauri::command]
+pub fn habit_entry_delete(
+    habit_id: String,
+    date: String,
+    database: State<'_, Database>,
+) -> Result<(), AppError> {
+    validate_date(&date)?;
+    if habit_id.trim().is_empty() {
+        return Err(AppError::Validation("Habit id is required.".into()));
+    }
+    let connection = lock_database(&database)?;
+    connection.execute(
+        "DELETE FROM habit_entries WHERE habit_id = ?1 AND date = ?2",
+        params![habit_id, date],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::validate_date;

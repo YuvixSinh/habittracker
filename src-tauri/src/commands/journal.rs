@@ -116,6 +116,8 @@ mod tests {
         assert!(validate_date("18-11-2026").is_err());
         assert!(validate_content("A journal note").is_ok());
         assert!(validate_content(" \n ").is_err());
+        assert!(validate_content(&"😀".repeat(100_000)).is_ok());
+        assert!(validate_content(&"😀".repeat(100_001)).is_err());
         assert!(validate_content(&"x".repeat(100_001)).is_err());
     }
 

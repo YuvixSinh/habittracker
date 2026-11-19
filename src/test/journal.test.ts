@@ -30,4 +30,9 @@ describe("journal helpers", () => {
     expect(() => validateJournalDate("2026-02-29")).toThrow();
     expect(() => validateJournalDate("18-11-2026")).toThrow();
   });
+
+  it("measures the journal limit in Unicode characters, matching Rust scalar counts", () => {
+    expect(validateJournalContent("😀".repeat(100_000))).toHaveLength(200_000);
+    expect(() => validateJournalContent("😀".repeat(100_001))).toThrow();
+  });
 });

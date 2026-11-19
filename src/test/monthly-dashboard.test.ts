@@ -81,4 +81,13 @@ describe("monthly dashboard calculations", () => {
     });
     expect(monthSummary(habits, [], elapsed).percentage).toBeNull();
   });
+
+  it("does not treat an empty numeric entry as logged progress", () => {
+    const emptyNumeric = [{ habitId: "water", date: "2026-11-01", completed: false, value: null }];
+    expect(calculateDailyCompletion(habits, emptyNumeric, "2026-11-01").percentage).toBeNull();
+    expect(
+      calculateHabitMonthCompletion(habits[1], emptyNumeric, ["2026-11-01"]).percentage,
+    ).toBeNull();
+    expect(monthSummary(habits, emptyNumeric, ["2026-11-01"]).percentage).toBeNull();
+  });
 });

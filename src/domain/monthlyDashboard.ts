@@ -58,7 +58,13 @@ export function calculateDailyCompletion(
   date: string,
 ): DayCompletion {
   const entriesByHabit = new Map(
-    entries.filter((entry) => entry.date === date).map((entry) => [entry.habitId, entry]),
+    entries
+      .filter((entry) => {
+        if (entry.date !== date) return false;
+        const habit = habits.find((item) => item.id === entry.habitId);
+        return habit?.target === null || (habit !== undefined && entry.value !== null);
+      })
+      .map((entry) => [entry.habitId, entry]),
   );
   const completed = habits.filter((habit) => {
     const entry = entriesByHabit.get(habit.id);
@@ -83,7 +89,11 @@ export function calculateHabitMonthCompletion(
   applicableDates: readonly string[],
 ) {
   const entryByDate = new Map(
-    entries.filter((entry) => entry.habitId === habit.id).map((entry) => [entry.date, entry]),
+    entries
+      .filter(
+        (entry) => entry.habitId === habit.id && (habit.target === null || entry.value !== null),
+      )
+      .map((entry) => [entry.date, entry]),
   );
   const completed = applicableDates.filter((date) => {
     const entry = entryByDate.get(date);
@@ -119,7 +129,11 @@ export function monthSummary(
     );
   }, 0);
   const denominator = habits.length * applicableDates.length;
-  const hasMeaningfulData = entries.some((entry) => applicableDates.includes(entry.date));
+  const hasMeaningfulData = entries.some((entry) => {
+    if (!applicableDates.includes(entry.date)) return false;
+    const habit = habits.find((item) => item.id === entry.habitId);
+    return habit?.target === null || (habit !== undefined && entry.value !== null);
+  });
   return {
     completedEntries,
     applicableEntries: denominator,

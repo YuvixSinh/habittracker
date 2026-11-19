@@ -18,7 +18,7 @@ export function validateJournalDate(date: string): string {
 }
 
 export function validateJournalContent(content: string): string {
-  if (content.length > MAX_JOURNAL_CHARS)
+  if (Array.from(content).length > MAX_JOURNAL_CHARS)
     throw new Error("Journal entries must be 100,000 characters or fewer.");
   return content;
 }
