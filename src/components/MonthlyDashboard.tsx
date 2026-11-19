@@ -344,6 +344,7 @@ export function MonthlyDashboard({
           onSelectDate={onSelectDate}
           formatDate={dateLabel}
           scrollRef={chartScrollRef}
+          matrixScrollRef={matrixScrollRef}
         />
 
         <aside className="panel habit-summary-panel" aria-label="Monthly habit progress">
@@ -405,6 +406,7 @@ function DailyTrend({
   onSelectDate,
   formatDate,
   scrollRef,
+  matrixScrollRef,
 }: {
   days: ReturnType<typeof calculateDailyCompletion>[];
   average: number | null;
@@ -412,9 +414,12 @@ function DailyTrend({
   onSelectDate: (date: string) => void;
   formatDate: (date: string) => string;
   scrollRef: React.RefObject<HTMLDivElement | null>;
+  matrixScrollRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const chartScrollRef = scrollRef;
   const [chartWidth, setChartWidth] = useState(1000);
+  // The element is attached to this stable ref once when the chart mounts.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the ResizeObserver is bound once to a stable element
   useEffect(() => {
     const element = chartScrollRef.current;
     if (!element) return;
