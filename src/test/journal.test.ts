@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { validateJournalContent, validateJournalDate } from "../api/journal";
-import { journalWordCount, shouldPersistJournalContent } from "../domain/journal";
+import {
+  appendJournalLine,
+  journalWordCount,
+  shouldPersistJournalContent,
+} from "../domain/journal";
 
 describe("journal helpers", () => {
   it("counts words across spaces and newlines", () => {
@@ -12,6 +16,13 @@ describe("journal helpers", () => {
     expect(shouldPersistJournalContent("  \n\t ")).toBe(false);
     expect(shouldPersistJournalContent(" A thought ")).toBe(true);
     expect(validateJournalContent("  \n\t ")).toBe("  \n\t ");
+  });
+
+  it("appends a quick note without replacing the existing daily entry", () => {
+    expect(appendJournalLine("A full journal entry.\n", "A quick thought")).toBe(
+      "A full journal entry.\n\nA quick thought",
+    );
+    expect(appendJournalLine("  ", "  A quick thought  ")).toBe("A quick thought");
   });
 
   it("accepts valid local dates and rejects malformed or impossible dates", () => {

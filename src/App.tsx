@@ -15,7 +15,7 @@ import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { formatLocalDate, parseLocalDate, shiftLocalDate } from "./domain/dates";
 import { completionSummary, isHabitComplete } from "./domain/habitCompletion";
-import { journalWordCount, shouldPersistJournalContent } from "./domain/journal";
+import { appendJournalLine, journalWordCount, shouldPersistJournalContent } from "./domain/journal";
 import { getMonthDates } from "./domain/monthlyDashboard";
 import { moodAverages } from "./domain/mood";
 import type { Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry } from "./types/models";
@@ -59,8 +59,11 @@ export default function App() {
   const [entries, setEntries] = useState<HabitEntry[]>([]);
   const [monthEntries, setMonthEntries] = useState<HabitEntry[]>([]);
   const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([]);
+  const [homeMoodEntries, setHomeMoodEntries] = useState<MoodEntry[]>([]);
   const [moodHour, setMoodHour] = useState<number | null>(null);
   const [moodDraft, setMoodDraft] = useState<MoodInput | null>(null);
+  const [quickJournalText, setQuickJournalText] = useState("");
+  const [quickJournalStatus, setQuickJournalStatus] = useState("");
   const [journalEntry, setJournalEntry] = useState<JournalEntry | null>(null);
   const [journalContent, setJournalContent] = useState("");
   const [journalLoadedDate, setJournalLoadedDate] = useState("");
@@ -75,6 +78,7 @@ export default function App() {
   const monthYear = selectedDate.getFullYear();
   const monthIndex = selectedDate.getMonth();
   const today = new Date();
+  const todayDate = formatLocalDate(today);
   const reloadMonth = useCallback(async () => {
     const firstDate = `${String(monthYear).padStart(4, "0")}-${String(monthIndex + 1).padStart(2, "0")}-01`;
     const monthDates = getMonthDates(monthYear, monthIndex);
@@ -116,6 +120,12 @@ export default function App() {
   useEffect(() => {
     void reloadMonth();
   }, [reloadMonth]);
+  useEffect(() => {
+    void moodApi
+      .list(todayDate)
+      .then(setHomeMoodEntries)
+      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+  }, [todayDate]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
@@ -215,25 +225,43 @@ export default function App() {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
+  async function reloadMoodForDate(targetDate: string) {
+    const nextEntries = await moodApi.list(targetDate);
+    if (targetDate === date) setMoodEntries(nextEntries);
+    if (targetDate === todayDate) setHomeMoodEntries(nextEntries);
+  }
+  function openMoodHour(targetDate: string, hour: number, sourceEntries: MoodEntry[]) {
+    const entry = sourceEntries.find((item) => item.hour === hour);
+    setMoodHour(hour);
+    setMoodDraft({
+      date: targetDate,
+      hour,
+      mood: entry?.mood ?? 5,
+      energy: entry?.energy ?? 5,
+      note: entry?.note ?? null,
+    });
+  }
   async function saveMood(event: React.FormEvent) {
     event.preventDefault();
     if (!moodDraft) return;
     try {
+      const targetDate = moodDraft.date;
       await moodApi.save(moodDraft);
       setMoodHour(null);
       setMoodDraft(null);
-      await reload();
+      await reloadMoodForDate(targetDate);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
   async function clearMood() {
-    if (moodHour === null) return;
+    if (moodHour === null || !moodDraft) return;
     try {
-      await moodApi.remove(date, moodHour);
+      const targetDate = moodDraft.date;
+      await moodApi.remove(targetDate, moodHour);
       setMoodHour(null);
       setMoodDraft(null);
-      await reload();
+      await reloadMoodForDate(targetDate);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -247,6 +275,33 @@ export default function App() {
     setJournalDirty(true);
     setJournalStatus("unsaved");
   }
+  async function saveQuickJournal(event: React.FormEvent) {
+    event.preventDefault();
+    const addition = quickJournalText.trim();
+    if (!addition) return;
+    try {
+      setQuickJournalStatus("Saving…");
+      const existingContent =
+        journalDirty && journalLoadedDate === todayDate
+          ? journalContent
+          : ((await journalApi.get(todayDate))?.content ?? "");
+      const nextContent = appendJournalLine(existingContent, addition);
+      validateJournalContent(nextContent);
+      const saved = await journalApi.save(todayDate, nextContent);
+      if (date === todayDate) {
+        setJournalEntry(saved);
+        setJournalContent(saved.content);
+        setJournalLoadedDate(todayDate);
+        setJournalDirty(false);
+        setJournalStatus("saved");
+      }
+      setQuickJournalText("");
+      setQuickJournalStatus("Saved locally");
+    } catch (reason) {
+      setQuickJournalStatus("Couldn't save");
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
   async function changeDateBy(days: number) {
     if (journalDirty && journalLoadedDate === date) {
       const saved = await persistJournal(journalContent, date);
@@ -255,6 +310,7 @@ export default function App() {
     setSelectedDate((current) => shiftLocalDate(current, days));
   }
   const averages = moodAverages(moodEntries);
+  const homeMoodAverages = moodAverages(homeMoodEntries);
   const dateLabel = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "long",
@@ -376,27 +432,65 @@ export default function App() {
               onRestored={async () => {
                 await reload();
                 await reloadMonth();
+                await reloadMoodForDate(todayDate);
               }}
             />
           </>
         ) : page === "dashboard" ? (
-          <MonthlyDashboard
-            month={selectedDate}
-            today={today}
-            habits={habits}
-            entries={monthEntries}
-            onMonthChange={setSelectedDate}
-            onToday={() => setSelectedDate(new Date())}
-            onAddHabit={() => openForm()}
-            onSelectDate={(targetDate) => {
-              const parsedDate = parseLocalDate(targetDate);
-              if (parsedDate) setSelectedDate(parsedDate);
-              setPage("today");
-            }}
-            onSave={(habit, targetDate, completed, value) => {
-              void saveForDate(habit, targetDate, completed, value);
-            }}
-          />
+          <div className="dashboard-page-stack">
+            <form className="quick-journal" onSubmit={(event) => void saveQuickJournal(event)}>
+              <div>
+                <p className="eyebrow">A QUICK NOTE FOR TODAY</p>
+                <h2>Start journalling</h2>
+              </div>
+              <label className="quick-journal-entry">
+                <span className="sr-only">Add a line to today’s journal</span>
+                <input
+                  maxLength={500}
+                  value={quickJournalText}
+                  onChange={(event) => {
+                    setQuickJournalText(event.target.value);
+                    if (quickJournalStatus) setQuickJournalStatus("");
+                  }}
+                  placeholder="Write a thought, moment, or reminder…"
+                />
+              </label>
+              <span className="quick-journal-status" aria-live="polite">
+                {quickJournalStatus}
+              </span>
+              <button className="primary-button" type="submit" disabled={!quickJournalText.trim()}>
+                Add to journal
+              </button>
+            </form>
+            <MonthlyDashboard
+              month={selectedDate}
+              today={today}
+              habits={habits}
+              entries={monthEntries}
+              onMonthChange={setSelectedDate}
+              onToday={() => setSelectedDate(new Date())}
+              onAddHabit={() => openForm()}
+              onEditHabit={(monthHabit) => {
+                const habit = habits.find((item) => item.id === monthHabit.id);
+                if (habit) openForm(habit);
+              }}
+              onSelectDate={(targetDate) => {
+                const parsedDate = parseLocalDate(targetDate);
+                if (parsedDate) setSelectedDate(parsedDate);
+                setPage("today");
+              }}
+              onSave={(habit, targetDate, completed, value) => {
+                void saveForDate(habit, targetDate, completed, value);
+              }}
+            />
+            <MoodHoursCard
+              date={todayDate}
+              entries={homeMoodEntries}
+              averages={homeMoodAverages}
+              onSelectHour={(hour) => openMoodHour(todayDate, hour, homeMoodEntries)}
+              home
+            />
+          </div>
         ) : (
           <>
             {(page === "today" || page === "journal") && (
@@ -561,48 +655,12 @@ export default function App() {
               </section>
             )}
             {page === "today" && (
-              <section className="panel mood-panel" aria-labelledby="mood-title">
-                <div className="section-heading">
-                  <div>
-                    <span className="section-icon mood">♥</span>
-                    <div>
-                      <h2 id="mood-title">Mood &amp; energy</h2>
-                      <p className="mood-summary">
-                        {averages.mood === null
-                          ? "No check-ins yet"
-                          : `Mood ${averages.mood.toFixed(1)} / 10 · Energy ${averages.energy?.toFixed(1)} / 10`}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="mood-total">{moodEntries.length} logged</span>
-                </div>
-                <div className="mood-hours" aria-label="Hourly mood and energy logs">
-                  {HOURS.map((hourLabel) => {
-                    const hour = Number(hourLabel);
-                    const entry = moodEntries.find((item) => item.hour === hour);
-                    return (
-                      <button
-                        key={`${date}-${hourLabel}`}
-                        className={`mood-hour ${entry ? "logged" : ""}`}
-                        aria-label={`${String(hour).padStart(2, "0")}:00${entry ? `, mood ${entry.mood}, energy ${entry.energy}` : ", not logged"}`}
-                        onClick={() => {
-                          setMoodHour(hour);
-                          setMoodDraft({
-                            date,
-                            hour,
-                            mood: entry?.mood ?? 5,
-                            energy: entry?.energy ?? 5,
-                            note: entry?.note ?? null,
-                          });
-                        }}
-                      >
-                        <span>{String(hour).padStart(2, "0")}</span>
-                        <i style={entry ? { opacity: 0.35 + entry.mood * 0.065 } : undefined} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
+              <MoodHoursCard
+                date={date}
+                entries={moodEntries}
+                averages={averages}
+                onSelectHour={(hour) => openMoodHour(date, hour, moodEntries)}
+              />
             )}
           </>
         )}
@@ -717,7 +775,9 @@ export default function App() {
                 />
               </label>
               <div className="form-actions">
-                {moodEntries.some((entry) => entry.hour === moodHour) && (
+                {(moodDraft.date === todayDate ? homeMoodEntries : moodEntries).some(
+                  (entry) => entry.hour === moodHour,
+                ) && (
                   <button
                     type="button"
                     className="secondary-button"
@@ -746,5 +806,64 @@ export default function App() {
         <footer>Take what helps. Leave the rest.</footer>
       </main>
     </div>
+  );
+}
+
+function MoodHoursCard({
+  date,
+  entries,
+  averages,
+  onSelectHour,
+  home = false,
+}: {
+  date: string;
+  entries: MoodEntry[];
+  averages: ReturnType<typeof moodAverages>;
+  onSelectHour: (hour: number) => void;
+  home?: boolean;
+}) {
+  const label = home
+    ? `Today · ${new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric" }).format(new Date(`${date}T12:00:00`))}`
+    : date;
+  return (
+    <section
+      className={`panel mood-panel ${home ? "home-mood-panel" : ""}`}
+      aria-labelledby="mood-title"
+    >
+      <div className="section-heading">
+        <div>
+          <span className="section-icon mood">♥</span>
+          <div>
+            <h2 id="mood-title">Mood &amp; energy</h2>
+            <p className="mood-summary">
+              {averages.mood === null
+                ? "No check-ins yet"
+                : `Mood ${averages.mood.toFixed(1)} / 10 · Energy ${averages.energy?.toFixed(1)} / 10`}
+            </p>
+          </div>
+        </div>
+        <div className="mood-card-meta">
+          {home && <span className="mood-date-label">{label}</span>}
+          <span className="mood-total">{entries.length} logged</span>
+        </div>
+      </div>
+      <div className="mood-hours" aria-label={`Hourly mood and energy logs for ${date}`}>
+        {HOURS.map((hourLabel) => {
+          const hour = Number(hourLabel);
+          const entry = entries.find((item) => item.hour === hour);
+          return (
+            <button
+              key={`${date}-${hourLabel}`}
+              className={`mood-hour ${entry ? "logged" : ""}`}
+              aria-label={`${String(hour).padStart(2, "0")}:00${entry ? `, mood ${entry.mood}, energy ${entry.energy}` : ", not logged"}`}
+              onClick={() => onSelectHour(hour)}
+            >
+              <span>{String(hour).padStart(2, "0")}</span>
+              <i style={entry ? { opacity: 0.35 + entry.mood * 0.065 } : undefined} />
+            </button>
+          );
+        })}
+      </div>
+    </section>
   );
 }

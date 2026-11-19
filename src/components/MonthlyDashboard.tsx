@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildMonthGrid,
   calculateDailyCompletion,
@@ -20,6 +20,7 @@ type Props = {
   onMonthChange: (date: Date) => void;
   onToday: () => void;
   onAddHabit: () => void;
+  onEditHabit: (habit: MonthHabit) => void;
   onSelectDate: (date: string) => void;
   onSave: (habit: MonthHabit, date: string, completed: boolean, value: number | null) => void;
 };
@@ -32,10 +33,13 @@ export function MonthlyDashboard({
   onMonthChange,
   onToday,
   onAddHabit,
+  onEditHabit,
   onSelectDate,
   onSave,
 }: Props) {
   const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
+  const matrixScrollRef = useRef<HTMLDivElement>(null);
+  const chartScrollRef = useRef<HTMLDivElement>(null);
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const dates = useMemo(() => getMonthDates(year, monthIndex), [year, monthIndex]);
@@ -175,6 +179,12 @@ export function MonthlyDashboard({
             ) : (
               <div
                 className="matrix-scroll"
+                ref={matrixScrollRef}
+                onScroll={(event) => {
+                  const chart = chartScrollRef.current;
+                  if (chart && chart.scrollLeft !== event.currentTarget.scrollLeft)
+                    chart.scrollLeft = event.currentTarget.scrollLeft;
+                }}
                 role="region"
                 aria-label="Scrollable monthly habit grid"
               >
@@ -227,10 +237,22 @@ export function MonthlyDashboard({
                       return (
                         <tr key={habit.id}>
                           <th className="habit-sticky habit-cell-label" scope="row">
-                            <span className="habit-label-line">
-                              <i className="habit-color" style={{ backgroundColor: habit.color }} />
-                              <span>{habit.name}</span>
-                            </span>
+                            <button
+                              type="button"
+                              className="habit-edit-trigger"
+                              onClick={() => onEditHabit(habit)}
+                              aria-label={`Edit ${habit.name}`}
+                              title={`Edit ${habit.name}`}
+                            >
+                              <span className="habit-label-line">
+                                <i
+                                  className="habit-color"
+                                  style={{ backgroundColor: habit.color }}
+                                />
+                                <span>{habit.name}</span>
+                              </span>
+                              <span className="habit-edit-hint">Edit</span>
+                            </button>
                             {habit.target !== null && (
                               <small>{`Target ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}`}</small>
                             )}
@@ -321,6 +343,7 @@ export function MonthlyDashboard({
           best={best}
           onSelectDate={onSelectDate}
           formatDate={dateLabel}
+          scrollRef={chartScrollRef}
         />
 
         <aside className="panel habit-summary-panel" aria-label="Monthly habit progress">
@@ -381,28 +404,47 @@ function DailyTrend({
   best,
   onSelectDate,
   formatDate,
+  scrollRef,
 }: {
   days: ReturnType<typeof calculateDailyCompletion>[];
   average: number | null;
   best: ReturnType<typeof calculateDailyCompletion> | null;
   onSelectDate: (date: string) => void;
   formatDate: (date: string) => string;
+  scrollRef: React.RefObject<HTMLDivElement | null>;
 }) {
+  const chartScrollRef = scrollRef;
+  const [chartWidth, setChartWidth] = useState(1000);
+  useEffect(() => {
+    const element = chartScrollRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      setChartWidth(Math.max(1000, Math.round(element.clientWidth)));
+    });
+    observer.observe(element);
+    setChartWidth(Math.max(1000, Math.round(element.clientWidth)));
+    return () => observer.disconnect();
+  }, []);
   const points = days
     .map((day, index) => (day.percentage === null ? null : { day, index }))
     .filter((point): point is { day: (typeof days)[number]; index: number } => point !== null);
-  const width = 1200;
+  const width = chartWidth;
   const height = 240;
-  const left = 42;
-  const right = width - 14;
+  const habitColumnWidth = 190;
+  const dayColumnWidth = (width - habitColumnWidth) / days.length;
+  const left = habitColumnWidth + dayColumnWidth / 2;
+  const right = width - dayColumnWidth / 2;
   const top = 16;
   const bottom = height - 30;
   const xFor = (index: number) =>
     left + (days.length <= 1 ? 0 : (index / (days.length - 1)) * (right - left));
   const yFor = (percentage: number) => bottom - (percentage / 100) * (bottom - top);
-  const polyline = points
-    .map(({ day, index }) => `${xFor(index)},${yFor(day.percentage ?? 0)}`)
-    .join(" ");
+  const chartPoints = points.map(({ day, index }) => `${xFor(index)},${yFor(day.percentage ?? 0)}`);
+  const polyline = chartPoints.join(" ");
+  const area =
+    points.length > 1
+      ? `${xFor(points[0].index)},${bottom} ${polyline} ${xFor(points[points.length - 1].index)},${bottom}`
+      : "";
   const trackedDates = points.length;
 
   return (
@@ -420,7 +462,15 @@ function DailyTrend({
       {trackedDates === 0 ? (
         <div className="chart-empty">Log a habit on a day to start this month’s trend.</div>
       ) : (
-        <div className="chart-scroll">
+        <div
+          className="chart-scroll"
+          ref={chartScrollRef}
+          onScroll={(event) => {
+            const matrix = matrixScrollRef.current;
+            if (matrix && matrix.scrollLeft !== event.currentTarget.scrollLeft)
+              matrix.scrollLeft = event.currentTarget.scrollLeft;
+          }}
+        >
           <svg
             className="trend-chart"
             viewBox={`0 0 ${width} ${height}`}
@@ -459,7 +509,17 @@ function DailyTrend({
                 </text>
               ) : null,
             )}
-            {points.length > 1 && <polyline points={polyline} className="trend-line" />}
+            {points.length > 1 && (
+              <polygon key={`area:${area}`} points={area} className="trend-area" />
+            )}
+            {points.length > 1 && (
+              <polyline
+                key={`line:${polyline}`}
+                points={polyline}
+                pathLength="1"
+                className="trend-line"
+              />
+            )}
             {points.map(({ day, index }) => (
               <circle
                 key={day.date}
