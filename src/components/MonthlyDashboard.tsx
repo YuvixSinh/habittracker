@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildMonthGrid,
   calculateDailyCompletion,
@@ -23,6 +23,7 @@ type Props = {
   onEditHabit: (habit: MonthHabit) => void;
   onSelectDate: (date: string) => void;
   onSave: (habit: MonthHabit, date: string, completed: boolean, value: number | null) => void;
+  journalSlot: ReactNode;
 };
 
 export function MonthlyDashboard({
@@ -36,6 +37,7 @@ export function MonthlyDashboard({
   onEditHabit,
   onSelectDate,
   onSave,
+  journalSlot,
 }: Props) {
   const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
   const matrixScrollRef = useRef<HTMLDivElement>(null);
@@ -109,10 +111,6 @@ export function MonthlyDashboard({
     <div className="dashboard-view">
       <section className="dashboard-heading">
         <div className="month-title-row">
-          <div>
-            <p className="eyebrow">MONTHLY OVERVIEW</p>
-            <h2>{title}</h2>
-          </div>
           <div className="month-controls" aria-label="Month navigation">
             <button className="primary-button add-habit-button" onClick={onAddHabit}>
               <Plus size={16} aria-hidden="true" /> Add habit
@@ -156,6 +154,8 @@ export function MonthlyDashboard({
           </p>
         </div>
       </section>
+
+      {journalSlot}
 
       <section className="dashboard-workspace" aria-label={`${title} habits`}>
         <div className="dashboard-main-column">

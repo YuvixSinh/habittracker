@@ -1098,6 +1098,7 @@ footer {
     max-width: 144px;
   }
 }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1105,6 +1106,199 @@ footer {
     scroll-behavior: auto;
     animation-duration: 0.01ms;
     transition-duration: 0.01ms;
+  }
+}
+
+/* Final visual layer: this intentionally comes after responsive rules so the
+   dashboard remains frameless even when older component defaults are present. */
+:root {
+  --canvas: #000;
+  --surface: #080a0d;
+  --surface-raised: #10141a;
+  --border: #1d2530;
+}
+
+.app,
+.main-content,
+.dashboard-view,
+.dashboard-page-stack {
+  background: var(--canvas);
+}
+
+.rail {
+  background: #050607;
+  border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.nav-button.active {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.quick-journal {
+  grid-template-columns: minmax(170px, 0.3fr) minmax(220px, 1fr) auto auto;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 0;
+  background: transparent;
+}
+
+.quick-journal-entry input {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.dashboard-view {
+  gap: 6px;
+}
+
+.dashboard-heading {
+  margin-bottom: 2px;
+}
+
+.month-metrics {
+  margin-top: 8px;
+  padding: 5px 0 8px;
+  border-bottom-color: color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.matrix-panel,
+.trend-panel,
+.habit-summary-panel {
+  padding-top: 4px;
+}
+
+.trend-panel {
+  margin-top: -2px;
+}
+
+.habit-progress-list {
+  gap: 10px 18px;
+  margin-top: 8px;
+}
+
+.settings-panel,
+.backup-panel {
+  padding-block: 12px;
+}
+
+.backup-panel {
+  border-top-color: color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.panel,
+.feature-card {
+  background: transparent;
+}
+
+.primary-button,
+.secondary-button,
+.theme-option,
+.icon-button,
+.sidebar-toggle {
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+@media (max-width: 780px) {
+  .quick-journal {
+    padding-block: 10px;
+  }
+}
+
+/* Minimal black workspace finish: keep the dashboard open and quiet. */
+:root {
+  --canvas: #000;
+  --surface: #080a0d;
+  --surface-raised: #10141a;
+  --border: #1d2530;
+}
+
+.app,
+.main-content,
+.dashboard-view,
+.dashboard-page-stack {
+  background: var(--canvas);
+}
+
+.rail {
+  background: #050607;
+  border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.nav-button.active {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.quick-journal {
+  grid-template-columns: minmax(170px, 0.3fr) minmax(220px, 1fr) auto auto;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 0;
+  background: transparent;
+}
+
+.quick-journal-entry input {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.dashboard-view {
+  gap: 6px;
+}
+
+.dashboard-heading {
+  margin-bottom: 2px;
+}
+
+.month-metrics {
+  margin-top: 8px;
+  padding: 5px 0 8px;
+  border-bottom-color: color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.matrix-panel,
+.trend-panel,
+.habit-summary-panel {
+  padding-top: 4px;
+}
+
+.trend-panel {
+  margin-top: -2px;
+}
+
+.habit-progress-list {
+  gap: 10px 18px;
+  margin-top: 8px;
+}
+
+.settings-panel,
+.backup-panel {
+  padding-block: 12px;
+}
+
+.backup-panel {
+  border-top-color: color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.panel,
+.feature-card {
+  background: transparent;
+}
+
+.primary-button,
+.secondary-button,
+.theme-option,
+.icon-button,
+.sidebar-toggle {
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+@media (max-width: 780px) {
+  .quick-journal {
+    padding-block: 10px;
   }
 }
 .app.sidebar-collapsed .rail {

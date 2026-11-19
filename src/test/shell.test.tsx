@@ -7,7 +7,17 @@ afterEach(cleanup);
 describe("Daymark shell", () => {
   it("opens on the monthly dashboard and allows collapsing the sidebar", () => {
     render(<App />);
-    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    const monthTitle = new Intl.DateTimeFormat(undefined, {
+      month: "long",
+      year: "numeric",
+    }).format(new Date());
+    expect(screen.getByRole("heading", { name: monthTitle })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Dashboard" })).toBeNull();
+    const summary = screen.getByLabelText("Month summary");
+    const journal = document.querySelector(".quick-journal");
+    const habitCalendar = document.querySelector(".dashboard-workspace");
+    expect(summary.compareDocumentPosition(journal!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(journal?.compareDocumentPosition(habitCalendar!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     const toggle = screen.getByRole("button", { name: "Collapse sidebar" });
     fireEvent.click(toggle);
     expect(

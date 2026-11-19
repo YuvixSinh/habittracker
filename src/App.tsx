@@ -368,7 +368,10 @@ export default function App() {
             <p className="eyebrow">DAYMARK</p>
             <h1>
               {page === "dashboard"
-                ? "Dashboard"
+                ? new Intl.DateTimeFormat(undefined, {
+                    month: "long",
+                    year: "numeric",
+                  }).format(selectedDate)
                 : page === "today"
                   ? "Day detail"
                   : page === "habits"
@@ -438,30 +441,6 @@ export default function App() {
           </>
         ) : page === "dashboard" ? (
           <div className="dashboard-page-stack">
-            <form className="quick-journal" onSubmit={(event) => void saveQuickJournal(event)}>
-              <div>
-                <p className="eyebrow">A QUICK NOTE FOR TODAY</p>
-                <h2>Start journalling</h2>
-              </div>
-              <label className="quick-journal-entry">
-                <span className="sr-only">Add a line to today’s journal</span>
-                <input
-                  maxLength={500}
-                  value={quickJournalText}
-                  onChange={(event) => {
-                    setQuickJournalText(event.target.value);
-                    if (quickJournalStatus) setQuickJournalStatus("");
-                  }}
-                  placeholder="Write a thought, moment, or reminder…"
-                />
-              </label>
-              <span className="quick-journal-status" aria-live="polite">
-                {quickJournalStatus}
-              </span>
-              <button className="primary-button" type="submit" disabled={!quickJournalText.trim()}>
-                Add to journal
-              </button>
-            </form>
             <MonthlyDashboard
               month={selectedDate}
               today={today}
@@ -482,6 +461,36 @@ export default function App() {
               onSave={(habit, targetDate, completed, value) => {
                 void saveForDate(habit, targetDate, completed, value);
               }}
+              journalSlot={
+                <form className="quick-journal" onSubmit={(event) => void saveQuickJournal(event)}>
+                  <div>
+                    <p className="eyebrow">A QUICK NOTE FOR TODAY</p>
+                    <h2>Start journalling</h2>
+                  </div>
+                  <label className="quick-journal-entry">
+                    <span className="sr-only">Add a line to today’s journal</span>
+                    <input
+                      maxLength={500}
+                      value={quickJournalText}
+                      onChange={(event) => {
+                        setQuickJournalText(event.target.value);
+                        if (quickJournalStatus) setQuickJournalStatus("");
+                      }}
+                      placeholder="Write a thought, moment, or reminder…"
+                    />
+                  </label>
+                  <span className="quick-journal-status" aria-live="polite">
+                    {quickJournalStatus}
+                  </span>
+                  <button
+                    className="primary-button"
+                    type="submit"
+                    disabled={!quickJournalText.trim()}
+                  >
+                    Add to journal
+                  </button>
+                </form>
+              }
             />
             <MoodHoursCard
               date={todayDate}

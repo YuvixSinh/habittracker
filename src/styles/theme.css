@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 @theme {
-  --color-canvas: #0d1117;
-  --color-surface: #141a23;
-  --color-surface-raised: #1b2430;
+  --color-canvas: #000000;
+  --color-surface: #080a0d;
+  --color-surface-raised: #10141a;
   --color-ink: #f1f5f9;
   --color-ink-muted: #b2c0d0;
   --color-accent: #7aa2f7;
-  --color-border: #2b384a;
+  --color-border: #1d2530;
 }
 
 :root {
@@ -16,9 +16,9 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   font-optical-sizing: auto;
-  --canvas: #0d1117;
-  --surface: #141a23;
-  --surface-raised: #1b2430;
+  --canvas: #000000;
+  --surface: #080a0d;
+  --surface-raised: #10141a;
   --ink: #f1f5f9;
   --ink-muted: #b2c0d0;
   --ink-subtle: #8a98aa;
@@ -26,7 +26,7 @@
   --accent-ink: #0d1117;
   --success: #80b8a2;
   --danger: #d88378;
-  --border: #2b384a;
+  --border: #1d2530;
   --focus: #a9c5ff;
 }
 
