@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { validateMoodInput } from "../api/mood";
 import { formatLocalDate, localDateAndHour } from "../domain/dates";
-import { completionSummary, isHabitComplete } from "../domain/habitCompletion";
+import {
+  completionSummary,
+  isHabitComplete,
+  numericHabitProgress,
+} from "../domain/habitCompletion";
 import { moodAverages } from "../domain/mood";
 
 describe("local date formatting", () => {
@@ -28,6 +32,13 @@ describe("habit completion", () => {
   it("uses the target for numeric completion", () => {
     expect(isHabitComplete({ target: 5, completed: true, value: 4 })).toBe(false);
     expect(isHabitComplete({ target: 5, completed: false, value: 5 })).toBe(true);
+  });
+
+  it("shows numeric target progress as a capped percentage", () => {
+    expect(numericHabitProgress(null, 8)).toBe(0);
+    expect(numericHabitProgress(2, 8)).toBe(25);
+    expect(numericHabitProgress(10, 8)).toBe(100);
+    expect(numericHabitProgress(2, 0)).toBe(0);
   });
 });
 

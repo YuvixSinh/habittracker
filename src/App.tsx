@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Pencil,
   Settings,
   SunMoon,
 } from "lucide-react";
@@ -14,7 +15,7 @@ import { type MoodInput, moodApi } from "./api/mood";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { formatLocalDate, parseLocalDate, shiftLocalDate } from "./domain/dates";
-import { completionSummary, isHabitComplete } from "./domain/habitCompletion";
+import { completionSummary, isHabitComplete, numericHabitProgress } from "./domain/habitCompletion";
 import { appendJournalLine, journalWordCount, shouldPersistJournalContent } from "./domain/journal";
 import { getMonthDates } from "./domain/monthlyDashboard";
 import { moodAverages } from "./domain/mood";
@@ -362,7 +363,7 @@ export default function App() {
           <span>Private on this device</span>
         </div>
       </aside>
-      <main className="main-content">
+      <main className="main-content" data-page={page}>
         <header className="topbar">
           <div>
             <p className="eyebrow">DAYMARK</p>
@@ -545,21 +546,22 @@ export default function App() {
               </section>
             )}
             {page === "today" && (
-              <section className="welcome panel">
-                <div>
-                  <p className="eyebrow">YOUR DAILY PROGRESS</p>
-                  <h2>
-                    {summary.completed} of {summary.total} habits complete
-                  </h2>
-                  <p>
-                    {summary.percentage}% completed for {dateLabel}.
-                  </p>
+              <div className="daily-progress-strip" aria-label="Daily habit progress">
+                <span>
+                  {summary.completed} of {summary.total} habits complete
+                </span>
+                <div
+                  className="daily-progress-track"
+                  role="progressbar"
+                  aria-label="Daily habit completion"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={summary.percentage}
+                >
+                  <span style={{ width: `${summary.percentage}%` }} />
                 </div>
-                <div className="day-count">
-                  <strong>{summary.percentage}%</strong>
-                  <span>complete</span>
-                </div>
-              </section>
+                <strong>{summary.percentage}%</strong>
+              </div>
             )}
             {(page === "today" || page === "habits") && (
               <section className="panel habit-panel">
@@ -589,6 +591,7 @@ export default function App() {
                         completed: entry?.completed ?? false,
                         value: entry?.value ?? null,
                       });
+                      const progress = numericHabitProgress(entry?.value ?? null, habit.target);
                       return (
                         <article className="habit-row" key={habit.id}>
                           {page === "today" &&
@@ -609,6 +612,23 @@ export default function App() {
                                   {habit.name}
                                   {habit.unit ? ` (${habit.unit})` : ""}
                                 </span>
+                                <span
+                                  className="numeric-progress-check"
+                                  role="progressbar"
+                                  aria-label={`${habit.name} target progress`}
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  aria-valuenow={progress}
+                                  aria-valuetext={`${progress}% of target`}
+                                  title={`${progress}% of target`}
+                                >
+                                  <span
+                                    className="numeric-progress-fill"
+                                    style={{ height: `${progress}%` }}
+                                  />
+                                  {done && <Check size={12} aria-hidden="true" />}
+                                </span>
+                                <span className="numeric-progress-label">{progress}%</span>
                                 <input
                                   aria-label={`${habit.name} value`}
                                   type="number"
@@ -648,13 +668,22 @@ export default function App() {
                             </>
                           )}
                           {page === "today" && (
-                            <span className={`completion-tag ${done ? "done" : ""}`}>
-                              {done
-                                ? "Complete"
-                                : habit.target === null
-                                  ? "Not done"
-                                  : `Target ${habit.target}`}
-                            </span>
+                            <>
+                              {habit.target === null && (
+                                <span className={`completion-tag ${done ? "done" : ""}`}>
+                                  {done ? "Complete" : "Not done"}
+                                </span>
+                              )}
+                              <button
+                                className="habit-edit-button"
+                                type="button"
+                                onClick={() => openForm(habit)}
+                                aria-label={`Edit ${habit.name}`}
+                                title={`Edit ${habit.name}`}
+                              >
+                                <Pencil size={15} aria-hidden="true" />
+                              </button>
+                            </>
                           )}
                         </article>
                       );
