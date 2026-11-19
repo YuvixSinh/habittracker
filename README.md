@@ -1,49 +1,50 @@
 # Daymark
 
-Daymark is a private Windows desktop app for tracking daily habits, mood, and energy. It is designed to work entirely on your computer: it has no account, cloud sync, analytics, telemetry, advertising, or remote API.
+Daymark is a private Windows desktop app for habits, mood, energy, and daily journaling. It is local-first: your records stay on this computer in SQLite. There is no account, cloud sync, advertising, analytics, telemetry, or remote API.
 
-## What you can do today
+## What Daymark includes
 
-- Open Daymark on a monthly habit dashboard with one column for each calendar date. The large habit grid is the main focus of the opening screen.
-- Click any date at the top of the grid to open that exact day's habits, mood and energy check-ins, and journal entry.
-- See the selected month's daily completion trend and a small progress summary for each active habit. Dates with no saved check-in stay blank rather than counting as failures.
-- Collapse the left navigation to a narrow icon rail when you want more space for the dashboard.
-- Add checkbox habits, such as “Read”.
-- Add numeric habits with a target and unit, such as “Drink 8 glasses”.
-- Mark habits complete or enter a numeric value; the daily percentage updates straight away.
-- View, edit, and delete habits in the Habits screen.
-- Record an optional mood and energy score from 1 to 10 for any hour of the day, with an optional note.
-- See daily mood and energy averages calculated from logged hours only. Empty hours never lower an average.
-- Write one plain-text Markdown journal entry for each date. Entries save locally after a short pause, or with the Save button, and can be revisited in the Journal view.
-- Export your habits, check-ins, and journal entries together into one local JSON backup, or replace your data from a validated backup.
-- Choose dark, light, or system appearance.
-- Close and reopen the app without losing your habits, check-ins, or journal entries.
+- A monthly habit calendar with one column for each date.
+- Checkbox habits and numeric habits with targets and units.
+- Daily completion percentages and a completion trend.
+- Optional hourly mood and energy scores from 1 to 10.
+- One plain Markdown journal entry for each date.
+- Local JSON backup and restore in **Settings → Backup & Restore**.
+- Dark, light, and system appearance modes.
 
-## Before you start
+## Beginner setup (Windows)
 
-Daymark currently runs from its source code. You need a Windows computer and the following free tools:
+Daymark currently runs from its source folder. You only need to do the setup once.
 
-1. [Node.js LTS](https://nodejs.org/) (used to run the app's user interface).
-2. [Rust](https://www.rust-lang.org/tools/install) using the stable MSVC toolchain (used to build the desktop part of the app).
-3. Visual Studio Build Tools with the **Desktop development with C++** workload and a Windows SDK. These provide the Windows compiler files Rust needs.
-4. Git, if you want to download the project with a command. You can instead download the repository ZIP from GitHub and extract it.
+### Step 1: Install the required tools
 
-## Download and run Daymark
+Install these free tools using their normal Windows installers:
 
-### Option A: download with Git
+1. [Node.js LTS](https://nodejs.org/) (version 22 or newer). Node runs the web interface.
+2. [Rust](https://www.rust-lang.org/tools/install). Keep the **stable MSVC** toolchain when the installer asks.
+3. [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). In the installer, select **Desktop development with C++** and a Windows SDK. Rust uses these files to build the Windows desktop host.
+4. [Git](https://git-scm.com/download/win), if you want to download the project with a command. Git is optional when you download a ZIP file.
 
-Open PowerShell and run the following. Replace `<repository-url>` with the GitHub URL for this repository.
+After installing, restart Windows if an installer asks you to. You do not need to install SQLite separately; Daymark includes what it needs.
+
+### Step 2: Download the project
+
+Choose one method.
+
+**Using Git**
+
+Open PowerShell and replace `<repository-url>` with the repository's GitHub URL:
 
 ```powershell
 git clone <repository-url>
 cd habittracker
 ```
 
-### Option B: download a ZIP
+**Using a ZIP file**
 
-On the repository’s GitHub page, choose **Code** → **Download ZIP**. Extract the ZIP, then open PowerShell in the extracted `habittracker` folder.
+On the GitHub page, choose **Code → Download ZIP**. Extract the ZIP to a normal folder such as `C:\Users\YourName\Documents\habittracker`. Open that extracted `habittracker` folder in File Explorer, click the address bar, type `powershell`, and press Enter. The PowerShell window will already be in the correct folder.
 
-### Install the project packages
+### Step 3: Install Daymark's packages
 
 In the project folder, run:
 
@@ -51,39 +52,80 @@ In the project folder, run:
 npm install
 ```
 
-### Start the desktop app
+Wait for the command to finish. It creates a `node_modules` folder. This folder is generated and should not be edited.
 
-Open **Developer Command Prompt for Visual Studio** from the Windows Start menu. Change into the project folder, then run:
+### Step 4: Start Daymark for the first time
 
-```powershell
-cd "C:\path\to\habittracker"
+Open **Developer Command Prompt for Visual Studio** from the Windows Start menu. This special terminal makes the Windows C++ compiler available. Change to your project folder (use your own path):
+
+```cmd
+cd /d "C:\Users\YourName\Documents\habittracker"
 npm run tauri dev
 ```
 
-Daymark should open in its own desktop window. Leave the command prompt open while using the development version. Press `Ctrl+C` in that prompt when you want to stop it.
+The Daymark window should open. Keep the terminal open while you use this development version. To close it, close the Daymark window and press `Ctrl+C` in the terminal.
 
-## Your local data
+If `npm run tauri dev` says that a port is already in use, close another Daymark/Node terminal and try again. The app expects the local development address `http://127.0.0.1:5173`; it does not need internet access.
 
-All habits, mood check-ins, and journal entries are kept in one SQLite database on your Windows account:
+## Starting Daymark after setup
+
+Each time you want to run the source version:
+
+1. Open **Developer Command Prompt for Visual Studio**.
+2. Run `cd /d "C:\path\to\habittracker"`.
+3. Run `npm run tauri dev`.
+
+### Create a desktop shortcut for the source version
+
+The source version needs its terminal open. To create a convenient shortcut:
+
+1. Right-click an empty area of the desktop and choose **New → Shortcut**.
+2. For the location, paste this line and replace the folder path:
+
+   ```text
+   powershell.exe -NoExit -Command "Set-Location 'C:\Users\YourName\Documents\habittracker'; npm.cmd run tauri dev"
+   ```
+
+3. Name it `Daymark (development)` and finish the wizard.
+4. Right-click the new shortcut, choose **Properties**, and optionally choose the Daymark icon from `src-tauri\icons\icon.ico`.
+5. Double-click the shortcut whenever you want to launch Daymark. On supported Windows versions, right-click it and choose **Pin to taskbar**.
+
+This shortcut starts the development build and a terminal window. It is useful while the project is being developed.
+
+### Optional: build a standalone Windows executable
+
+From Developer Command Prompt for Visual Studio, run:
+
+```cmd
+cd /d "C:\path\to\habittracker"
+npm run tauri build
+```
+
+The generated installer and executable are placed under `src-tauri\target\release\bundle` and `src-tauri\target\release`. Installing the generated Windows package gives you a normal Daymark entry in the Start menu; you can then right-click that entry and choose **Pin to taskbar** or **Open file location** to create a desktop shortcut. Build output is generated locally and is not part of the source files.
+
+## Using the app
+
+Start with **Add habit** on the dashboard. Choose a checkbox habit or a numeric habit with a target. Click a date in the month grid to open that day's detail page. Mood and energy entries are optional; blank hours do not lower averages. The journal saves locally after a short pause, and **Save** also saves immediately.
+
+## Local data and backups
+
+Daymark stores its SQLite database in your Windows application-data folder:
 
 ```text
 %APPDATA%\app.daymark.local\daymark.sqlite3
 ```
 
-The database is not uploaded anywhere. If you move to another computer, the project files alone do not bring your records with them; copy this database file separately if you need it later.
+Paste that path into File Explorer's address bar to find it. The file is local and is never uploaded. Copy it only while Daymark is closed if you need a manual copy.
 
-## Make or restore a backup
+For the safer supported backup flow, open **Settings → Backup & Restore**:
 
-1. Open **Settings** and find **Backup & Restore**.
-2. Choose **Export backup** and select where to save the suggested `daymark-backup-YYYY-MM-DD.json` file.
-3. To restore a backup, choose **Choose backup to import**, select a Daymark JSON backup, and review the counts shown.
-4. Choose **Review and replace data**, then confirm **Replace data** in the warning dialog.
+1. Choose **Export backup** and select a destination. Daymark suggests `daymark-backup-YYYY-MM-DD.json`.
+2. To restore, choose **Choose backup to import**, select a Daymark JSON file, and review the counts.
+3. Choose **Review and replace data**, then confirm the warning. Import replaces the current habits, habit history, mood entries, and journal entries. An invalid file is rejected before any data is changed.
 
-Import replaces the current habits, habit history, mood entries, and journal entries with the records in that backup. Daymark checks the complete file and shows its record counts before asking you to confirm. If the file is invalid, no data is imported. Keep a copy of any data you want to preserve before confirming replacement. The JSON file stays at the location you choose and is not uploaded.
+## Checks for contributors
 
-## Checking that changes work
-
-These commands are mainly useful when you are editing the project:
+Run the JavaScript checks from the project folder:
 
 ```powershell
 npm run check
@@ -91,16 +133,25 @@ npm test
 npm run build
 ```
 
-For Rust checks, open Developer Command Prompt for Visual Studio, change into the `src-tauri` folder, and run:
+Run the Rust checks from `src-tauri` in Developer Command Prompt for Visual Studio:
 
-```powershell
+```cmd
+cd /d "C:\path\to\habittracker\src-tauri"
 cargo fmt --check
 cargo test
 cargo check
 ```
 
+## Troubleshooting
+
+- **`npm` is not recognized:** close and reopen the terminal after installing Node.js. Confirm with `node --version` and `npm --version`.
+- **Rust or linker errors:** use Developer Command Prompt for Visual Studio and check that the Desktop development with C++ workload and Windows SDK are installed.
+- **The window does not open:** stop old development terminals with `Ctrl+C`, then run `npm run tauri dev` again. Check that `http://127.0.0.1:5173` is not being used by another project.
+- **The app appears empty:** this is the normal first-run state. Choose **Add your first habit** to begin.
+- **You need to move computers:** export a JSON backup in Settings, copy that file, install Daymark on the other computer, and import it there.
+
 ## Not included yet
 
-Daymark does not currently include mood charts or history views, journal search, CSV export, reminders, tray behavior, installer packaging, encrypted backups, cloud sync, or a web/mobile version.
+Daymark does not currently include mood charts or history views, journal search, CSV export, reminders, tray behavior, encrypted backups, cloud sync, or a web/mobile version.
 
-For the detailed implementation record, see [`docs/AGENT_HANDOFF.md`](docs/AGENT_HANDOFF.md).
+For the implementation record, see [`docs/AGENT_HANDOFF.md`](docs/AGENT_HANDOFF.md).

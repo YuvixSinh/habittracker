@@ -75,9 +75,11 @@ export default function App() {
   const journalWriteQueue = useRef<Promise<void>>(Promise.resolve());
   const [editing, setEditing] = useState<Habit | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [closingModal, setClosingModal] = useState<"habit" | "mood" | null>(null);
   const [form, setForm] = useState<HabitInput>(emptyInput);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const modalCloseTimer = useRef<number | null>(null);
   const date = formatLocalDate(selectedDate);
   const monthYear = selectedDate.getFullYear();
   const monthIndex = selectedDate.getMonth();
@@ -134,6 +136,12 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+  useEffect(
+    () => () => {
+      if (modalCloseTimer.current !== null) window.clearTimeout(modalCloseTimer.current);
+    },
+    [],
+  );
   const persistJournal = useCallback(
     (content: string, targetDate: string, revision = journalRevision.current): Promise<boolean> => {
       const write = journalWriteQueue.current.then(async () => {
@@ -188,6 +196,8 @@ export default function App() {
     [habits, entries],
   );
   function openForm(habit?: Habit) {
+    if (modalCloseTimer.current !== null) window.clearTimeout(modalCloseTimer.current);
+    setClosingModal(null);
     setFormOpen(true);
     setEditing(habit ?? null);
     setForm(
@@ -197,14 +207,42 @@ export default function App() {
     );
     setError("");
   }
+  function afterModalExit(action: () => void) {
+    const finish = () => {
+      modalCloseTimer.current = null;
+      action();
+    };
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      finish();
+      return;
+    }
+    modalCloseTimer.current = window.setTimeout(finish, 160);
+  }
+  function closeHabitForm() {
+    if (closingModal === "habit") return;
+    setClosingModal("habit");
+    afterModalExit(() => {
+      setFormOpen(false);
+      setEditing(null);
+      setForm(emptyInput);
+      setClosingModal(null);
+    });
+  }
+  function closeMoodForm() {
+    if (closingModal === "mood") return;
+    setClosingModal("mood");
+    afterModalExit(() => {
+      setMoodHour(null);
+      setMoodDraft(null);
+      setClosingModal(null);
+    });
+  }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     try {
       if (editing) await habitsApi.update(editing.id, form);
       else await habitsApi.create(form);
-      setEditing(null);
-      setFormOpen(false);
-      setForm(emptyInput);
+      closeHabitForm();
       await reload();
       await reloadMonth();
     } catch (reason) {
@@ -235,9 +273,7 @@ export default function App() {
     try {
       await habitsApi.remove(habit.id);
       if (editing?.id === habit.id) {
-        setEditing(null);
-        setFormOpen(false);
-        setForm(emptyInput);
+        closeHabitForm();
       }
       await reload();
       await reloadMonth();
@@ -251,6 +287,8 @@ export default function App() {
     if (targetDate === todayDate) setHomeMoodEntries(nextEntries);
   }
   function openMoodHour(targetDate: string, hour: number, sourceEntries: MoodEntry[]) {
+    if (modalCloseTimer.current !== null) window.clearTimeout(modalCloseTimer.current);
+    setClosingModal(null);
     const entry = sourceEntries.find((item) => item.hour === hour);
     setMoodHour(hour);
     setMoodDraft({
@@ -267,8 +305,7 @@ export default function App() {
     try {
       const targetDate = moodDraft.date;
       await moodApi.save(moodDraft);
-      setMoodHour(null);
-      setMoodDraft(null);
+      closeMoodForm();
       await reloadMoodForDate(targetDate);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -279,8 +316,7 @@ export default function App() {
     try {
       const targetDate = moodDraft.date;
       await moodApi.remove(targetDate, moodHour);
-      setMoodHour(null);
-      setMoodDraft(null);
+      closeMoodForm();
       await reloadMoodForDate(targetDate);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -389,7 +425,7 @@ export default function App() {
           <span>Private on this device</span>
         </div>
       </aside>
-      <main className="main-content" data-page={page}>
+      <main className="main-content" data-page={page} key={page}>
         <header className="topbar">
           <div>
             <p className="eyebrow">DAYMARK</p>
@@ -467,74 +503,88 @@ export default function App() {
             />
           </>
         ) : page === "dashboard" ? (
-          <div className="dashboard-page-stack">
-            <MonthlyDashboard
-              month={selectedDate}
-              today={today}
-              habits={habits}
-              entries={monthEntries}
-              onMonthChange={setSelectedDate}
-              onToday={() => setSelectedDate(new Date())}
-              onAddHabit={() => openForm()}
-              onEditHabit={(monthHabit) => {
-                const habit = habits.find((item) => item.id === monthHabit.id);
-                if (habit) openForm(habit);
-              }}
-              onSelectDate={(targetDate) => {
-                const parsedDate = parseLocalDate(targetDate);
-                if (parsedDate) setSelectedDate(parsedDate);
-                setPage("today");
-              }}
-              onSave={(habit, targetDate, completed, value) => {
-                void saveForDate(habit, targetDate, completed, value);
-              }}
-              onClearNumeric={async (habit, targetDate) => {
-                try {
-                  await habitsApi.deleteEntry(habit.id, targetDate);
-                  await reloadMonth();
-                } catch (reason) {
-                  setError(reason instanceof Error ? reason.message : String(reason));
-                }
-              }}
-              journalSlot={
-                <form className="quick-journal" onSubmit={(event) => void saveQuickJournal(event)}>
-                  <div>
-                    <p className="eyebrow">A QUICK NOTE FOR TODAY</p>
-                    <h2>Start journalling</h2>
-                  </div>
-                  <label className="quick-journal-entry">
-                    <span className="sr-only">Add a line to today’s journal</span>
-                    <input
-                      maxLength={500}
-                      value={quickJournalText}
-                      onChange={(event) => {
-                        setQuickJournalText(event.target.value);
-                        if (quickJournalStatus) setQuickJournalStatus("");
-                      }}
-                      placeholder="Write a thought, moment, or reminder…"
-                    />
-                  </label>
-                  <span className="quick-journal-status" aria-live="polite">
-                    {quickJournalStatus}
-                  </span>
-                  <button
-                    className="primary-button"
-                    type="submit"
-                    disabled={!quickJournalText.trim()}
+          habits.length === 0 ? (
+            <section className="dashboard-welcome" aria-labelledby="dashboard-welcome-title">
+              <p className="eyebrow">A FRESH START</p>
+              <h2 id="dashboard-welcome-title">Start with one small habit.</h2>
+              <p>Your workspace is empty. Add a habit whenever you’re ready.</p>
+              <button className="secondary-button" onClick={() => openForm()}>
+                Add your first habit
+              </button>
+            </section>
+          ) : (
+            <div className="dashboard-page-stack">
+              <MonthlyDashboard
+                month={selectedDate}
+                today={today}
+                habits={habits}
+                entries={monthEntries}
+                onMonthChange={setSelectedDate}
+                onToday={() => setSelectedDate(new Date())}
+                onAddHabit={() => openForm()}
+                onEditHabit={(monthHabit) => {
+                  const habit = habits.find((item) => item.id === monthHabit.id);
+                  if (habit) openForm(habit);
+                }}
+                onSelectDate={(targetDate) => {
+                  const parsedDate = parseLocalDate(targetDate);
+                  if (parsedDate) setSelectedDate(parsedDate);
+                  setPage("today");
+                }}
+                onSave={(habit, targetDate, completed, value) => {
+                  void saveForDate(habit, targetDate, completed, value);
+                }}
+                onClearNumeric={async (habit, targetDate) => {
+                  try {
+                    await habitsApi.deleteEntry(habit.id, targetDate);
+                    await reloadMonth();
+                  } catch (reason) {
+                    setError(reason instanceof Error ? reason.message : String(reason));
+                  }
+                }}
+                journalSlot={
+                  <form
+                    className="quick-journal"
+                    onSubmit={(event) => void saveQuickJournal(event)}
                   >
-                    Add to journal
-                  </button>
-                </form>
-              }
-            />
-            <MoodHoursCard
-              date={todayDate}
-              entries={homeMoodEntries}
-              averages={homeMoodAverages}
-              onSelectHour={(hour) => openMoodHour(todayDate, hour, homeMoodEntries)}
-              home
-            />
-          </div>
+                    <div>
+                      <p className="eyebrow">A QUICK NOTE FOR TODAY</p>
+                      <h2>Start journalling</h2>
+                    </div>
+                    <label className="quick-journal-entry">
+                      <span className="sr-only">Add a line to today’s journal</span>
+                      <input
+                        maxLength={500}
+                        value={quickJournalText}
+                        onChange={(event) => {
+                          setQuickJournalText(event.target.value);
+                          if (quickJournalStatus) setQuickJournalStatus("");
+                        }}
+                        placeholder="Write a thought, moment, or reminder…"
+                      />
+                    </label>
+                    <span className="quick-journal-status" aria-live="polite">
+                      {quickJournalStatus}
+                    </span>
+                    <button
+                      className="primary-button"
+                      type="submit"
+                      disabled={!quickJournalText.trim()}
+                    >
+                      Add to journal
+                    </button>
+                  </form>
+                }
+              />
+              <MoodHoursCard
+                date={todayDate}
+                entries={homeMoodEntries}
+                averages={homeMoodAverages}
+                onSelectHour={(hour) => openMoodHour(todayDate, hour, homeMoodEntries)}
+                home
+              />
+            </div>
+          )
         ) : (
           <>
             {(page === "today" || page === "journal") && (
@@ -738,7 +788,10 @@ export default function App() {
           </>
         )}
         {formOpen && (
-          <div className="modal-backdrop" role="presentation">
+          <div
+            className={`modal-backdrop ${closingModal === "habit" ? "is-closing" : ""}`}
+            role="presentation"
+          >
             <form className="habit-form panel" onSubmit={(event) => void submit(event)}>
               <div className="habit-form-header">
                 <h2>{editing ? "Edit habit" : "Add a habit"}</h2>
@@ -812,15 +865,7 @@ export default function App() {
                 />
               </label>
               <div className="form-actions">
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => {
-                    setEditing(null);
-                    setFormOpen(false);
-                    setForm(emptyInput);
-                  }}
-                >
+                <button type="button" className="secondary-button" onClick={closeHabitForm}>
                   Cancel
                 </button>
                 <button className="primary-button" type="submit">
@@ -831,7 +876,10 @@ export default function App() {
           </div>
         )}
         {moodHour !== null && moodDraft && (
-          <div className="modal-backdrop" role="presentation">
+          <div
+            className={`modal-backdrop ${closingModal === "mood" ? "is-closing" : ""}`}
+            role="presentation"
+          >
             <form className="mood-form panel" onSubmit={(event) => void saveMood(event)}>
               <h2>{String(moodHour).padStart(2, "0")}:00 check-in</h2>
               {(["mood", "energy"] as const).map((key) => (
@@ -872,14 +920,7 @@ export default function App() {
                     Clear hour
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => {
-                    setMoodHour(null);
-                    setMoodDraft(null);
-                  }}
-                >
+                <button type="button" className="secondary-button" onClick={closeMoodForm}>
                   Cancel
                 </button>
                 <button className="primary-button" type="submit">

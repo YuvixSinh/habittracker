@@ -5,6 +5,9 @@ body {
   margin: 0;
   background: var(--canvas);
   color: var(--ink);
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
 }
 button {
   color: inherit;
@@ -1405,6 +1408,7 @@ button {
   transition:
     width 200ms ease,
     padding 200ms ease;
+  animation: page-view-in 180ms ease-out both;
 }
 .main-content:has(.mood-panel),
 .main-content:has(.habit-panel) {
@@ -1881,6 +1885,29 @@ footer,
   display: grid;
   min-width: 0;
   gap: 12px;
+  animation: dashboard-state-in 200ms ease-out both;
+}
+.dashboard-welcome {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  width: min(100%, 460px);
+  margin: clamp(18px, 8vh, 64px) auto 0;
+  padding: 12px 0;
+  animation: dashboard-state-in 180ms ease-out both;
+}
+.dashboard-welcome .eyebrow {
+  margin: 0;
+}
+.dashboard-welcome h2 {
+  margin: 0;
+  color: var(--ink);
+}
+.dashboard-welcome p:not(.eyebrow) {
+  margin: 0 0 4px;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1.55;
 }
 .quick-journal {
   display: grid;
@@ -2029,9 +2056,17 @@ footer,
 .modal-backdrop {
   animation: overlay-in 140ms ease-out both;
 }
+.modal-backdrop.is-closing {
+  pointer-events: none;
+  animation: overlay-out 140ms ease-in both;
+}
 .habit-form.panel,
 .mood-form.panel {
   animation: dialog-in 160ms ease-out both;
+}
+.modal-backdrop.is-closing .habit-form.panel,
+.modal-backdrop.is-closing .mood-form.panel {
+  animation: dialog-out 160ms ease-in both;
 }
 .habit-form label {
   font-size: 14px;
@@ -2065,7 +2100,6 @@ footer,
   transition-duration: 180ms;
 }
 .app,
-.rail,
 .panel,
 .habit-row,
 .journal-editor {
@@ -2119,6 +2153,44 @@ footer,
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+@keyframes overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes dialog-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+@keyframes dashboard-state-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes page-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 @media (max-width: 1100px) {
@@ -2249,7 +2321,10 @@ footer,
   .trend-line,
   .modal-backdrop,
   .habit-form.panel,
-  .mood-form.panel {
+  .mood-form.panel,
+  .dashboard-page-stack,
+  .dashboard-welcome,
+  .main-content {
     animation: none;
   }
   .app,
