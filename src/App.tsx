@@ -1,3 +1,5 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   BookOpen,
   CalendarDays,
@@ -17,7 +19,12 @@ import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { formatLocalDate, parseLocalDate, shiftLocalDate } from "./domain/dates";
 import { completionSummary, isHabitComplete, numericHabitProgress } from "./domain/habitCompletion";
-import { appendJournalLine, journalWordCount, shouldPersistJournalContent } from "./domain/journal";
+import {
+  appendJournalLine,
+  flushJournalBeforeClose,
+  journalWordCount,
+  shouldPersistJournalContent,
+} from "./domain/journal";
 import { getMonthDates } from "./domain/monthlyDashboard";
 import { moodAverages } from "./domain/mood";
 import type { Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry } from "./types/models";
@@ -71,8 +78,22 @@ export default function App() {
   const [journalLoadedDate, setJournalLoadedDate] = useState("");
   const [journalDirty, setJournalDirty] = useState(false);
   const [journalStatus, setJournalStatus] = useState<"saved" | "saving" | "unsaved">("saved");
+  const [journalClosePending, setJournalClosePending] = useState(false);
   const journalRevision = useRef(0);
   const journalWriteQueue = useRef<Promise<void>>(Promise.resolve());
+  const quickJournalWrite = useRef<Promise<boolean> | null>(null);
+  const journalCloseAttempt = useRef(false);
+  const allowWindowClose = useRef(false);
+  const journalDraftForClose = useRef({
+    content: "",
+    date: "",
+    revision: 0,
+    dirty: false,
+    saving: false,
+  });
+  const persistJournalRef = useRef<
+    ((content: string, targetDate: string, revision?: number) => Promise<boolean>) | null
+  >(null);
   const [editing, setEditing] = useState<Habit | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [closingModal, setClosingModal] = useState<"habit" | "mood" | null>(null);
@@ -174,6 +195,76 @@ export default function App() {
     },
     [date],
   );
+  persistJournalRef.current = persistJournal;
+  journalDraftForClose.current = {
+    content: journalContent,
+    date: journalLoadedDate,
+    revision: journalRevision.current,
+    dirty: journalDirty,
+    saving: journalStatus === "saving",
+  };
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    const appWindow = getCurrentWindow();
+    void appWindow
+      .onCloseRequested(async (event) => {
+        if (allowWindowClose.current) return;
+        const currentDraft = journalDraftForClose.current;
+        const pendingQuickWrite = quickJournalWrite.current;
+        if (!currentDraft.dirty && !currentDraft.saving && !pendingQuickWrite) return;
+
+        event.preventDefault();
+        if (journalCloseAttempt.current) return;
+        journalCloseAttempt.current = true;
+        setJournalClosePending(true);
+
+        const quickSaved = pendingQuickWrite ? await pendingQuickWrite : true;
+        const saved =
+          quickSaved &&
+          (await flushJournalBeforeClose(
+            async () => journalWriteQueue.current,
+            () => journalDraftForClose.current,
+            async (draft) => {
+              const persist = persistJournalRef.current;
+              return persist ? persist(draft.content, draft.date, draft.revision) : false;
+            },
+          ));
+
+        if (!saved) {
+          setJournalClosePending(false);
+          setJournalStatus("unsaved");
+          setError(
+            "Daymark is still open because your journal changes could not be saved. Try Save again.",
+          );
+          journalCloseAttempt.current = false;
+          return;
+        }
+
+        try {
+          allowWindowClose.current = true;
+          await appWindow.close();
+        } catch (reason) {
+          allowWindowClose.current = false;
+          setJournalClosePending(false);
+          setError(reason instanceof Error ? reason.message : String(reason));
+          journalCloseAttempt.current = false;
+        }
+      })
+      .then((removeListener) => {
+        if (disposed) removeListener();
+        else unlisten = removeListener;
+      })
+      .catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
   useEffect(() => {
     if (!journalDirty || journalLoadedDate !== date) return;
     const revision = journalRevision.current;
@@ -337,33 +428,43 @@ export default function App() {
   async function saveQuickJournal(event: React.FormEvent) {
     event.preventDefault();
     const addition = quickJournalText.trim();
-    if (!addition) return;
-    try {
-      setQuickJournalStatus("Saving…");
-      const revision = ++journalRevision.current;
-      const existingContent =
-        journalDirty && journalLoadedDate === todayDate
-          ? journalContent
-          : ((await journalApi.get(todayDate))?.content ?? "");
-      const nextContent = appendJournalLine(existingContent, addition);
-      validateJournalContent(nextContent);
-      const pendingWrites = journalWriteQueue.current;
-      await pendingWrites;
-      const saved = await journalApi.save(todayDate, nextContent);
-      if (date === todayDate) {
-        setJournalEntry(saved);
-        setJournalContent(saved.content);
-        journalRevision.current = revision;
-        setJournalLoadedDate(todayDate);
-        setJournalDirty(false);
-        setJournalStatus("saved");
+    if (!addition || journalClosePending || quickJournalWrite.current) return;
+    setQuickJournalStatus("Saving…");
+    const revision = ++journalRevision.current;
+    const write = (async () => {
+      try {
+        const existingContent =
+          journalDirty && journalLoadedDate === todayDate
+            ? journalContent
+            : ((await journalApi.get(todayDate))?.content ?? "");
+        const nextContent = appendJournalLine(existingContent, addition);
+        validateJournalContent(nextContent);
+        const save = journalWriteQueue.current.then(() => journalApi.save(todayDate, nextContent));
+        journalWriteQueue.current = save.then(
+          () => undefined,
+          () => undefined,
+        );
+        const saved = await save;
+        if (date === todayDate) {
+          setJournalEntry(saved);
+          setJournalContent(saved.content);
+          journalRevision.current = revision;
+          setJournalLoadedDate(todayDate);
+          setJournalDirty(false);
+          setJournalStatus("saved");
+        }
+        setQuickJournalText("");
+        setQuickJournalStatus("Saved locally");
+        return true;
+      } catch (reason) {
+        setQuickJournalStatus("Couldn't save");
+        setError(reason instanceof Error ? reason.message : String(reason));
+        return false;
       }
-      setQuickJournalText("");
-      setQuickJournalStatus("Saved locally");
-    } catch (reason) {
-      setQuickJournalStatus("Couldn't save");
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
+    })();
+    quickJournalWrite.current = write;
+    await write;
+    if (quickJournalWrite.current === write) quickJournalWrite.current = null;
   }
   async function changeDateBy(days: number) {
     if (journalDirty && journalLoadedDate === date) {
@@ -450,7 +551,7 @@ export default function App() {
                 className="icon-button"
                 onClick={() => void changeDateBy(-1)}
                 aria-label="Previous day"
-                disabled={journalStatus === "saving"}
+                disabled={journalStatus === "saving" || journalClosePending}
               >
                 <ChevronLeft size={18} />
               </button>
@@ -459,7 +560,7 @@ export default function App() {
                 className="icon-button"
                 onClick={() => void changeDateBy(1)}
                 aria-label="Next day"
-                disabled={journalStatus === "saving"}
+                disabled={journalStatus === "saving" || journalClosePending}
               >
                 <ChevronRight size={18} />
               </button>
@@ -556,6 +657,7 @@ export default function App() {
                       <input
                         maxLength={500}
                         value={quickJournalText}
+                        disabled={journalClosePending}
                         onChange={(event) => {
                           setQuickJournalText(event.target.value);
                           if (quickJournalStatus) setQuickJournalStatus("");
@@ -569,7 +671,7 @@ export default function App() {
                     <button
                       className="primary-button"
                       type="submit"
-                      disabled={!quickJournalText.trim()}
+                      disabled={journalClosePending || !quickJournalText.trim()}
                     >
                       Add to journal
                     </button>
@@ -610,7 +712,7 @@ export default function App() {
                   <button
                     className="primary-button"
                     onClick={() => void persistJournal(journalContent, date)}
-                    disabled={!journalDirty && !journalEntry}
+                    disabled={journalClosePending || (!journalDirty && !journalEntry)}
                   >
                     {journalStatus === "saving" ? "Saving…" : "Save"}
                   </button>
@@ -619,7 +721,9 @@ export default function App() {
                   className="journal-editor"
                   maxLength={200_000}
                   aria-label="Daily journal Markdown text"
-                  disabled={journalLoadedDate !== date || journalStatus === "saving"}
+                  disabled={
+                    journalClosePending || journalLoadedDate !== date || journalStatus === "saving"
+                  }
                   value={journalContent}
                   onChange={(event) => changeJournalContent(event.target.value)}
                   placeholder="Write a few thoughts about your day… Markdown is welcome."

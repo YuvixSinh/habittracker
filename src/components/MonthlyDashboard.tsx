@@ -42,6 +42,7 @@ export function MonthlyDashboard({
   journalSlot,
 }: Props) {
   const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
+  const cancelledNumericDrafts = useRef(new Set<string>());
   const matrixScrollRef = useRef<HTMLDivElement>(null);
   const chartScrollRef = useRef<HTMLDivElement>(null);
   const year = month.getFullYear();
@@ -96,6 +97,7 @@ export function MonthlyDashboard({
 
   function saveNumeric(habit: MonthHabit, date: string, text: string) {
     const key = `${habit.id}:${date}`;
+    if (cancelledNumericDrafts.current.delete(key)) return;
     setNumericDrafts((previous) => {
       const next = { ...previous };
       delete next[key];
@@ -317,6 +319,7 @@ export function MonthlyDashboard({
                                   onKeyDown={(event) => {
                                     if (event.key === "Enter") event.currentTarget.blur();
                                     if (event.key === "Escape") {
+                                      cancelledNumericDrafts.current.add(key);
                                       setNumericDrafts((previous) => {
                                         const next = { ...previous };
                                         delete next[key];

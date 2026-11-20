@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MonthlyDashboard } from "../components/MonthlyDashboard";
 import { formatLocalDate, parseLocalDate, shiftLocalDate } from "../domain/dates";
 import {
   buildMonthGrid,
@@ -9,6 +12,11 @@ import {
   getMonthDates,
   monthSummary,
 } from "../domain/monthlyDashboard";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const habits = [
   { id: "read", name: "Read", target: null, unit: null, color: "#abcdef" },
@@ -89,5 +97,43 @@ describe("monthly dashboard calculations", () => {
       calculateHabitMonthCompletion(habits[1], emptyNumeric, ["2026-11-01"]).percentage,
     ).toBeNull();
     expect(monthSummary(habits, emptyNumeric, ["2026-11-01"]).percentage).toBeNull();
+  });
+});
+
+describe("monthly dashboard numeric editing", () => {
+  it("cancels a numeric draft when Escape is pressed instead of saving on blur", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const onSave = vi.fn();
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 10, 1),
+        today: new Date(2026, 10, 3),
+        habits,
+        entries: [],
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate: vi.fn(),
+        onSave,
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    const numericCell = screen.getByRole("textbox", {
+      name: /Water, Tuesday, 3 November 2026 value/,
+    });
+    fireEvent.change(numericCell, { target: { value: "5" } });
+    fireEvent.keyDown(numericCell, { key: "Escape" });
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect((numericCell as HTMLInputElement).value).toBe("");
   });
 });

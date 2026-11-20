@@ -222,7 +222,7 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
     let mut journal_dates = HashSet::new();
     for row in &data.journal_entries {
         if !valid_date(&row.date)
-            || row.content.is_empty()
+            || row.content.trim().is_empty()
             || row.content.chars().count() > MAX_JOURNAL_CHARS
             || !valid_timestamp(&row.created_at)
             || !valid_timestamp(&row.updated_at)
@@ -565,6 +565,13 @@ mod tests {
         assert!(parse_backup(&value.to_string()).is_err());
         let mut value: serde_json::Value = serde_json::from_str(&sample_json()).unwrap();
         value["data"]["moodEntries"][0]["hour"] = serde_json::json!("nine");
+        assert!(parse_backup(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn whitespace_only_journal_entries_are_rejected() {
+        let mut value: serde_json::Value = serde_json::from_str(&sample_json()).unwrap();
+        value["data"]["journalEntries"][0]["content"] = serde_json::json!(" \n\t ");
         assert!(parse_backup(&value.to_string()).is_err());
     }
 
