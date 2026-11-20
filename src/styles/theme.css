@@ -28,6 +28,7 @@
   --danger: #d88378;
   --border: #1d2530;
   --focus: #a9c5ff;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root[data-theme="light"] {

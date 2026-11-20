@@ -83,7 +83,6 @@ export default function App() {
   const journalWriteQueue = useRef<Promise<void>>(Promise.resolve());
   const quickJournalWrite = useRef<Promise<boolean> | null>(null);
   const journalCloseAttempt = useRef(false);
-  const allowWindowClose = useRef(false);
   const journalDraftForClose = useRef({
     content: "",
     date: "",
@@ -210,7 +209,6 @@ export default function App() {
     const appWindow = getCurrentWindow();
     void appWindow
       .onCloseRequested(async (event) => {
-        if (allowWindowClose.current) return;
         const currentDraft = journalDraftForClose.current;
         const pendingQuickWrite = quickJournalWrite.current;
         if (!currentDraft.dirty && !currentDraft.saving && !pendingQuickWrite) return;
@@ -243,10 +241,11 @@ export default function App() {
         }
 
         try {
-          allowWindowClose.current = true;
-          await appWindow.close();
+          // `destroy` closes without emitting another close-request event. The
+          // current close request is already prevented while its journal writes
+          // are flushed, so this is the final close after persistence succeeds.
+          await appWindow.destroy();
         } catch (reason) {
-          allowWindowClose.current = false;
           setJournalClosePending(false);
           setError(reason instanceof Error ? reason.message : String(reason));
           journalCloseAttempt.current = false;

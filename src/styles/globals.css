@@ -6,8 +6,8 @@ body {
   background: var(--canvas);
   color: var(--ink);
   transition:
-    background-color 180ms ease,
-    color 180ms ease;
+    background-color 220ms var(--motion-ease),
+    color 220ms var(--motion-ease);
 }
 button {
   color: inherit;
@@ -93,10 +93,10 @@ button:focus-visible,
 .numeric-cell,
 .day-header-button {
   transition:
-    color 160ms ease,
-    background-color 160ms ease,
-    border-color 160ms ease,
-    transform 160ms ease;
+    color 190ms var(--motion-ease),
+    background-color 190ms var(--motion-ease),
+    border-color 190ms var(--motion-ease),
+    transform 190ms var(--motion-ease);
 }
 .primary-button:hover:not(:disabled) {
   transform: translateY(-1px);
@@ -1361,9 +1361,9 @@ button {
   padding: 20px 14px;
   background: var(--surface);
   transition:
-    width 200ms ease,
-    flex-basis 200ms ease,
-    padding 200ms ease;
+    width 240ms var(--motion-ease),
+    flex-basis 240ms var(--motion-ease),
+    padding 240ms var(--motion-ease);
 }
 .brand-mark {
   width: 36px;
@@ -1406,9 +1406,9 @@ button {
 .main-content {
   padding: 26px clamp(20px, 2.4vw, 40px) 28px;
   transition:
-    width 200ms ease,
-    padding 200ms ease;
-  animation: page-view-in 180ms ease-out both;
+    width 240ms var(--motion-ease),
+    padding 240ms var(--motion-ease);
+  animation: page-view-in 220ms ease-out both;
 }
 .main-content:has(.mood-panel),
 .main-content:has(.habit-panel) {
@@ -1576,9 +1576,9 @@ footer,
   background: var(--surface-raised);
   cursor: pointer;
   transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    transform 160ms ease;
+    background-color 190ms var(--motion-ease),
+    border-color 190ms var(--motion-ease),
+    transform 190ms var(--motion-ease);
 }
 .check-line input::before {
   width: 10px;
@@ -1587,7 +1587,7 @@ footer,
   border-width: 0 0 2px 2px;
   content: "";
   transform: rotate(-45deg) scale(0);
-  transition: transform 140ms ease;
+  transition: transform 180ms var(--motion-ease);
 }
 .check-line input:checked {
   border-color: var(--success);
@@ -1626,11 +1626,11 @@ footer,
   font-size: 14px;
   font-weight: 600;
   transition:
-    color 160ms ease,
-    background-color 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease,
-    transform 160ms ease;
+    color 190ms var(--motion-ease),
+    background-color 190ms var(--motion-ease),
+    border-color 190ms var(--motion-ease),
+    box-shadow 190ms var(--motion-ease),
+    transform 190ms var(--motion-ease);
 }
 .primary-button {
   border-color: var(--accent);
@@ -1859,7 +1859,7 @@ footer,
   opacity: 0.84;
   transform-box: fill-box;
   transform-origin: center bottom;
-  animation: trend-area-in 220ms ease-out both;
+  animation: trend-area-in 260ms ease-out both;
 }
 .trend-line {
   stroke-width: 2.5;
@@ -1869,9 +1869,9 @@ footer,
 }
 .trend-point {
   transition:
-    cx 240ms ease,
-    cy 240ms ease,
-    r 160ms ease;
+    cx 280ms var(--motion-ease),
+    cy 280ms var(--motion-ease),
+    r 190ms var(--motion-ease);
 }
 .trend-point:hover,
 .trend-point:focus-visible {
@@ -1885,7 +1885,7 @@ footer,
   display: grid;
   min-width: 0;
   gap: 12px;
-  animation: dashboard-state-in 200ms ease-out both;
+  animation: dashboard-state-in 220ms ease-out both;
 }
 .dashboard-welcome {
   display: grid;
@@ -1894,7 +1894,7 @@ footer,
   width: min(100%, 460px);
   margin: clamp(18px, 8vh, 64px) auto 0;
   padding: 12px 0;
-  animation: dashboard-state-in 180ms ease-out both;
+  animation: dashboard-state-in 220ms ease-out both;
 }
 .dashboard-welcome .eyebrow {
   margin: 0;
@@ -1968,8 +1968,8 @@ footer,
   text-align: left;
   cursor: pointer;
   transition:
-    color 160ms ease,
-    background-color 160ms ease;
+    color 190ms var(--motion-ease),
+    background-color 190ms var(--motion-ease);
 }
 .habit-edit-trigger:hover,
 .habit-edit-trigger:focus-visible {
@@ -1985,7 +1985,7 @@ footer,
   font-size: 13px;
   font-weight: 500;
   opacity: 0;
-  transition: opacity 140ms ease;
+  transition: opacity 180ms var(--motion-ease);
 }
 .habit-edit-trigger:hover .habit-edit-hint,
 .habit-edit-trigger:focus-visible .habit-edit-hint {
@@ -2018,9 +2018,9 @@ footer,
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   transition:
-    color 160ms ease,
-    background-color 160ms ease,
-    transform 160ms ease;
+    color 190ms var(--motion-ease),
+    background-color 190ms var(--motion-ease),
+    transform 190ms var(--motion-ease);
 }
 .mood-hour:hover,
 .mood-hour:focus-visible {
@@ -2031,8 +2031,8 @@ footer,
   height: 8px;
   background: color-mix(in srgb, var(--ink-muted) 22%, transparent);
   transition:
-    background-color 180ms ease,
-    opacity 180ms ease;
+    background-color 220ms var(--motion-ease),
+    opacity 220ms var(--motion-ease);
 }
 .mood-hour.logged i {
   background: var(--accent);
@@ -2054,19 +2054,19 @@ footer,
   font-size: 14px;
 }
 .modal-backdrop {
-  animation: overlay-in 140ms ease-out both;
+  animation: overlay-in 180ms ease-out both;
 }
 .modal-backdrop.is-closing {
   pointer-events: none;
-  animation: overlay-out 140ms ease-in both;
+  animation: overlay-out 180ms ease-in both;
 }
 .habit-form.panel,
 .mood-form.panel {
-  animation: dialog-in 160ms ease-out both;
+  animation: dialog-in 200ms ease-out both;
 }
 .modal-backdrop.is-closing .habit-form.panel,
 .modal-backdrop.is-closing .mood-form.panel {
-  animation: dialog-out 160ms ease-in both;
+  animation: dialog-out 200ms ease-in both;
 }
 .habit-form label {
   font-size: 14px;
@@ -2097,21 +2097,21 @@ footer,
 .mood-form input,
 .habit-row,
 .progress-track span {
-  transition-duration: 180ms;
+  transition-duration: 220ms;
 }
 .app,
 .panel,
 .habit-row,
 .journal-editor {
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    color 180ms ease;
+    background-color 220ms var(--motion-ease),
+    border-color 220ms var(--motion-ease),
+    color 220ms var(--motion-ease);
 }
 .progress-track span {
   transition:
-    width 320ms ease,
-    background-color 180ms ease;
+    width 360ms var(--motion-ease),
+    background-color 220ms var(--motion-ease);
 }
 ::selection {
   background: color-mix(in srgb, var(--accent) 34%, transparent);
@@ -2355,7 +2355,7 @@ footer,
   inset: auto 0 0;
   z-index: 0;
   background: var(--success);
-  transition: height 220ms ease;
+  transition: height 260ms var(--motion-ease);
 }
 .numeric-progress-check > svg {
   position: relative;
@@ -2380,9 +2380,9 @@ footer,
   color: var(--ink-muted);
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease,
-    border-color 150ms ease;
+    color 180ms var(--motion-ease),
+    background-color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease);
 }
 .habit-edit-button:hover,
 .habit-edit-button:focus-visible {
@@ -2417,7 +2417,7 @@ footer,
   height: 100%;
   border-radius: inherit;
   background: var(--success);
-  transition: width 220ms ease;
+  transition: width 260ms var(--motion-ease);
 }
 .main-content[data-page="today"] .topbar {
   margin-bottom: 14px;
@@ -2461,9 +2461,9 @@ footer,
   color: var(--danger);
   cursor: pointer;
   transition:
-    color 150ms ease,
-    background-color 150ms ease,
-    border-color 150ms ease;
+    color 180ms var(--motion-ease),
+    background-color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease);
 }
 .delete-habit-button:hover,
 .delete-habit-button:focus-visible {
