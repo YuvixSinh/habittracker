@@ -15,7 +15,17 @@ describe("Daymark shell", () => {
       year: "numeric",
     }).format(new Date());
     expect(screen.getByRole("heading", { name: monthTitle })).toBeTruthy();
+    const previousMonth = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
+    const previousMonthTitle = new Intl.DateTimeFormat(undefined, {
+      month: "long",
+      year: "numeric",
+    }).format(previousMonth);
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(screen.getByRole("heading", { name: previousMonthTitle })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Go to today" }));
+    expect(screen.getByRole("heading", { name: monthTitle })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Dashboard" })).toBeNull();
+    expect(screen.queryByText("Take what helps. Leave the rest.")).toBeNull();
     expect(screen.getByRole("heading", { name: "Start with one small habit." })).toBeTruthy();
     expect(
       screen.getByText("Your workspace is empty. Add a habit whenever you’re ready."),

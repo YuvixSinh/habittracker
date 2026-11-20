@@ -23,13 +23,11 @@ foreach ($size in $sizes) {
     $graphics.Clear([System.Drawing.Color]::Transparent)
 
     $scale = $size / 256.0
-    $background = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 35, 42, 46))
-    $accent = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 239, 179, 102))
-    $paper = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 246, 243, 235))
+    $background = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 8, 10, 13))
+    $paper = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 241, 245, 249))
 
     $rounded = New-RoundedRectanglePath (12 * $scale) (12 * $scale) (232 * $scale) (232 * $scale) (52 * $scale)
     $graphics.FillPath($background, $rounded)
-    $graphics.FillEllipse($accent, 173 * $scale, 43 * $scale, 35 * $scale, 35 * $scale)
 
     $font = [System.Drawing.Font]::new('Segoe UI', 142 * $scale, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
     $format = [System.Drawing.StringFormat]::new()
@@ -40,7 +38,7 @@ foreach ($size in $sizes) {
     $pngPath = Join-Path $iconDir ("{0}.png" -f $size)
     $bitmap.Save($pngPath, [System.Drawing.Imaging.ImageFormat]::Png)
     $pngPaths[$size] = $pngPath
-    $font.Dispose(); $format.Dispose(); $background.Dispose(); $accent.Dispose(); $paper.Dispose(); $rounded.Dispose()
+    $font.Dispose(); $format.Dispose(); $background.Dispose(); $paper.Dispose(); $rounded.Dispose()
     $graphics.Dispose(); $bitmap.Dispose()
 }
 

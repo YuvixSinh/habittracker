@@ -6,6 +6,7 @@ import {
   calculateHabitMonthCompletion,
   getElapsedMonthDates,
   getGridEntry,
+  getHabitDailyProgress,
   getMonthDates,
   type MonthEntry,
   type MonthHabit,
@@ -42,6 +43,7 @@ export function MonthlyDashboard({
   journalSlot,
 }: Props) {
   const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
+  const [summaryMode, setSummaryMode] = useState<"list" | "graph">("list");
   const cancelledNumericDrafts = useRef(new Set<string>());
   const matrixScrollRef = useRef<HTMLDivElement>(null);
   const chartScrollRef = useRef<HTMLDivElement>(null);
@@ -115,23 +117,26 @@ export function MonthlyDashboard({
     <div className="dashboard-view">
       <section className="dashboard-heading">
         <div className="month-title-row">
-          <div className="month-controls" aria-label="Month navigation">
-            <button
-              className="icon-button"
-              onClick={() => moveMonth(-1)}
-              aria-label="Previous month"
-            >
-              <ChevronLeft size={18} />
-            </button>
+          <div className="month-toolbar">
+            <div className="month-controls" aria-label="Month navigation">
+              <button
+                className="icon-button"
+                onClick={() => moveMonth(-1)}
+                aria-label="Previous month"
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <h1 className="dashboard-month-title">{title}</h1>
+              <button className="icon-button" onClick={() => moveMonth(1)} aria-label="Next month">
+                <ChevronRight size={18} />
+              </button>
+            </div>
             <button
               className="secondary-button today-button"
               onClick={onToday}
               disabled={isCurrentMonth}
             >
-              Today
-            </button>
-            <button className="icon-button" onClick={() => moveMonth(1)} aria-label="Next month">
-              <ChevronRight size={18} />
+              Go to today
             </button>
           </div>
         </div>
@@ -356,50 +361,171 @@ export function MonthlyDashboard({
           <div className="summary-panel-heading">
             <div>
               <h2>Habit progress</h2>
-              <p>Completion across elapsed days</p>
+              <p>
+                {summaryMode === "list"
+                  ? "Completion across elapsed days"
+                  : "Daily completion by habit"}
+              </p>
             </div>
+            {habits.length > 0 && (
+              <div className="summary-view-switch" role="group" aria-label="Habit progress view">
+                <button
+                  type="button"
+                  className={summaryMode === "list" ? "active" : ""}
+                  aria-pressed={summaryMode === "list"}
+                  onClick={() => setSummaryMode("list")}
+                >
+                  List
+                </button>
+                <button
+                  type="button"
+                  className={summaryMode === "graph" ? "active" : ""}
+                  aria-pressed={summaryMode === "graph"}
+                  onClick={() => setSummaryMode("graph")}
+                >
+                  Graph
+                </button>
+              </div>
+            )}
           </div>
           {habits.length === 0 ? (
             <p className="summary-empty">Add a habit to see monthly progress.</p>
+          ) : summaryMode === "graph" ? (
+            <div className="summary-view-enter" key="graph">
+              <HabitProgressChart habits={habits} entries={entries} dates={elapsedDates} />
+            </div>
           ) : (
-            <ul className="habit-progress-list">
-              {habits.map((habit) => {
-                const progress = calculateHabitMonthCompletion(habit, entries, elapsedDates);
-                return (
-                  <li key={habit.id}>
-                    <div className="progress-label">
-                      <i style={{ backgroundColor: habit.color }} />
-                      <span>{habit.name}</span>
-                      <strong>
-                        {progress.percentage === null ? "—" : `${progress.percentage}%`}
-                      </strong>
-                    </div>
-                    <div
-                      className="progress-track"
-                      aria-label={`${habit.name}: ${progress.percentage === null ? "no logged data" : `${progress.percentage}% complete`}`}
-                    >
-                      <span
-                        style={{
-                          width: `${progress.percentage ?? 0}%`,
-                          backgroundColor: habit.color,
-                        }}
-                      />
-                    </div>
-                    <small>
-                      {progress.percentage === null
-                        ? "No check-ins yet"
-                        : `${progress.completed} of ${progress.total} elapsed days`}
-                    </small>
-                  </li>
-                );
-              })}
-            </ul>
+            <div className="summary-view-enter" key="list">
+              <ul className="habit-progress-list">
+                {habits.map((habit) => {
+                  const progress = calculateHabitMonthCompletion(habit, entries, elapsedDates);
+                  return (
+                    <li key={habit.id}>
+                      <div className="progress-label">
+                        <i style={{ backgroundColor: habit.color }} />
+                        <span>{habit.name}</span>
+                        <strong>
+                          {progress.percentage === null ? "—" : `${progress.percentage}%`}
+                        </strong>
+                      </div>
+                      <div
+                        className="progress-track"
+                        aria-label={`${habit.name}: ${progress.percentage === null ? "no logged data" : `${progress.percentage}% complete`}`}
+                      >
+                        <span
+                          style={{
+                            width: `${progress.percentage ?? 0}%`,
+                            backgroundColor: habit.color,
+                          }}
+                        />
+                      </div>
+                      <small>
+                        {progress.percentage === null
+                          ? "No check-ins yet"
+                          : `${progress.completed} of ${progress.total} elapsed days`}
+                      </small>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
           {elapsedDates.length > 0 && (
             <p className="denominator-note">Unlogged days remain visually blank in the calendar.</p>
           )}
         </aside>
       </section>
+    </div>
+  );
+}
+
+function HabitProgressChart({
+  habits,
+  entries,
+  dates,
+}: {
+  habits: MonthHabit[];
+  entries: MonthEntry[];
+  dates: string[];
+}) {
+  const width = 760;
+  const height = Math.max(190, habits.length * 30 + 54);
+  const left = 42;
+  const right = width - 16;
+  const top = 12;
+  const bottom = height - 32;
+  const xFor = (index: number) =>
+    left + (dates.length <= 1 ? 0 : (index / (dates.length - 1)) * (right - left));
+  const yFor = (percentage: number) => bottom - (percentage / 100) * (bottom - top);
+
+  return (
+    <div className="habit-series-chart">
+      {dates.length === 0 ? (
+        <p className="summary-empty">No elapsed days to chart yet.</p>
+      ) : (
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label={`Daily completion graph for ${habits.length} habits across ${dates.length} elapsed days`}
+        >
+          {[0, 50, 100].map((value) => (
+            <g key={value}>
+              <line
+                x1={left}
+                x2={right}
+                y1={yFor(value)}
+                y2={yFor(value)}
+                className="chart-grid-line"
+              />
+              <text x={left - 8} y={yFor(value) + 4} textAnchor="end" className="chart-axis-label">
+                {value}%
+              </text>
+            </g>
+          ))}
+          {dates.map((date, index) =>
+            index % 5 === 0 || index === dates.length - 1 ? (
+              <text
+                key={date}
+                x={xFor(index)}
+                y={height - 8}
+                textAnchor="middle"
+                className="chart-axis-label"
+              >
+                {Number(date.slice(-2))}
+              </text>
+            ) : null,
+          )}
+          {habits.map((habit) => {
+            const points = dates.map((date, index) => {
+              const entry = entries.find((item) => item.habitId === habit.id && item.date === date);
+              if (!entry || (habit.target !== null && entry.value === null)) return null;
+              return { x: xFor(index), y: yFor(getHabitDailyProgress(habit, entry)) };
+            });
+            let path = "";
+            points.forEach((point, index) => {
+              if (point) path += `${points[index - 1] ? "L" : "M"}${point.x},${point.y} `;
+            });
+            return path ? (
+              <path
+                key={habit.id}
+                d={path}
+                className="habit-series-line"
+                style={{ stroke: habit.color }}
+              >
+                <title>{habit.name}</title>
+              </path>
+            ) : null;
+          })}
+        </svg>
+      )}
+      <ul className="habit-series-legend" aria-label="Habit graph legend">
+        {habits.map((habit) => (
+          <li key={habit.id}>
+            <i style={{ backgroundColor: habit.color }} />
+            <span>{habit.name}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

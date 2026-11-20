@@ -67,6 +67,17 @@ describe("monthly dashboard calculations", () => {
     expect(calculateDailyCompletion(habits, entries, "2026-11-03").percentage).toBeNull();
   });
 
+  it("counts numeric habits by their target percentage in the daily graph", () => {
+    const partial = [
+      { habitId: "read", date: "2026-11-04", completed: false, value: null },
+      { habitId: "water", date: "2026-11-04", completed: false, value: 4 },
+    ];
+    expect(calculateDailyCompletion(habits, partial, "2026-11-04").percentage).toBe(25);
+
+    const overTarget = [{ ...partial[1], value: 10 }];
+    expect(calculateDailyCompletion(habits, overTarget, "2026-11-04").percentage).toBe(50);
+  });
+
   it("maps each entry to its own habit and date cell", () => {
     const grid = buildMonthGrid(entries);
     expect(getGridEntry(grid, "water", "2026-11-01")?.value).toBe(8);
@@ -135,5 +146,39 @@ describe("monthly dashboard numeric editing", () => {
 
     expect(onSave).not.toHaveBeenCalled();
     expect((numericCell as HTMLInputElement).value).toBe("");
+  });
+
+  it("switches the habit summary to an individual daily trend graph", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 10, 1),
+        today: new Date(2026, 10, 3),
+        habits,
+        entries: [
+          { habitId: "read", date: "2026-11-01", completed: true, value: null },
+          { habitId: "water", date: "2026-11-01", completed: false, value: 4 },
+        ],
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate: vi.fn(),
+        onSave: vi.fn(),
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Graph" }));
+    expect(screen.getByRole("img", { name: /Daily completion graph for 2 habits/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(screen.getByText("1 of 3 elapsed days")).toBeTruthy();
   });
 });

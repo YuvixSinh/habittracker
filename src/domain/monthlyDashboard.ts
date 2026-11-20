@@ -72,6 +72,10 @@ export function calculateDailyCompletion(
       ? isHabitComplete({ ...habit, completed: entry.completed, value: entry.value })
       : false;
   }).length;
+  const progress = habits.reduce((sum, habit) => {
+    const entry = entriesByHabit.get(habit.id);
+    return sum + (entry ? getHabitDailyProgress(habit, entry) : 0);
+  }, 0);
   return {
     date,
     completed,
@@ -79,8 +83,15 @@ export function calculateDailyCompletion(
     percentage:
       entriesByHabit.size === 0 || habits.length === 0
         ? null
-        : Math.round((completed / habits.length) * 100),
+        : Math.round(progress / habits.length),
   };
+}
+
+/** Return a logged habit's progress as 0–100; numeric values count proportionally to target. */
+export function getHabitDailyProgress(habit: MonthHabit, entry: MonthEntry): number {
+  if (habit.target === null) return entry.completed ? 100 : 0;
+  if (entry.value === null || !Number.isFinite(entry.value)) return 0;
+  return Math.max(0, Math.min(100, (entry.value / habit.target) * 100));
 }
 
 export function calculateHabitMonthCompletion(
