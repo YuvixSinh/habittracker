@@ -13,6 +13,14 @@ button {
   color: inherit;
   font: inherit;
 }
+input,
+textarea,
+select {
+  transition:
+    border-color 180ms var(--motion-ease),
+    background-color 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease);
+}
 button:focus-visible,
 [tabindex]:focus-visible {
   outline: 3px solid var(--focus);
@@ -1990,7 +1998,7 @@ footer,
 .dashboard-workspace .dashboard-main-column > .trend-panel,
 .dashboard-workspace > .habit-summary-panel,
 .dashboard-page-stack > .home-mood-panel {
-  animation: dashboard-flow-in 520ms var(--motion-ease) both;
+  animation: dashboard-flow-in 400ms var(--motion-ease) both;
 }
 .dashboard-view > .dashboard-heading {
   animation-delay: 40ms;
@@ -2252,11 +2260,11 @@ footer,
 @keyframes dialog-in {
   from {
     opacity: 0;
-    transform: scale(0.985);
+    transform: translateY(14px) scale(0.99);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 @keyframes overlay-out {
@@ -2270,11 +2278,11 @@ footer,
 @keyframes dialog-out {
   from {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0) scale(1);
   }
   to {
     opacity: 0;
-    transform: scale(0.985);
+    transform: translateY(6px) scale(0.99);
   }
 }
 @keyframes dashboard-state-in {
@@ -2895,5 +2903,172 @@ footer,
   .dashboard-workspace > .habit-summary-panel,
   .dashboard-page-stack > .home-mood-panel {
     animation: none;
+  }
+}
+
+/* Shared motion for page changes and common controls. */
+.main-content {
+  animation: app-page-rise 440ms var(--motion-ease) both;
+}
+.main-content[data-page] > * {
+  animation: app-section-rise 440ms var(--motion-ease) both;
+}
+.main-content[data-page] > .topbar {
+  animation-delay: 30ms;
+}
+.main-content[data-page] > :nth-child(2) {
+  animation-delay: 95ms;
+}
+.main-content[data-page] > :nth-child(3) {
+  animation-delay: 165ms;
+}
+.main-content[data-page] > :nth-child(4) {
+  animation-delay: 235ms;
+}
+.main-content[data-page] > :nth-child(5) {
+  animation-delay: 305ms;
+}
+.dashboard-page-stack {
+  animation: app-section-rise 480ms var(--motion-ease) both;
+}
+.dashboard-view > .dashboard-heading,
+.dashboard-view > .quick-journal,
+.dashboard-view > .dashboard-workspace,
+.dashboard-workspace .dashboard-main-column > .matrix-panel,
+.dashboard-workspace .dashboard-main-column > .trend-panel,
+.dashboard-workspace > .habit-summary-panel,
+.dashboard-page-stack > .home-mood-panel {
+  animation-name: app-section-rise;
+  animation-duration: 460ms;
+}
+.dashboard-view > .dashboard-heading {
+  animation-delay: 40ms;
+}
+.dashboard-view > .quick-journal {
+  animation-delay: 85ms;
+}
+.dashboard-view > .dashboard-workspace {
+  animation-delay: 130ms;
+}
+.dashboard-workspace .dashboard-main-column > .matrix-panel {
+  animation-delay: 175ms;
+}
+.dashboard-workspace .dashboard-main-column > .trend-panel {
+  animation-delay: 220ms;
+}
+.dashboard-workspace > .habit-summary-panel {
+  animation-delay: 265ms;
+}
+.dashboard-page-stack > .home-mood-panel {
+  animation-delay: 310ms;
+}
+
+button:not(:disabled) {
+  transition:
+    color 180ms var(--motion-ease),
+    background-color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease),
+    transform 180ms var(--motion-ease);
+}
+button:not(:disabled):active {
+  transform: scale(0.985);
+}
+.nav-button.active {
+  animation: nav-selection-in 240ms var(--motion-ease) both;
+}
+.habit-row,
+.habit-edit-trigger,
+.mood-hour,
+.day-header-button,
+.habit-check-cell,
+.numeric-progress-check,
+.trend-point {
+  transition-timing-function: var(--motion-ease);
+}
+.habit-check-cell.is-done {
+  animation: check-in 220ms var(--motion-ease) both;
+}
+.check-line input::before {
+  transition: transform 180ms var(--motion-ease);
+}
+.numeric-progress-check > svg {
+  animation: check-in 200ms var(--motion-ease) both;
+}
+.mood-hour.logged i {
+  animation: mood-dot-in 260ms var(--motion-ease) both;
+}
+@keyframes app-page-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes app-section-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes nav-selection-in {
+  from {
+    background-color: transparent;
+  }
+  to {
+    background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+}
+@keyframes check-in {
+  from {
+    opacity: 0.55;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes mood-dot-in {
+  from {
+    opacity: 0.3;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .main-content,
+  .main-content[data-page] > *,
+  .dashboard-page-stack,
+  .dashboard-view > .dashboard-heading,
+  .dashboard-view > .quick-journal,
+  .dashboard-view > .dashboard-workspace,
+  .dashboard-workspace .dashboard-main-column > .matrix-panel,
+  .dashboard-workspace .dashboard-main-column > .trend-panel,
+  .dashboard-workspace > .habit-summary-panel,
+  .dashboard-page-stack > .home-mood-panel,
+  .nav-button.active,
+  .habit-check-cell.is-done,
+  .numeric-progress-check > svg,
+  .mood-hour.logged i,
+  .habit-form.panel,
+  .mood-form.panel {
+    animation: none;
+  }
+  button:not(:disabled),
+  input,
+  textarea,
+  select {
+    transition-duration: 0.01ms;
   }
 }
