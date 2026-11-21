@@ -603,52 +603,14 @@ export default function App() {
         ) : page === "dashboard" ? (
           habits.length === 0 ? (
             <section className="dashboard-welcome" aria-labelledby="dashboard-empty-title">
-              <div className="empty-dashboard-month-toolbar">
-                <div className="month-controls" aria-label="Month navigation">
-                  <button
-                    className="icon-button"
-                    aria-label="Previous month"
-                    onClick={() =>
-                      setSelectedDate(
-                        (current) => new Date(current.getFullYear(), current.getMonth() - 1, 1),
-                      )
-                    }
-                  >
-                    <ChevronLeft size={18} />
-                  </button>
-                  <h1 className="dashboard-month-title" id="dashboard-month-title">
-                    {new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(
-                      selectedDate,
-                    )}
-                  </h1>
-                  <button
-                    className="icon-button"
-                    aria-label="Next month"
-                    onClick={() =>
-                      setSelectedDate(
-                        (current) => new Date(current.getFullYear(), current.getMonth() + 1, 1),
-                      )
-                    }
-                  >
-                    <ChevronRight size={18} />
-                  </button>
-                </div>
-                <button
-                  className="secondary-button today-button"
-                  onClick={() => setSelectedDate(new Date())}
-                  disabled={
-                    selectedDate.getFullYear() === today.getFullYear() &&
-                    selectedDate.getMonth() === today.getMonth()
-                  }
-                >
-                  Go to today
+              <div className="setup-copy">
+                <p className="eyebrow">YOUR WORKSPACE</p>
+                <h1 id="dashboard-empty-title">Start with one small habit.</h1>
+                <p>Your workspace is ready. Add a habit whenever you’re ready.</p>
+                <button className="primary-button" onClick={() => openForm()}>
+                  Add your first habit
                 </button>
               </div>
-              <h2 id="dashboard-empty-title">Start with one small habit.</h2>
-              <p>Your workspace is empty. Add a habit whenever you’re ready.</p>
-              <button className="secondary-button" onClick={() => openForm()}>
-                Add your first habit
-              </button>
             </section>
           ) : (
             <div className="dashboard-page-stack">

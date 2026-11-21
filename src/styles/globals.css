@@ -1886,40 +1886,132 @@ footer,
   display: grid;
   min-width: 0;
   gap: 12px;
-  animation: dashboard-state-in 220ms ease-out both;
+  animation: none;
 }
 .dashboard-welcome {
+  position: relative;
+  isolation: isolate;
   display: grid;
-  justify-items: start;
-  gap: 10px;
+  min-height: min(72vh, 680px);
+  align-items: center;
+  overflow: hidden;
   width: 100%;
   margin: 0;
   padding: 0;
-  animation: dashboard-state-in 220ms ease-out both;
 }
-.empty-dashboard-month-toolbar {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  margin-bottom: 28px;
+.dashboard-welcome::before,
+.dashboard-welcome::after {
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  content: "";
+  pointer-events: none;
 }
-.empty-dashboard-month-toolbar .month-controls {
-  width: auto;
+.dashboard-welcome::before {
+  top: 15%;
+  right: 12%;
+  width: clamp(220px, 32vw, 440px);
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb, var(--accent) 8%, transparent);
+  background: color-mix(in srgb, var(--accent) 2%, transparent);
+  animation: setup-background-drift 18s ease-in-out infinite alternate;
 }
-.dashboard-welcome .eyebrow {
-  margin: 0;
+.dashboard-welcome::after {
+  right: 20%;
+  bottom: 9%;
+  width: clamp(120px, 17vw, 220px);
+  aspect-ratio: 1;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  filter: blur(54px);
+  opacity: 0.34;
+  animation: setup-background-drift 14s ease-in-out infinite alternate-reverse;
 }
-.dashboard-welcome h2 {
+.setup-copy {
+  width: min(100%, 540px);
+  padding: 28px 8px 38px;
+  animation: setup-copy-float-in 850ms var(--motion-ease) both;
+}
+.setup-copy .eyebrow {
+  margin: 0 0 12px;
+  color: var(--ink-muted);
+  letter-spacing: 0.12em;
+}
+.setup-copy h1 {
   margin: 0;
   color: var(--ink);
+  font-size: clamp(30px, 4vw, 38px);
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  font-weight: 650;
 }
-.dashboard-welcome p:not(.eyebrow) {
-  margin: 0 0 4px;
+.setup-copy p:not(.eyebrow) {
+  max-width: 430px;
+  margin: 12px 0 22px;
   color: var(--ink-muted);
   font-size: 15px;
   line-height: 1.55;
+}
+.setup-copy .primary-button {
+  min-height: 46px;
+  padding-inline: 18px;
+}
+@keyframes setup-copy-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-8px);
+  }
+}
+@keyframes setup-background-drift {
+  from {
+    transform: translate3d(-10px, 12px, 0) scale(0.97);
+  }
+  to {
+    transform: translate3d(16px, -14px, 0) scale(1.04);
+  }
+}
+@keyframes dashboard-flow-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.dashboard-view > .dashboard-heading,
+.dashboard-view > .quick-journal,
+.dashboard-view > .dashboard-workspace,
+.dashboard-workspace .dashboard-main-column > .matrix-panel,
+.dashboard-workspace .dashboard-main-column > .trend-panel,
+.dashboard-workspace > .habit-summary-panel,
+.dashboard-page-stack > .home-mood-panel {
+  animation: dashboard-flow-in 520ms var(--motion-ease) both;
+}
+.dashboard-view > .dashboard-heading {
+  animation-delay: 40ms;
+}
+.dashboard-view > .quick-journal {
+  animation-delay: 110ms;
+}
+.dashboard-view > .dashboard-workspace {
+  animation-delay: 170ms;
+}
+.dashboard-workspace .dashboard-main-column > .matrix-panel {
+  animation-delay: 220ms;
+}
+.dashboard-workspace .dashboard-main-column > .trend-panel {
+  animation-delay: 300ms;
+}
+.dashboard-workspace > .habit-summary-panel {
+  animation-delay: 390ms;
+}
+.dashboard-page-stack > .home-mood-panel {
+  animation-delay: 470ms;
 }
 .quick-journal {
   display: grid;
@@ -2788,5 +2880,20 @@ footer,
   }
   .habit-series-line {
     transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-welcome::before,
+  .dashboard-welcome::after,
+  .setup-copy,
+  .dashboard-view > .dashboard-heading,
+  .dashboard-view > .quick-journal,
+  .dashboard-view > .dashboard-workspace,
+  .dashboard-workspace .dashboard-main-column > .matrix-panel,
+  .dashboard-workspace .dashboard-main-column > .trend-panel,
+  .dashboard-workspace > .habit-summary-panel,
+  .dashboard-page-stack > .home-mood-panel {
+    animation: none;
   }
 }
