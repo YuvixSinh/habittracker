@@ -95,6 +95,8 @@ export default function App() {
     ((content: string, targetDate: string, revision?: number) => Promise<boolean>) | null
   >(null);
   const [editing, setEditing] = useState<Habit | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState<Habit | null>(null);
+  const [deletingHabit, setDeletingHabit] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [closingModal, setClosingModal] = useState<"habit" | "mood" | null>(null);
   const [form, setForm] = useState<HabitInput>(emptyInput);
@@ -157,6 +159,14 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+  useEffect(() => {
+    if (!deleteConfirmation || deletingHabit) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDeleteConfirmation(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [deleteConfirmation, deletingHabit]);
   useEffect(
     () => () => {
       if (modalCloseTimer.current !== null) window.clearTimeout(modalCloseTimer.current);
@@ -360,9 +370,15 @@ export default function App() {
     await saveForDate(habit, date, completed, value);
   }
   async function remove(habit: Habit) {
-    if (!window.confirm(`Delete “${habit.name}” and its history?`)) return;
+    setDeleteConfirmation(habit);
+  }
+  async function confirmRemove() {
+    if (!deleteConfirmation || deletingHabit) return;
+    const habit = deleteConfirmation;
+    setDeletingHabit(true);
     try {
       await habitsApi.remove(habit.id);
+      setDeleteConfirmation(null);
       if (editing?.id === habit.id) {
         closeHabitForm();
       }
@@ -370,6 +386,8 @@ export default function App() {
       await reloadMonth();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setDeletingHabit(false);
     }
   }
   async function reloadMoodForDate(targetDate: string) {
@@ -983,6 +1001,46 @@ export default function App() {
                   </button>
                 </div>
               </form>
+            </div>,
+            document.body,
+          )}
+        {deleteConfirmation &&
+          createPortal(
+            <div className="modal-backdrop delete-confirm-backdrop" role="presentation">
+              <section
+                className="delete-confirm-dialog panel"
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="delete-confirm-title"
+                aria-describedby="delete-confirm-description"
+              >
+                <div className="delete-confirm-icon" aria-hidden="true">
+                  <Trash2 size={18} />
+                </div>
+                <h2 id="delete-confirm-title">Delete this habit?</h2>
+                <p id="delete-confirm-description">
+                  <strong>{deleteConfirmation.name}</strong> and its completion history will be
+                  permanently removed.
+                </p>
+                <div className="delete-confirm-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={deletingHabit}
+                    onClick={() => setDeleteConfirmation(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="delete-confirm-button"
+                    disabled={deletingHabit}
+                    onClick={() => void confirmRemove()}
+                  >
+                    {deletingHabit ? "Deleting…" : "Delete habit"}
+                  </button>
+                </div>
+              </section>
             </div>,
             document.body,
           )}
