@@ -88,12 +88,14 @@ pub fn habit_create(
 ) -> Result<Habit, AppError> {
     let name = validate_name(&input.name)?;
     validate_target(input.target)?;
-    if let Some(unit) = input.unit.as_ref() {
-        if unit.trim().chars().count() > 24 {
-            return Err(AppError::Validation(
-                "Unit must be 24 characters or fewer.".into(),
-            ));
-        }
+    if input
+        .unit
+        .as_ref()
+        .is_some_and(|unit| unit.trim().chars().count() > 24)
+    {
+        return Err(AppError::Validation(
+            "Unit must be 24 characters or fewer.".into(),
+        ));
     }
     let color = input.color.unwrap_or_else(|| "#EFB366".into());
     validate_color(&color)?;
@@ -136,11 +138,16 @@ pub fn habit_update(
             "Unit must be 24 characters or fewer.".into(),
         ));
     }
+    let unit = input
+        .unit
+        .as_deref()
+        .map(str::trim)
+        .filter(|unit| !unit.is_empty());
     let now = Utc::now().to_rfc3339();
     let connection = lock_database(&database)?;
     let changed = connection.execute(
         "UPDATE habits SET name = ?1, target = ?2, unit = ?3, color = ?4, updated_at = ?5 WHERE id = ?6",
-        params![name, input.target, input.unit.as_ref().map(|unit| unit.trim()), input.color, now, input.id],
+        params![name, input.target, unit, input.color, now, input.id],
     )?;
     if changed == 0 {
         return Err(AppError::NotFound);

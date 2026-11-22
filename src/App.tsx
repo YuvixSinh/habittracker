@@ -13,12 +13,18 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { errorMessage } from "./api/backup";
 import { habitsApi } from "./api/habits";
 import { journalApi, validateJournalContent } from "./api/journal";
 import { type MoodInput, moodApi } from "./api/mood";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
-import { formatLocalDate, parseLocalDate, shiftLocalDate } from "./domain/dates";
+import {
+  formatLocalDate,
+  msUntilNextLocalDay,
+  parseLocalDate,
+  shiftLocalDate,
+} from "./domain/dates";
 import { completionSummary, isHabitComplete, numericHabitProgress } from "./domain/habitCompletion";
 import {
   appendJournalLine,
@@ -32,6 +38,51 @@ import type { Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry } from "./t
 
 type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
 type Theme = "dark" | "light" | "system";
+const THEME_STORAGE_KEY = "daymark.theme";
+function loadTheme(): Theme {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "dark" || stored === "light" || stored === "system") return stored;
+  } catch {
+    // Fall back to the default theme when storage is unavailable.
+  }
+  return "dark";
+}
+/**
+ * The current local day, updated at midnight. It also re-checks when the window
+ * regains focus or becomes visible, because timers can fire late after sleep.
+ * The returned Date only changes identity when the calendar date changes.
+ */
+function useToday(): Date {
+  const [today, setToday] = useState(() => new Date());
+  const todayKey = formatLocalDate(today);
+  useEffect(() => {
+    let timer: number | undefined;
+    const refresh = () => {
+      const now = new Date();
+      if (formatLocalDate(now) !== todayKey) {
+        setToday(now);
+        return;
+      }
+      // Still the same day (e.g. the timer fired early): schedule the next check.
+      // A small buffer keeps the timer from firing just before midnight.
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, msUntilNextLocalDay(now) + 1000);
+    };
+    timer = window.setTimeout(refresh, msUntilNextLocalDay(new Date()) + 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [todayKey]);
+  return today;
+}
 const emptyInput: HabitInput = { name: "", target: null, unit: null, color: "#89A9CC" };
 const HOURS = [
   "00",
@@ -62,7 +113,7 @@ const HOURS = [
 
 export default function App() {
   const [page, setPage] = useState<Page>("dashboard");
-  const [theme, setTheme] = useState<Theme>("dark");
+  const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [habits, setHabits] = useState<Habit[]>([]);
@@ -106,7 +157,7 @@ export default function App() {
   const date = formatLocalDate(selectedDate);
   const monthYear = selectedDate.getFullYear();
   const monthIndex = selectedDate.getMonth();
-  const today = new Date();
+  const today = useToday();
   const todayDate = formatLocalDate(today);
   const reloadMonth = useCallback(async () => {
     const firstDate = `${String(monthYear).padStart(4, "0")}-${String(monthIndex + 1).padStart(2, "0")}-01`;
@@ -116,7 +167,7 @@ export default function App() {
     try {
       setMonthEntries(await habitsApi.entries(firstDate, lastDate));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     }
   }, [monthYear, monthIndex]);
   const reload = useCallback(async () => {
@@ -139,9 +190,23 @@ export default function App() {
       setJournalStatus("saved");
       setError("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     } finally {
       setLoading(false);
+    }
+  }, [date]);
+  // Refresh habits and the selected day's entries without touching the journal
+  // draft, so habit changes never discard unsaved journal text.
+  const reloadHabits = useCallback(async () => {
+    try {
+      const [nextHabits, nextEntries] = await Promise.all([
+        habitsApi.list(),
+        habitsApi.entries(date, date),
+      ]);
+      setHabits(nextHabits);
+      setEntries(nextEntries);
+    } catch (reason) {
+      setError(errorMessage(reason));
     }
   }, [date]);
   useEffect(() => {
@@ -154,10 +219,15 @@ export default function App() {
     void moodApi
       .list(todayDate)
       .then(setHomeMoodEntries)
-      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason) => setError(errorMessage(reason)));
   }, [todayDate]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Storage can be unavailable; the theme still applies for this session.
+    }
   }, [theme]);
   useEffect(() => {
     if (!deleteConfirmation || deletingHabit) return;
@@ -197,7 +267,7 @@ export default function App() {
         () => undefined,
       );
       return write.catch((reason) => {
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(errorMessage(reason));
         if (targetDate === date && revision === journalRevision.current)
           setJournalStatus("unsaved");
         return false;
@@ -258,7 +328,7 @@ export default function App() {
           await appWindow.destroy();
         } catch (reason) {
           setJournalClosePending(false);
-          setError(reason instanceof Error ? reason.message : String(reason));
+          setError(errorMessage(reason));
           journalCloseAttempt.current = false;
         }
       })
@@ -267,7 +337,7 @@ export default function App() {
         else unlisten = removeListener;
       })
       .catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(errorMessage(reason));
       });
 
     return () => {
@@ -344,10 +414,10 @@ export default function App() {
       if (editing) await habitsApi.update(editing.id, form);
       else await habitsApi.create(form);
       closeHabitForm();
-      await reload();
+      await reloadHabits();
       await reloadMonth();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     }
   }
   async function saveForDate(
@@ -361,9 +431,9 @@ export default function App() {
         await habitsApi.deleteEntry(habit.id, targetDate);
       else await habitsApi.saveToday(habit.id, targetDate, completed, value);
       await reloadMonth();
-      if (targetDate === date) await reload();
+      if (targetDate === date) await reloadHabits();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     }
   }
   async function save(habit: Habit, completed: boolean, value: number | null) {
@@ -382,10 +452,10 @@ export default function App() {
       if (editing?.id === habit.id) {
         closeHabitForm();
       }
-      await reload();
+      await reloadHabits();
       await reloadMonth();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     } finally {
       setDeletingHabit(false);
     }
@@ -417,7 +487,7 @@ export default function App() {
       closeMoodForm();
       await reloadMoodForDate(targetDate);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     }
   }
   async function clearMood() {
@@ -428,14 +498,14 @@ export default function App() {
       closeMoodForm();
       await reloadMoodForDate(targetDate);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
     }
   }
   function changeJournalContent(content: string) {
     try {
       validateJournalContent(content);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
       return;
     }
     journalRevision.current += 1;
@@ -476,7 +546,7 @@ export default function App() {
         return true;
       } catch (reason) {
         setQuickJournalStatus("Couldn't save");
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(errorMessage(reason));
         return false;
       }
     })();
@@ -484,12 +554,24 @@ export default function App() {
     await write;
     if (quickJournalWrite.current === write) quickJournalWrite.current = null;
   }
-  async function changeDateBy(days: number) {
+  /** Save a dirty journal draft before the selected date changes; false if saving failed. */
+  async function flushJournalForDateChange(): Promise<boolean> {
     if (journalDirty && journalLoadedDate === date) {
-      const saved = await persistJournal(journalContent, date);
-      if (!saved) return;
+      return persistJournal(journalContent, date);
     }
+    return true;
+  }
+  async function changeDateBy(days: number) {
+    if (!(await flushJournalForDateChange())) return;
     setSelectedDate((current) => shiftLocalDate(current, days));
+  }
+  async function goToDate(next: Date) {
+    if (formatLocalDate(next) === date) {
+      setSelectedDate(next);
+      return;
+    }
+    if (!(await flushJournalForDateChange())) return;
+    setSelectedDate(next);
   }
   const averages = moodAverages(moodEntries);
   const homeMoodAverages = moodAverages(homeMoodEntries);
@@ -637,8 +719,8 @@ export default function App() {
                 today={today}
                 habits={habits}
                 entries={monthEntries}
-                onMonthChange={setSelectedDate}
-                onToday={() => setSelectedDate(new Date())}
+                onMonthChange={(next) => void goToDate(next)}
+                onToday={() => void goToDate(new Date())}
                 onAddHabit={() => openForm()}
                 onEditHabit={(monthHabit) => {
                   const habit = habits.find((item) => item.id === monthHabit.id);
@@ -646,19 +728,19 @@ export default function App() {
                 }}
                 onSelectDate={(targetDate) => {
                   const parsedDate = parseLocalDate(targetDate);
-                  if (parsedDate) setSelectedDate(parsedDate);
-                  setPage("today");
+                  void (async () => {
+                    if (parsedDate && !(await flushJournalForDateChange())) return;
+                    if (parsedDate) setSelectedDate(parsedDate);
+                    setPage("today");
+                  })();
                 }}
                 onSave={(habit, targetDate, completed, value) => {
                   void saveForDate(habit, targetDate, completed, value);
                 }}
-                onClearNumeric={async (habit, targetDate) => {
-                  try {
-                    await habitsApi.deleteEntry(habit.id, targetDate);
-                    await reloadMonth();
-                  } catch (reason) {
-                    setError(reason instanceof Error ? reason.message : String(reason));
-                  }
+                onClearNumeric={(habit, targetDate) => {
+                  // saveForDate deletes a numeric entry when its value is null and
+                  // also refreshes the Day detail entries when the date is selected.
+                  void saveForDate(habit, targetDate, false, null);
                 }}
                 journalSlot={
                   <form
@@ -843,7 +925,7 @@ export default function App() {
                                   </button>
                                   <span className="numeric-progress-label">{progress}%</span>
                                   <input
-                                    key={`${habit.id}:${date}`}
+                                    key={`${habit.id}:${date}:${entry?.value ?? ""}`}
                                     aria-label={`${habit.name} value`}
                                     type="number"
                                     min="0"

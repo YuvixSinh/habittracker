@@ -549,21 +549,23 @@ function DailyTrend({
 }) {
   const chartScrollRef = scrollRef;
   const [chartWidth, setChartWidth] = useState(1000);
-  // The element is attached to this stable ref once when the chart mounts.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the ResizeObserver is bound once to a stable element
+  const points = days
+    .map((day, index) => (day.percentage === null ? null : { day, index }))
+    .filter((point): point is { day: (typeof days)[number]; index: number } => point !== null);
+  const hasChart = points.length > 0;
+  // The scroll element only exists while the chart has points, so re-bind the
+  // observer whenever it appears (e.g. after the first entry of a month).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: chartScrollRef is a stable ref; hasChart tracks when its element mounts
   useEffect(() => {
     const element = chartScrollRef.current;
-    if (!element) return;
+    if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       setChartWidth(Math.max(1000, Math.round(element.clientWidth)));
     });
     observer.observe(element);
     setChartWidth(Math.max(1000, Math.round(element.clientWidth)));
     return () => observer.disconnect();
-  }, []);
-  const points = days
-    .map((day, index) => (day.percentage === null ? null : { day, index }))
-    .filter((point): point is { day: (typeof days)[number]; index: number } => point !== null);
+  }, [hasChart]);
   const width = chartWidth;
   const height = 240;
   const habitColumnWidth = 190;

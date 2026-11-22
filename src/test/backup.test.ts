@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBackupSummary } from "../api/backup";
+import { errorMessage, parseBackupSummary } from "../api/backup";
 
 describe("backup summary validation", () => {
   it("accepts a safe summary with export time and category counts", () => {
@@ -32,5 +32,15 @@ describe("backup summary validation", () => {
     expect(() => parseBackupSummary({ ...valid, habitsCount: -1 })).toThrow();
     expect(() => parseBackupSummary({ ...valid, habitsCount: 0.5 })).toThrow();
     expect(() => parseBackupSummary({ exportedAt: valid.exportedAt })).toThrow();
+  });
+});
+
+describe("errorMessage", () => {
+  it("reads the message from serialized Tauri command errors", () => {
+    expect(errorMessage({ kind: "validation", message: "Invalid input: bad" })).toBe(
+      "Invalid input: bad",
+    );
+    expect(errorMessage(new Error("boom"))).toBe("boom");
+    expect(errorMessage("plain")).toBe("plain");
   });
 });

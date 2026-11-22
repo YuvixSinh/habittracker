@@ -28,3 +28,9 @@ export function shiftLocalDate(date: Date, offset: number): Date {
 export function localDateAndHour(date: Date) {
   return { date: formatLocalDate(date), hour: date.getHours() };
 }
+
+/** Milliseconds from `now` until the next local midnight (always at least 1). */
+export function msUntilNextLocalDay(now: Date): number {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return Math.max(1, next.getTime() - now.getTime());
+}

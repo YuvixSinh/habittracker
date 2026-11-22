@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateMoodDate, validateMoodHour, validateMoodInput } from "../api/mood";
-import { formatLocalDate, localDateAndHour } from "../domain/dates";
+import { formatLocalDate, localDateAndHour, msUntilNextLocalDay } from "../domain/dates";
 import {
   completionSummary,
   isHabitComplete,
@@ -73,5 +73,18 @@ describe("mood averages and validation", () => {
     expect(validateMoodHour(23)).toBe(23);
     expect(() => validateMoodHour(-1)).toThrow();
     expect(() => validateMoodHour(24)).toThrow();
+  });
+});
+
+describe("msUntilNextLocalDay", () => {
+  it("counts down to the next local midnight", () => {
+    expect(msUntilNextLocalDay(new Date(2026, 10, 22, 23, 59, 0))).toBe(60_000);
+    expect(msUntilNextLocalDay(new Date(2026, 10, 22, 0, 0, 0))).toBe(24 * 60 * 60 * 1000);
+  });
+
+  it("rolls over month and year boundaries", () => {
+    const now = new Date(2026, 11, 31, 23, 0, 0);
+    const next = new Date(now.getTime() + msUntilNextLocalDay(now));
+    expect(formatLocalDate(next)).toBe("2027-01-01");
   });
 });
