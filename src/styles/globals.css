@@ -1060,7 +1060,7 @@ footer {
     justify-content: center;
     padding: 0;
   }
-  .nav-button span,
+  .nav-button > .nav-label,
   .rail-bottom span {
     display: none;
   }
@@ -1332,7 +1332,7 @@ footer {
   justify-content: center;
   padding: 0;
 }
-.app.sidebar-collapsed .nav-button span,
+.app.sidebar-collapsed .nav-button > .nav-label,
 .app.sidebar-collapsed .rail-bottom span {
   display: none;
 }
@@ -2496,7 +2496,7 @@ footer,
     justify-content: center;
     padding: 0;
   }
-  .nav-button span,
+  .nav-button > .nav-label,
   .rail-bottom span {
     display: none;
   }
@@ -3053,6 +3053,130 @@ button:not(:disabled):active {
 .nav-button.active {
   animation: nav-selection-in 240ms var(--motion-ease) both;
 }
+.rail {
+  position: relative;
+  z-index: 12;
+}
+.nav-list {
+  position: relative;
+  z-index: 1;
+}
+.nav-button {
+  position: relative;
+  z-index: 0;
+}
+.nav-button:hover,
+.nav-button:focus-visible {
+  z-index: 10;
+}
+.nav-button > svg {
+  flex: 0 0 auto;
+  transition: transform 190ms var(--motion-ease), color 190ms var(--motion-ease);
+}
+.nav-button:hover > svg,
+.nav-button:focus-visible > svg {
+  color: var(--accent);
+  transform: scale(1.08) rotate(-4deg);
+}
+.nav-preview {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 14px);
+  z-index: 20;
+  display: grid;
+  width: 238px;
+  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 1px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, var(--accent));
+  border-radius: 11px;
+  background: var(--surface-raised);
+  box-shadow: 0 14px 38px color-mix(in srgb, #000 28%, transparent);
+  color: var(--ink);
+  text-align: left;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(8px, -50%) scale(0.97);
+  transform-origin: left center;
+  transition:
+    opacity 170ms var(--motion-ease),
+    transform 190ms var(--motion-ease),
+    visibility 0s linear 190ms;
+}
+.nav-button:hover .nav-preview,
+.nav-button:focus-visible .nav-preview {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(0, -50%) scale(1);
+  transition-delay: 0s;
+  animation: nav-preview-in 220ms var(--motion-ease) both;
+}
+.nav-preview-mark {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  grid-row: 1 / 3;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+}
+.nav-preview > strong {
+  align-self: end;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.nav-preview > small {
+  align-self: start;
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.nav-preview-art {
+  display: flex;
+  height: 9px;
+  grid-column: 1 / -1;
+  gap: 5px;
+  margin-top: 10px;
+}
+.nav-preview-art i {
+  min-width: 0;
+  flex: 1;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+.nav-preview-art i:nth-child(2) {
+  flex: 0.72;
+}
+.nav-preview-art i:nth-child(3) {
+  flex: 0.46;
+  background: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+.nav-preview-art-today i {
+  height: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.nav-preview-art-habits i {
+  background: color-mix(in srgb, var(--accent) 19%, var(--surface));
+}
+.nav-preview-art-journal i {
+  height: 3px;
+  margin-block: 3px;
+  border-radius: 2px;
+}
+.nav-preview-art-settings i {
+  height: 5px;
+  margin-block: 2px;
+  border-radius: 3px;
+}
 .habit-row,
 .habit-edit-trigger,
 .mood-hour,
@@ -3102,6 +3226,16 @@ button:not(:disabled):active {
     background-color: color-mix(in srgb, var(--accent) 10%, transparent);
   }
 }
+@keyframes nav-preview-in {
+  from {
+    opacity: 0;
+    transform: translate(8px, -50%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, -50%) scale(1);
+  }
+}
 @keyframes check-in {
   from {
     opacity: 0.55;
@@ -3134,6 +3268,7 @@ button:not(:disabled):active {
   .dashboard-workspace > .habit-summary-panel,
   .dashboard-page-stack > .home-mood-panel,
   .nav-button.active,
+  .nav-preview,
   .habit-check-cell.is-done,
   .numeric-progress-check > svg,
   .mood-hour.logged i,
@@ -3142,6 +3277,8 @@ button:not(:disabled):active {
     animation: none;
   }
   button:not(:disabled),
+  .nav-preview,
+  .nav-button > svg,
   input,
   textarea,
   select {

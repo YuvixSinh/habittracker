@@ -1,13 +1,15 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  BookOpen,
-  CalendarDays,
+  CalendarCheck2,
   Check,
   ChevronLeft,
   ChevronRight,
+  LayoutDashboard,
+  ListChecks,
+  NotebookPen,
   Pencil,
-  Settings,
+  SlidersHorizontal,
   SunMoon,
   Trash2,
 } from "lucide-react";
@@ -599,13 +601,13 @@ export default function App() {
         <nav className="nav-list" id="daymark-navigation">
           {(
             [
-              ["dashboard", "Dashboard", CalendarDays],
-              ["today", "Day detail", Check],
-              ["habits", "Habits", Check],
-              ["journal", "Journal", BookOpen],
-              ["settings", "Settings", Settings],
+              ["dashboard", "Dashboard", "Your month and progress at a glance", LayoutDashboard],
+              ["today", "Day detail", "Check in on today’s habits", CalendarCheck2],
+              ["habits", "Habits", "Build and manage your routines", ListChecks],
+              ["journal", "Journal", "Write and revisit daily notes", NotebookPen],
+              ["settings", "Settings", "Personalise your Daymark workspace", SlidersHorizontal],
             ] as const
-          ).map(([key, label, icon]) => (
+          ).map(([key, label, description, Icon]) => (
             <button
               key={key}
               className={`nav-button ${page === key ? "active" : ""}`}
@@ -613,11 +615,20 @@ export default function App() {
               aria-current={page === key ? "page" : undefined}
               aria-label={label}
             >
-              {(() => {
-                const Icon = icon;
-                return <Icon size={19} />;
-              })()}
-              <span>{label}</span>
+              <Icon size={19} />
+              <span className="nav-label">{label}</span>
+              <span className="nav-preview" aria-hidden="true">
+                <span className="nav-preview-mark">
+                  <Icon size={17} />
+                </span>
+                <strong>{label}</strong>
+                <small>{description}</small>
+                <span className={`nav-preview-art nav-preview-art-${key}`}>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </span>
             </button>
           ))}
         </nav>
