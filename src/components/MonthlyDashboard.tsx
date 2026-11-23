@@ -61,12 +61,8 @@ export function MonthlyDashboard({
     [habits, entries, elapsedDates],
   );
   const daily = useMemo(
-    () =>
-      dates.map((date) => {
-        const completion = calculateDailyCompletion(habits, entries, date);
-        return date > todayKey ? { ...completion, percentage: null } : completion;
-      }),
-    [dates, habits, entries, todayKey],
+    () => dates.map((date) => calculateDailyCompletion(habits, entries, date)),
+    [dates, habits, entries],
   );
   const recordedDays = daily.filter((day) => day.percentage !== null);
   const average = recordedDays.length
@@ -392,7 +388,7 @@ export function MonthlyDashboard({
             <p className="summary-empty">Add a habit to see monthly progress.</p>
           ) : summaryMode === "graph" ? (
             <div className="summary-view-enter" key="graph">
-              <HabitProgressChart habits={habits} entries={entries} dates={elapsedDates} />
+              <HabitProgressChart habits={habits} entries={entries} dates={dates} />
             </div>
           ) : (
             <div className="summary-view-enter" key="list">

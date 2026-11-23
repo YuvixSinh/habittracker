@@ -262,11 +262,6 @@ h2 {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
-.journal-hint {
-  margin: 9px 0 0;
-  color: var(--ink-muted);
-  font-size: 13px;
-}
 .mood-summary {
   margin: 5px 0 0;
   color: var(--ink-muted);
@@ -1120,6 +1115,176 @@ footer {
     transition-duration: 0.01ms;
   }
 }
+.welcome-screen {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  overflow: hidden;
+  padding: clamp(24px, 7vw, 76px);
+  background: var(--canvas);
+  color: var(--ink);
+}
+.welcome-screen::before {
+  position: absolute;
+  z-index: -1;
+  top: -24%;
+  right: -14%;
+  width: clamp(320px, 56vw, 720px);
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+  content: "";
+  animation: setup-background-drift 17s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+.welcome-screen::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 56%, transparent 15%, var(--canvas) 82%);
+  content: "";
+  pointer-events: none;
+}
+.welcome-orb {
+  position: absolute;
+  bottom: -16%;
+  left: -8%;
+  width: clamp(220px, 32vw, 420px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  filter: blur(72px);
+  opacity: 0.32;
+  animation: setup-background-drift 14s ease-in-out infinite alternate-reverse;
+  pointer-events: none;
+}
+.welcome-card {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 540px);
+  padding: clamp(26px, 5vw, 44px);
+  border: 1px solid color-mix(in srgb, var(--border) 86%, var(--accent));
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface) 91%, transparent);
+  box-shadow: 0 22px 70px color-mix(in srgb, #000 24%, transparent);
+  backdrop-filter: blur(18px);
+  animation: welcome-card-arrive 620ms cubic-bezier(0.2, 0.72, 0.26, 1) both;
+}
+.welcome-card .eyebrow {
+  margin-bottom: 12px;
+  color: var(--ink-muted);
+}
+.welcome-card h1 {
+  margin: 0;
+  font-size: clamp(30px, 5vw, 44px);
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1.14;
+}
+.welcome-name-card > p:not(.eyebrow) {
+  margin: 12px 0 26px;
+  color: var(--ink-muted);
+  font-size: 15px;
+}
+.welcome-name-card label {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.welcome-name-card input {
+  width: 100%;
+  min-height: 46px;
+  margin-bottom: 15px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+}
+.welcome-name-card input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  outline-offset: 2px;
+}
+.welcome-name-card .primary-button {
+  min-height: 44px;
+  padding-inline: 18px;
+}
+.welcome-greeting-card {
+  width: min(100%, 640px);
+  padding-block: clamp(34px, 8vh, 66px);
+  background: color-mix(in srgb, var(--surface) 79%, transparent);
+  text-align: center;
+}
+.welcome-greeting-card h1 span {
+  color: var(--accent);
+}
+.welcome-greeting-card > p:not(.eyebrow) {
+  margin: 14px 0 0;
+  color: var(--ink-muted);
+  font-size: 15px;
+}
+.welcome-wave {
+  position: absolute;
+  z-index: 0;
+  top: 50%;
+  left: 50%;
+  color: var(--accent);
+  font-size: min(66vw, 76vh);
+  line-height: 1;
+  opacity: 0.19;
+  transform-origin: 68% 80%;
+  animation: welcome-hand-wave 1250ms ease-in-out infinite;
+  filter: drop-shadow(0 18px 72px color-mix(in srgb, var(--accent) 32%, transparent));
+  pointer-events: none;
+}
+.app-entering {
+  animation: app-shell-arrive 560ms cubic-bezier(0.2, 0.72, 0.26, 1) both;
+}
+@keyframes welcome-card-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes welcome-hand-wave {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) rotate(-12deg);
+  }
+  50% {
+    transform: translate(-50%, -50%) rotate(13deg);
+  }
+}
+@keyframes app-shell-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-screen::before,
+  .welcome-orb,
+  .welcome-card,
+  .welcome-wave,
+  .app-entering {
+    animation: none;
+  }
+}
 
 /* Final visual layer: this intentionally comes after responsive rules so the
    dashboard remains frameless even when older component defaults are present. */
@@ -1514,7 +1679,6 @@ h2 {
   background: var(--surface-raised);
 }
 .journal-meta,
-.journal-hint,
 .mood-summary,
 .mood-total,
 .habit-info span,
@@ -1532,7 +1696,6 @@ h2 {
 .backup-summary dt,
 .backup-replace p,
 footer,
-.journal-hint,
 .chart-empty,
 .dashboard-empty span,
 .summary-empty,
@@ -1547,9 +1710,6 @@ footer,
   padding: 14px 16px;
   font-size: 15px;
   line-height: 1.65;
-}
-.journal-hint {
-  margin-top: 8px;
 }
 .habit-list {
   gap: 0;
@@ -2613,9 +2773,6 @@ footer,
 .main-content[data-page="today"] .journal-editor {
   min-height: 150px;
   margin-top: 9px;
-}
-.main-content[data-page="today"] .journal-hint {
-  display: none;
 }
 .main-content[data-page="today"] .journal-panel,
 .main-content[data-page="today"] .habit-panel,

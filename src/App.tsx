@@ -40,7 +40,17 @@ import type { Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry } from "./t
 
 type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
 type Theme = "dark" | "light" | "system";
+type WelcomeStage = "name" | "greeting" | "main";
 const THEME_STORAGE_KEY = "daymark.theme";
+const USER_NAME_STORAGE_KEY = "daymark.name";
+function loadWelcomeState(): { name: string; stage: WelcomeStage } {
+  try {
+    const name = window.localStorage.getItem(USER_NAME_STORAGE_KEY)?.trim() ?? "";
+    return name ? { name, stage: "greeting" } : { name: "", stage: "name" };
+  } catch {
+    return { name: "", stage: "name" };
+  }
+}
 function loadTheme(): Theme {
   try {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -114,6 +124,8 @@ const HOURS = [
 ] as const;
 
 export default function App() {
+  const [welcome, setWelcome] = useState(loadWelcomeState);
+  const [nameDraft, setNameDraft] = useState("");
   const [page, setPage] = useState<Page>("dashboard");
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
@@ -232,6 +244,15 @@ export default function App() {
     }
   }, [theme]);
   useEffect(() => {
+    if (welcome.stage !== "greeting") return;
+    const timer = window.setTimeout(() => {
+      setWelcome((current) =>
+        current.stage === "greeting" ? { ...current, stage: "main" } : current,
+      );
+    }, 2600);
+    return () => window.clearTimeout(timer);
+  }, [welcome.stage]);
+  useEffect(() => {
     if (!deleteConfirmation || deletingHabit) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setDeleteConfirmation(null);
@@ -248,17 +269,21 @@ export default function App() {
   const persistJournal = useCallback(
     (content: string, targetDate: string, revision = journalRevision.current): Promise<boolean> => {
       const write = journalWriteQueue.current.then(async () => {
-        if (revision !== journalRevision.current) return true;
+        if (revision !== journalRevision.current) return false;
         validateJournalContent(content);
         if (targetDate === date) setJournalStatus("saving");
+        let savedEntry: JournalEntry | null = null;
         if (shouldPersistJournalContent(content)) {
-          const saved = await journalApi.save(targetDate, content);
-          if (targetDate === date && revision === journalRevision.current) setJournalEntry(saved);
+          savedEntry = await journalApi.save(targetDate, content);
         } else {
           await journalApi.remove(targetDate);
-          if (targetDate === date && revision === journalRevision.current) setJournalEntry(null);
         }
-        if (targetDate === date && revision === journalRevision.current) {
+        if (targetDate === date) {
+          setJournalEntry(savedEntry);
+          if (revision !== journalRevision.current) {
+            setJournalStatus("unsaved");
+            return false;
+          }
           setJournalDirty(false);
           setJournalStatus("saved");
         }
@@ -347,12 +372,6 @@ export default function App() {
       unlisten?.();
     };
   }, []);
-  useEffect(() => {
-    if (!journalDirty || journalLoadedDate !== date) return;
-    const revision = journalRevision.current;
-    const timer = window.setTimeout(() => void persistJournal(journalContent, date, revision), 500);
-    return () => window.clearTimeout(timer);
-  }, [date, journalContent, journalDirty, journalLoadedDate, persistJournal]);
   const entryFor = (habitId: string) => entries.find((entry) => entry.habitId === habitId);
   const summary = useMemo(
     () =>
@@ -379,6 +398,17 @@ export default function App() {
         : emptyInput,
     );
     setError("");
+  }
+  function saveUserName(event: React.FormEvent) {
+    event.preventDefault();
+    const name = nameDraft.trim();
+    if (!name) return;
+    try {
+      window.localStorage.setItem(USER_NAME_STORAGE_KEY, name);
+    } catch {
+      // Keep the name for this session even if browser storage is unavailable.
+    }
+    setWelcome({ name, stage: "greeting" });
   }
   function afterModalExit(action: () => void) {
     const finish = () => {
@@ -556,12 +586,17 @@ export default function App() {
     await write;
     if (quickJournalWrite.current === write) quickJournalWrite.current = null;
   }
-  /** Save a dirty journal draft before the selected date changes; false if saving failed. */
+  /** Save a dirty journal draft before its page or selected date changes. */
   async function flushJournalForDateChange(): Promise<boolean> {
     if (journalDirty && journalLoadedDate === date) {
       return persistJournal(journalContent, date);
     }
     return true;
+  }
+  async function changePage(nextPage: Page) {
+    if (nextPage === page) return;
+    if ((page === "today" || page === "journal") && !(await flushJournalForDateChange())) return;
+    setPage(nextPage);
   }
   async function changeDateBy(days: number) {
     if (!(await flushJournalForDateChange())) return;
@@ -583,8 +618,54 @@ export default function App() {
     day: "numeric",
     year: "numeric",
   }).format(selectedDate);
+  if (welcome.stage !== "main") {
+    const greeting = welcome.stage === "greeting";
+    return (
+      <main className={`welcome-screen ${greeting ? "is-greeting" : "is-name"}`} data-theme={theme}>
+        {greeting ? (
+          <span className="welcome-wave" aria-hidden="true">
+            👋
+          </span>
+        ) : (
+          <span className="welcome-orb" aria-hidden="true" />
+        )}
+        {greeting ? (
+          <section className="welcome-card welcome-greeting-card" role="status" aria-live="polite">
+            <p className="eyebrow">DAYMARK</p>
+            <h1>
+              Hey there, <span>{welcome.name}</span>!
+            </h1>
+            <p>Good to see you. Let’s make today count.</p>
+          </section>
+        ) : (
+          <form className="welcome-card welcome-name-card" onSubmit={saveUserName}>
+            <p className="eyebrow">WELCOME TO DAYMARK</p>
+            <h1>Let’s make this yours.</h1>
+            <p>What should we call you?</p>
+            <label htmlFor="welcome-name">Your name</label>
+            <input
+              autoComplete="given-name"
+              autoFocus
+              id="welcome-name"
+              maxLength={40}
+              required
+              value={nameDraft}
+              onChange={(event) => setNameDraft(event.target.value)}
+              placeholder="Enter your name"
+            />
+            <button className="primary-button" type="submit">
+              Continue
+            </button>
+          </form>
+        )}
+      </main>
+    );
+  }
   return (
-    <div className={`app ${sidebarCollapsed ? "sidebar-collapsed" : ""}`} data-theme={theme}>
+    <div
+      className={`app app-entering ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
+      data-theme={theme}
+    >
       <aside className="rail" aria-label="Main navigation">
         <div className="brand-mark" aria-hidden="true">
           D
@@ -611,7 +692,7 @@ export default function App() {
             <button
               key={key}
               className={`nav-button ${page === key ? "active" : ""}`}
-              onClick={() => setPage(key)}
+              onClick={() => void changePage(key)}
               aria-current={page === key ? "page" : undefined}
               aria-label={label}
             >
@@ -822,7 +903,11 @@ export default function App() {
                   <button
                     className="primary-button"
                     onClick={() => void persistJournal(journalContent, date)}
-                    disabled={journalClosePending || (!journalDirty && !journalEntry)}
+                    disabled={
+                      journalClosePending ||
+                      journalStatus === "saving" ||
+                      (!journalDirty && !journalEntry)
+                    }
                   >
                     {journalStatus === "saving" ? "Saving…" : "Save"}
                   </button>
@@ -830,17 +915,12 @@ export default function App() {
                 <textarea
                   className="journal-editor"
                   maxLength={200_000}
-                  aria-label="Daily journal Markdown text"
-                  disabled={
-                    journalClosePending || journalLoadedDate !== date || journalStatus === "saving"
-                  }
+                  aria-label="Daily journal entry"
+                  disabled={journalClosePending || journalLoadedDate !== date}
                   value={journalContent}
                   onChange={(event) => changeJournalContent(event.target.value)}
-                  placeholder="Write a few thoughts about your day… Markdown is welcome."
+                  placeholder="What would you like to remember about today?"
                 />
-                <p className="journal-hint">
-                  Plain text with Markdown support. Your writing stays on this computer.
-                </p>
               </section>
             )}
             {page === "today" && (
