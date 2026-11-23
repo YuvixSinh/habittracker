@@ -410,6 +410,10 @@ export default function App() {
     }
     setWelcome({ name, stage: "greeting" });
   }
+  function changeUserName() {
+    setNameDraft(welcome.name);
+    setWelcome({ name: welcome.name, stage: "name" });
+  }
   function afterModalExit(action: () => void) {
     const finish = () => {
       modalCloseTimer.current = null;
@@ -623,9 +627,18 @@ export default function App() {
     return (
       <main className={`welcome-screen ${greeting ? "is-greeting" : "is-name"}`} data-theme={theme}>
         {greeting && (
-          <span className="welcome-wave" aria-hidden="true">
-            👋
-          </span>
+          <svg className="welcome-wave" viewBox="0 0 420 560" aria-hidden="true">
+            <g transform="scale(0.82 1.15)">
+              <path
+                className="welcome-hand-shape"
+                d="M140 470 C131 445 122 420 114 396 L47 237 C38 216 49 193 69 185 C89 177 110 189 117 209 L148 286 L136 99 C134 74 151 54 176 54 C199 54 215 72 217 95 L225 261 L229 47 C230 22 250 3 274 6 C298 8 313 28 311 51 L300 259 L322 83 C325 59 346 45 370 50 C393 55 407 76 404 100 L378 279 L402 159 C407 136 429 123 451 130 C474 137 487 160 480 182 L437 326 C428 357 412 384 390 405 C370 426 347 442 323 454 L322 470 Z"
+              />
+              <path
+                className="welcome-hand-detail"
+                d="M217 101 L224 255 M311 61 L300 257 M404 108 L378 278 M155 304 C199 280 253 282 294 305 M157 352 C204 329 263 333 321 357"
+              />
+            </g>
+          </svg>
         )}
         {greeting ? (
           <section className="welcome-card welcome-greeting-card" role="status" aria-live="polite">
@@ -717,9 +730,20 @@ export default function App() {
       </aside>
       <main className="main-content" data-page={page} key={page}>
         {page === "dashboard" && (
-          <p className="dashboard-greeting">
-            Hi, <span>{welcome.name}</span>!
-          </p>
+          <div className="dashboard-greeting">
+            <p>
+              Hi, {" "}
+              <button
+                className="dashboard-name-button"
+                type="button"
+                onClick={changeUserName}
+              >
+                {welcome.name}
+              </button>
+              !
+            </p>
+            <small>Small steps add up.</small>
+          </div>
         )}
         {page !== "dashboard" && (
           <header className="topbar">
