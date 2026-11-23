@@ -1119,6 +1119,7 @@ footer {
   position: relative;
   isolation: isolate;
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   min-height: 100dvh;
   place-items: center;
   overflow: hidden;
@@ -1129,49 +1130,38 @@ footer {
 .welcome-screen::before {
   position: absolute;
   z-index: -1;
-  top: -24%;
-  right: -14%;
-  width: clamp(320px, 56vw, 720px);
-  aspect-ratio: 1;
-  border: 1px solid color-mix(in srgb, var(--accent) 10%, transparent);
+  top: 8%;
+  right: 1%;
+  width: 48vw;
+  height: 84vh;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 3%, transparent);
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%);
   content: "";
-  animation: setup-background-drift 17s ease-in-out infinite alternate;
   pointer-events: none;
 }
 .welcome-screen::after {
   position: absolute;
   z-index: -1;
   inset: 0;
-  background: radial-gradient(ellipse at 50% 56%, transparent 15%, var(--canvas) 82%);
+  background: linear-gradient(110deg, transparent 42%, color-mix(in srgb, var(--accent) 2%, transparent));
   content: "";
   pointer-events: none;
 }
-.welcome-orb {
-  position: absolute;
-  bottom: -16%;
-  left: -8%;
-  width: clamp(220px, 32vw, 420px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  filter: blur(72px);
-  opacity: 0.32;
-  animation: setup-background-drift 14s ease-in-out infinite alternate-reverse;
-  pointer-events: none;
+.welcome-screen.is-name,
+.welcome-screen.is-greeting {
+  padding-left: clamp(36px, 10vw, 150px);
+  padding-right: clamp(28px, 7vw, 100px);
 }
 .welcome-card {
   position: relative;
   z-index: 1;
-  width: min(100%, 540px);
-  padding: clamp(26px, 5vw, 44px);
-  border: 1px solid color-mix(in srgb, var(--border) 86%, var(--accent));
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--surface) 91%, transparent);
-  box-shadow: 0 22px 70px color-mix(in srgb, #000 24%, transparent);
-  backdrop-filter: blur(18px);
-  animation: welcome-card-arrive 620ms cubic-bezier(0.2, 0.72, 0.26, 1) both;
+  width: min(100%, 500px);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: welcome-card-arrive 620ms var(--motion-ease) both;
 }
 .welcome-card .eyebrow {
   margin-bottom: 12px;
@@ -1184,22 +1174,17 @@ footer {
   letter-spacing: -0.045em;
   line-height: 1.14;
 }
-.welcome-name-card > p:not(.eyebrow) {
-  margin: 12px 0 26px;
-  color: var(--ink-muted);
-  font-size: 15px;
+.welcome-name-card {
+  grid-column: 1;
+  justify-self: start;
 }
-.welcome-name-card label {
-  display: block;
-  margin-bottom: 7px;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
+.welcome-name-card .eyebrow {
+  margin-bottom: 15px;
 }
 .welcome-name-card input {
   width: 100%;
   min-height: 46px;
-  margin-bottom: 15px;
+  margin: 22px 0 14px;
   padding: 0 13px;
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -1217,10 +1202,9 @@ footer {
   padding-inline: 18px;
 }
 .welcome-greeting-card {
-  width: min(100%, 640px);
-  padding-block: clamp(34px, 8vh, 66px);
-  background: color-mix(in srgb, var(--surface) 79%, transparent);
-  text-align: center;
+  grid-column: 1;
+  justify-self: start;
+  text-align: left;
 }
 .welcome-greeting-card h1 span {
   color: var(--accent);
@@ -1233,19 +1217,34 @@ footer {
 .welcome-wave {
   position: absolute;
   z-index: 0;
-  top: 50%;
-  left: 50%;
+  top: 0;
+  right: 0;
+  display: grid;
+  width: 50%;
+  height: 100%;
+  place-items: center;
   color: var(--accent);
-  font-size: min(66vw, 76vh);
+  font-size: min(58vw, 78vh);
   line-height: 1;
-  opacity: 0.19;
-  transform-origin: 68% 80%;
+  opacity: 0.23;
+  transform-origin: 65% 82%;
   animation: welcome-hand-wave 1250ms ease-in-out infinite;
   filter: drop-shadow(0 18px 72px color-mix(in srgb, var(--accent) 32%, transparent));
   pointer-events: none;
 }
 .app-entering {
   animation: app-shell-arrive 560ms cubic-bezier(0.2, 0.72, 0.26, 1) both;
+}
+.dashboard-greeting {
+  margin: 0 0 8px;
+  color: var(--ink-muted);
+  font-size: clamp(19px, 2.5vw, 25px);
+  font-weight: 560;
+  letter-spacing: -0.035em;
+  animation: welcome-card-arrive 500ms var(--motion-ease) both;
+}
+.dashboard-greeting span {
+  color: var(--ink);
 }
 @keyframes welcome-card-arrive {
   from {
@@ -1260,10 +1259,10 @@ footer {
 @keyframes welcome-hand-wave {
   0%,
   100% {
-    transform: translate(-50%, -50%) rotate(-12deg);
+    transform: rotate(-12deg);
   }
   50% {
-    transform: translate(-50%, -50%) rotate(13deg);
+    transform: rotate(13deg);
   }
 }
 @keyframes app-shell-arrive {
@@ -1278,11 +1277,31 @@ footer {
 }
 @media (prefers-reduced-motion: reduce) {
   .welcome-screen::before,
-  .welcome-orb,
   .welcome-card,
   .welcome-wave,
   .app-entering {
     animation: none;
+  }
+}
+@media (max-width: 680px) {
+  .welcome-screen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .welcome-screen.is-name,
+  .welcome-screen.is-greeting {
+    padding-inline: 28px;
+  }
+  .welcome-name-card {
+    width: min(100%, 480px);
+  }
+  .welcome-greeting-card {
+    width: 62%;
+    max-width: 320px;
+  }
+  .welcome-wave {
+    width: 52%;
+    font-size: min(68vw, 70vh);
+    opacity: 0.18;
   }
 }
 

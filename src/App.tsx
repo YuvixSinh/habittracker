@@ -622,36 +622,33 @@ export default function App() {
     const greeting = welcome.stage === "greeting";
     return (
       <main className={`welcome-screen ${greeting ? "is-greeting" : "is-name"}`} data-theme={theme}>
-        {greeting ? (
+        {greeting && (
           <span className="welcome-wave" aria-hidden="true">
             👋
           </span>
-        ) : (
-          <span className="welcome-orb" aria-hidden="true" />
         )}
         {greeting ? (
           <section className="welcome-card welcome-greeting-card" role="status" aria-live="polite">
             <p className="eyebrow">DAYMARK</p>
             <h1>
-              Hey there, <span>{welcome.name}</span>!
+              Hey, <span>{welcome.name}</span>!
             </h1>
-            <p>Good to see you. Let’s make today count.</p>
+            <p>Good to see you.</p>
           </section>
         ) : (
           <form className="welcome-card welcome-name-card" onSubmit={saveUserName}>
-            <p className="eyebrow">WELCOME TO DAYMARK</p>
-            <h1>Let’s make this yours.</h1>
-            <p>What should we call you?</p>
-            <label htmlFor="welcome-name">Your name</label>
+            <p className="eyebrow">DAYMARK</p>
+            <h1>What’s your name?</h1>
             <input
               autoComplete="given-name"
               autoFocus
               id="welcome-name"
+              aria-label="Your name"
               maxLength={40}
               required
               value={nameDraft}
               onChange={(event) => setNameDraft(event.target.value)}
-              placeholder="Enter your name"
+              placeholder="Your name"
             />
             <button className="primary-button" type="submit">
               Continue
@@ -719,6 +716,11 @@ export default function App() {
         </div>
       </aside>
       <main className="main-content" data-page={page} key={page}>
+        {page === "dashboard" && (
+          <p className="dashboard-greeting">
+            Hi, <span>{welcome.name}</span>!
+          </p>
+        )}
         {page !== "dashboard" && (
           <header className="topbar">
             <div>
