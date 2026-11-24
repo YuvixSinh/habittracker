@@ -628,20 +628,9 @@ export default function App() {
       <main className={`welcome-screen ${greeting ? "is-greeting" : "is-name"}`} data-theme={theme}>
         {greeting && (
           <>
-            <svg className="welcome-wave" viewBox="0 0 600 620" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
-              <defs>
-                <linearGradient id="welcome-hand-fill" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0" stopColor="#e4ca7a" />
-                  <stop offset="1" stopColor="#c9a457" />
-                </linearGradient>
-              </defs>
-              <g className="welcome-hand-art">
-                <path
-                  className="welcome-hand-shape"
-                  d="M520 430 C480 420 420 410 365 405 C340 380 315 350 280 340 C260 330 245 315 230 300 L42 191 C27 180 27 157 42 144 C57 131 77 135 92 148 L225 237 C235 245 245 254 255 263 L79 115 C65 102 68 82 82 70 C96 58 115 63 128 75 L263 205 C273 214 282 223 291 231 L143 82 C131 68 135 49 150 38 C165 27 184 32 196 45 L305 185 C314 195 324 205 334 214 L232 100 C221 85 224 65 240 54 C255 43 275 49 286 65 L375 173 C390 190 407 207 423 220 C441 232 458 228 472 212 L519 163 C534 148 556 148 569 163 C582 178 578 197 564 212 L525 255 C501 279 485 300 460 315 C480 340 500 385 520 430 Z"
-                />
-              </g>
-            </svg>
+            <span className="welcome-wave" aria-hidden="true">
+              <span className="welcome-hand-art">👋</span>
+            </span>
           </>
         )}
         {greeting ? (
