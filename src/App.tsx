@@ -629,7 +629,9 @@ export default function App() {
         {greeting && (
           <>
             <span className="welcome-wave" aria-hidden="true">
-              <span className="welcome-hand-art">👋</span>
+              <span className="welcome-hand-art">
+                <span className="welcome-hand-glyph">🖐️</span>
+              </span>
             </span>
           </>
         )}
