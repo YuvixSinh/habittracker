@@ -1,0 +1,198 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: () => false }));
+
+import App from "../App";
+
+const today = new Date().toISOString().slice(0, 10);
+
+function makeHabit(input: Record<string, unknown>, id = "habit-1") {
+  return {
+    id,
+    name: String(input.name ?? "Habit"),
+    target: (input.target as number | null) ?? null,
+    unit: (input.unit as string | null) ?? null,
+    color: String(input.color ?? "#89A9CC"),
+    startsOn: String(input.startsOn ?? today),
+    endsOn: (input.endsOn as string | null) ?? null,
+    archivedAt: null,
+    createdAt: "2026-11-18T10:00:00Z",
+    updatedAt: "2026-11-18T10:00:00Z",
+  };
+}
+
+function installMockBridge() {
+  const state = {
+    habits: [] as ReturnType<typeof makeHabit>[],
+    moods: [] as Array<Record<string, unknown>>,
+    todos: [] as Array<Record<string, unknown>>,
+    captures: [] as Array<Record<string, unknown>>,
+    journal: null as { id: string; date: string; content: string } | null,
+  };
+  invokeMock.mockImplementation(async (command: string, args?: Record<string, any>) => {
+    switch (command) {
+      case "habit_archive_expired":
+      case "habit_entries_list":
+        return command === "habit_entries_list" ? [] : undefined;
+      case "habit_list":
+        return state.habits;
+      case "habit_create": {
+        const habit = makeHabit(args?.input ?? {}, `habit-${state.habits.length + 1}`);
+        state.habits.push(habit);
+        return habit;
+      }
+      case "habit_restore": {
+        const habit = state.habits.find((item) => item.id === args?.id);
+        if (habit) habit.archivedAt = null;
+        return habit;
+      }
+      case "mood_entries_list":
+      case "mood_entries_list_range":
+        return state.moods;
+      case "mood_entry_upsert": {
+        const input = args?.input ?? {};
+        const entry = { id: "mood-1", createdAt: "now", updatedAt: "now", ...input };
+        state.moods = state.moods.filter((item) => !(item.date === input.date && item.hour === input.hour));
+        state.moods.push(entry);
+        return entry;
+      }
+      case "mood_entry_delete":
+        state.moods = state.moods.filter((item) => !(item.date === args?.date && item.hour === args?.hour));
+        return undefined;
+      case "journal_entry_get":
+        return state.journal;
+      case "daily_captures_list":
+        return state.captures.filter((item) => item.date === args?.date);
+      case "daily_capture_create": {
+        const input = args?.input ?? {};
+        const capture = { id: `capture-${state.captures.length + 1}`, completed: false, createdAt: "now", updatedAt: "now", ...input };
+        state.captures.push(capture);
+        return capture;
+      }
+      case "daily_capture_update": {
+        const capture = state.captures.find((item) => item.id === args?.input?.id);
+        if (capture) Object.assign(capture, args?.input);
+        return capture;
+      }
+      case "daily_capture_delete":
+        state.captures = state.captures.filter((item) => item.id !== args?.id);
+        return undefined;
+      case "todo_items_list":
+        return state.todos.filter((item) => item.date === args?.date);
+      case "todo_item_create": {
+        const input = args?.input ?? {};
+        const item = { id: `todo-${state.todos.length + 1}`, completed: false, createdAt: "now", updatedAt: "now", ...input };
+        state.todos.push(item);
+        return item;
+      }
+      case "todo_item_update": {
+        const item = state.todos.find((entry) => entry.id === args?.input?.id);
+        if (item) Object.assign(item, args?.input);
+        return item;
+      }
+      case "todo_item_delete":
+        state.todos = state.todos.filter((item) => item.id !== args?.id);
+        return undefined;
+      default:
+        return undefined;
+    }
+  });
+  return state;
+}
+
+async function renderReadyApp() {
+  vi.useFakeTimers();
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), { target: { value: "Yuvraj" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  act(() => vi.advanceTimersByTime(4500));
+  await act(async () => {});
+}
+
+beforeEach(() => {
+  installMockBridge();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+
+describe("new rendered Daymark flows", () => {
+  it("switches the habit type control and expands numeric fields", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Add your first habit" }));
+    const checkOff = screen.getAllByRole("button").find((button) => button.textContent?.includes("Check off"));
+    expect(checkOff).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "# Count toward a target" }));
+    expect(screen.getByLabelText("Target")).toBeTruthy();
+    expect(screen.getByPlaceholderText("glasses, pages…")).toBeTruthy();
+    fireEvent.click(checkOff!);
+    expect(screen.queryByLabelText("Target")).toBeNull();
+  });
+
+  it("adds a task, completes it, and removes it", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Day detail" }));
+    const input = screen.getByRole("textbox", { name: "Add a task" });
+    fireEvent.change(input, { target: { value: "Send the note" } });
+    fireEvent.click(within(input.closest("form")!).getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    expect(screen.getByText("Send the note")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Mark Send the note complete" }));
+    await act(async () => {});
+    expect(screen.getByRole("checkbox", { name: "Mark Send the note open" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Send the note" }));
+    await act(async () => {});
+    expect(screen.queryByText("Send the note")).toBeNull();
+  });
+
+  it("shows the timed mood dialog, activity choices, and the equal-score marker", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Day detail" }));
+    fireEvent.click(screen.getByRole("button", { name: "09:00, not logged" }));
+    expect(screen.getByRole("heading", { name: "09:00 check-in" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Mood score" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /7.*Bright/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "Focused work" }));
+    const energy = screen.getByRole("radiogroup", { name: "Energy score" });
+    fireEvent.click(within(energy).getByRole("radio", { name: /7.*Active/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save check-in" }));
+    await act(async () => {});
+    expect(document.querySelector(".mood-point-overlap")).toBeTruthy();
+  });
+
+  it("keeps separate thought, moment, and reminder captures and completes a reminder", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Journal" }));
+    const composer = screen.getByRole("textbox", { name: "Add a thought" });
+    fireEvent.change(composer, { target: { value: "A thought" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Moment" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Add a moment" }), { target: { value: "A moment" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Reminder" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Add a reminder" }), { target: { value: "A reminder" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    expect(screen.getByText("A thought")).toBeTruthy();
+    expect(screen.getByText("A moment")).toBeTruthy();
+    const reminder = screen.getByRole("checkbox", { name: "Complete A reminder" });
+    fireEvent.click(reminder);
+    await act(async () => {});
+    expect((screen.getByRole("checkbox", { name: "Complete A reminder" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("uses the journal prompt to fill the draft without saving it", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Journal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use prompt" }));
+    expect((screen.getByRole("textbox", { name: "Daily journal entry" }) as HTMLTextAreaElement).value).toContain("What felt worth keeping from today?");
+    expect(invokeMock.mock.calls.some(([command]) => command === "journal_entry_upsert")).toBe(false);
+  });
+});
