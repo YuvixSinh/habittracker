@@ -19,6 +19,8 @@ export const habitsApi = {
   update: (id: string, input: HabitInput) =>
     invoke<Habit>("habit_update", { input: { id, ...validateInput(input) } }),
   remove: (id: string) => invoke<void>("habit_delete", { id }),
+  restore: (id: string) => invoke<Habit>("habit_restore", { id }),
+  archiveExpired: (today: string) => invoke<void>("habit_archive_expired", { today }),
   entries: (startDate: string, endDate: string) =>
     invoke<HabitEntry[]>("habit_entries_list", { startDate, endDate }),
   saveToday: (habitId: string, date: string, completed: boolean, value: number | null) => {

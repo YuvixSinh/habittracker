@@ -6,6 +6,9 @@ export type Habit = {
   color: string;
   createdAt: string;
   updatedAt: string;
+  startsOn: string;
+  endsOn: string | null;
+  archivedAt: string | null;
 };
 export type HabitEntry = {
   id: string;
@@ -20,6 +23,8 @@ export type HabitInput = {
   target: number | null;
   unit: string | null;
   color: string;
+  startsOn?: string;
+  endsOn?: string | null;
 };
 export type MoodEntry = {
   id: string;
@@ -28,6 +33,7 @@ export type MoodEntry = {
   mood: number;
   energy: number;
   note: string | null;
+  activity: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -35,6 +41,25 @@ export type JournalEntry = {
   id: string;
   date: string;
   content: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TodoItem = {
+  id: string;
+  date: string;
+  title: string;
+  completed: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DailyCapture = {
+  id: string;
+  date: string;
+  kind: "thought" | "moment" | "reminder";
+  content: string;
+  completed: boolean;
   createdAt: string;
   updatedAt: string;
 };

@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { errorMessage } from "./api/backup";
 import { habitsApi } from "./api/habits";
 import { journalApi, validateJournalContent } from "./api/journal";
+import { capturesApi } from "./api/captures";
 import { type MoodInput, moodApi } from "./api/mood";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
@@ -29,14 +30,14 @@ import {
 } from "./domain/dates";
 import { completionSummary, isHabitComplete, numericHabitProgress } from "./domain/habitCompletion";
 import {
-  appendJournalLine,
   flushJournalBeforeClose,
   journalWordCount,
   shouldPersistJournalContent,
 } from "./domain/journal";
 import { getMonthDates } from "./domain/monthlyDashboard";
 import { moodAverages } from "./domain/mood";
-import type { Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry } from "./types/models";
+import { todosApi } from "./api/todos";
+import type { DailyCapture, Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry, TodoItem } from "./types/models";
 
 type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
 type Theme = "dark" | "light" | "system";
@@ -95,7 +96,35 @@ function useToday(): Date {
   }, [todayKey]);
   return today;
 }
-const emptyInput: HabitInput = { name: "", target: null, unit: null, color: "#89A9CC" };
+const emptyInput: HabitInput = { name: "", target: null, unit: null, color: "#89A9CC", startsOn: formatLocalDate(new Date()), endsOn: null };
+function habitIsActiveOnDate(habit: Habit, date: string): boolean {
+  return !habit.archivedAt && date >= habit.startsOn && (!habit.endsOn || date <= habit.endsOn);
+}
+const MOOD_SCORE_OPTIONS = [
+  [1, "😣", "Rough"],
+  [2, "😕", "Low"],
+  [3, "😟", "Uneasy"],
+  [4, "😐", "Flat"],
+  [5, "🙂", "Okay"],
+  [6, "😊", "Good"],
+  [7, "😄", "Bright"],
+  [8, "😁", "Great"],
+  [9, "🤩", "Brilliant"],
+  [10, "🌟", "Amazing"],
+] as const;
+const ENERGY_SCORE_OPTIONS = [
+  [1, "🪫", "Drained"],
+  [2, "😴", "Very low"],
+  [3, "🐢", "Low"],
+  [4, "🌥️", "Gentle"],
+  [5, "🔋", "Steady"],
+  [6, "⚡", "Good"],
+  [7, "🏃", "Active"],
+  [8, "🚀", "Energised"],
+  [9, "🔥", "Charged"],
+  [10, "✨", "Full"],
+] as const;
+const MOOD_ACTIVITIES = ["Focused work", "Moving", "Social", "Resting", "Outside", "Meal", "Other"];
 const HOURS = [
   "00",
   "01",
@@ -133,8 +162,13 @@ export default function App() {
   const [habits, setHabits] = useState<Habit[]>([]);
   const [entries, setEntries] = useState<HabitEntry[]>([]);
   const [monthEntries, setMonthEntries] = useState<HabitEntry[]>([]);
+  const [monthMoodEntries, setMonthMoodEntries] = useState<MoodEntry[]>([]);
   const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([]);
   const [homeMoodEntries, setHomeMoodEntries] = useState<MoodEntry[]>([]);
+  const [todoItems, setTodoItems] = useState<TodoItem[]>([]);
+  const [todoDraft, setTodoDraft] = useState("");
+  const [captures, setCaptures] = useState<DailyCapture[]>([]);
+  const [captureKind, setCaptureKind] = useState<DailyCapture["kind"]>("thought");
   const [moodHour, setMoodHour] = useState<number | null>(null);
   const [moodDraft, setMoodDraft] = useState<MoodInput | null>(null);
   const [quickJournalText, setQuickJournalText] = useState("");
@@ -179,7 +213,12 @@ export default function App() {
     const lastDate = monthDates[monthDates.length - 1];
     if (!lastDate) return;
     try {
-      setMonthEntries(await habitsApi.entries(firstDate, lastDate));
+      const [nextEntries, nextMoodEntries] = await Promise.all([
+        habitsApi.entries(firstDate, lastDate),
+        moodApi.listRange(firstDate, lastDate),
+      ]);
+      setMonthEntries(nextEntries);
+      setMonthMoodEntries(nextMoodEntries);
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -187,15 +226,20 @@ export default function App() {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextHabits, nextEntries, nextMoodEntries, nextJournalEntry] = await Promise.all([
+      await habitsApi.archiveExpired(todayDate);
+      const [nextHabits, nextEntries, nextMoodEntries, nextJournalEntry, nextTodoItems, nextCaptures] = await Promise.all([
         habitsApi.list(),
         habitsApi.entries(date, date),
         moodApi.list(date),
         journalApi.get(date),
+        todosApi.list(date),
+        capturesApi.list(date),
       ]);
       setHabits(nextHabits);
       setEntries(nextEntries);
       setMoodEntries(nextMoodEntries);
+      setTodoItems(nextTodoItems);
+      setCaptures(nextCaptures);
       setJournalEntry(nextJournalEntry);
       journalRevision.current += 1;
       setJournalContent(nextJournalEntry?.content ?? "");
@@ -208,11 +252,12 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [date]);
+  }, [date, todayDate]);
   // Refresh habits and the selected day's entries without touching the journal
   // draft, so habit changes never discard unsaved journal text.
   const reloadHabits = useCallback(async () => {
     try {
+      await habitsApi.archiveExpired(todayDate);
       const [nextHabits, nextEntries] = await Promise.all([
         habitsApi.list(),
         habitsApi.entries(date, date),
@@ -222,7 +267,71 @@ export default function App() {
     } catch (reason) {
       setError(errorMessage(reason));
     }
-  }, [date]);
+  }, [date, todayDate]);
+  async function reloadTodos(targetDate = date) {
+    try {
+      const next = await todosApi.list(targetDate);
+      if (targetDate === date) setTodoItems(next);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  }
+  async function addTodo(event: React.FormEvent) {
+    event.preventDefault();
+    const title = todoDraft.trim();
+    if (!title) return;
+    try {
+      await todosApi.create(date, title);
+      setTodoDraft("");
+      await reloadTodos();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  }
+  async function toggleTodo(item: TodoItem) {
+    try {
+      await todosApi.update(item.id, { completed: !item.completed });
+      await reloadTodos();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  }
+  async function removeTodo(item: TodoItem) {
+    try {
+      await todosApi.remove(item.id);
+      await reloadTodos();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  }
+  async function reloadCaptures(targetDate = date) {
+    try {
+      const next = await capturesApi.list(targetDate);
+      if (targetDate === date) setCaptures(next);
+    } catch (reason) { setError(errorMessage(reason)); }
+  }
+  async function addCapture(event: React.FormEvent) {
+    event.preventDefault();
+    const content = quickJournalText.trim();
+    if (!content || journalClosePending || quickJournalWrite.current) return;
+    setQuickJournalStatus("Saving…");
+    const write = capturesApi.create(todayDate, captureKind, content).then(async () => {
+      setQuickJournalText(""); setQuickJournalStatus("Saved locally");
+      if (date === todayDate) await reloadCaptures(todayDate);
+      return true;
+    }).catch((reason) => { setQuickJournalStatus("Couldn't save"); setError(errorMessage(reason)); return false; });
+    quickJournalWrite.current = write;
+    await write;
+    if (quickJournalWrite.current === write) quickJournalWrite.current = null;
+  }
+  async function toggleCapture(capture: DailyCapture) {
+    try { await capturesApi.update(capture.id, { completed: !capture.completed }); await reloadCaptures(); }
+    catch (reason) { setError(errorMessage(reason)); }
+  }
+  async function removeCapture(capture: DailyCapture) {
+    try { await capturesApi.remove(capture.id); await reloadCaptures(); }
+    catch (reason) { setError(errorMessage(reason)); }
+  }
   useEffect(() => {
     void reload();
   }, [reload]);
@@ -373,10 +482,13 @@ export default function App() {
     };
   }, []);
   const entryFor = (habitId: string) => entries.find((entry) => entry.habitId === habitId);
+  const activeDateHabits = useMemo(() => habits.filter((habit) => habitIsActiveOnDate(habit, date)), [habits, date]);
+  const pageHabits = page === "today" ? activeDateHabits : page === "habits" ? habits.filter((habit) => !habit.archivedAt) : habits;
+  const archivedHabits = page === "habits" ? habits.filter((habit) => Boolean(habit.archivedAt)) : [];
   const summary = useMemo(
     () =>
       completionSummary(
-        habits.map((habit) => {
+        activeDateHabits.map((habit) => {
           const entry = entries.find((item) => item.habitId === habit.id);
           return {
             target: habit.target,
@@ -385,7 +497,7 @@ export default function App() {
           };
         }),
       ),
-    [habits, entries],
+    [activeDateHabits, entries],
   );
   function openForm(habit?: Habit) {
     if (modalCloseTimer.current !== null) window.clearTimeout(modalCloseTimer.current);
@@ -394,7 +506,7 @@ export default function App() {
     setEditing(habit ?? null);
     setForm(
       habit
-        ? { name: habit.name, target: habit.target, unit: habit.unit, color: habit.color }
+        ? { name: habit.name, target: habit.target, unit: habit.unit, color: habit.color, startsOn: habit.startsOn, endsOn: habit.endsOn }
         : emptyInput,
     );
     setError("");
@@ -512,6 +624,7 @@ export default function App() {
       mood: entry?.mood ?? 5,
       energy: entry?.energy ?? 5,
       note: entry?.note ?? null,
+      activity: entry?.activity ?? null,
     });
   }
   async function saveMood(event: React.FormEvent) {
@@ -548,47 +661,6 @@ export default function App() {
     setJournalContent(content);
     setJournalDirty(true);
     setJournalStatus("unsaved");
-  }
-  async function saveQuickJournal(event: React.FormEvent) {
-    event.preventDefault();
-    const addition = quickJournalText.trim();
-    if (!addition || journalClosePending || quickJournalWrite.current) return;
-    setQuickJournalStatus("Saving…");
-    const revision = ++journalRevision.current;
-    const write = (async () => {
-      try {
-        const existingContent =
-          journalDirty && journalLoadedDate === todayDate
-            ? journalContent
-            : ((await journalApi.get(todayDate))?.content ?? "");
-        const nextContent = appendJournalLine(existingContent, addition);
-        validateJournalContent(nextContent);
-        const save = journalWriteQueue.current.then(() => journalApi.save(todayDate, nextContent));
-        journalWriteQueue.current = save.then(
-          () => undefined,
-          () => undefined,
-        );
-        const saved = await save;
-        if (date === todayDate) {
-          setJournalEntry(saved);
-          setJournalContent(saved.content);
-          journalRevision.current = revision;
-          setJournalLoadedDate(todayDate);
-          setJournalDirty(false);
-          setJournalStatus("saved");
-        }
-        setQuickJournalText("");
-        setQuickJournalStatus("Saved locally");
-        return true;
-      } catch (reason) {
-        setQuickJournalStatus("Couldn't save");
-        setError(errorMessage(reason));
-        return false;
-      }
-    })();
-    quickJournalWrite.current = write;
-    await write;
-    if (quickJournalWrite.current === write) quickJournalWrite.current = null;
   }
   /** Save a dirty journal draft before its page or selected date changes. */
   async function flushJournalForDateChange(): Promise<boolean> {
@@ -838,6 +910,7 @@ export default function App() {
                 today={today}
                 habits={habits}
                 entries={monthEntries}
+                moodEntries={monthMoodEntries}
                 onMonthChange={(next) => void goToDate(next)}
                 onToday={() => void goToDate(new Date())}
                 onAddHabit={() => openForm()}
@@ -864,7 +937,7 @@ export default function App() {
                 journalSlot={
                   <form
                     className="quick-journal"
-                    onSubmit={(event) => void saveQuickJournal(event)}
+                    onSubmit={(event) => void addCapture(event)}
                   >
                     <div>
                       <p className="eyebrow">A QUICK NOTE FOR TODAY</p>
@@ -883,6 +956,13 @@ export default function App() {
                         placeholder="Write a thought, moment, or reminder…"
                       />
                     </label>
+                    <div className="capture-kind-switch" role="group" aria-label="Capture type">
+                      {(["thought", "moment", "reminder"] as const).map((kind) => (
+                        <button key={kind} type="button" className={captureKind === kind ? "active" : ""} onClick={() => setCaptureKind(kind)}>
+                          {kind[0].toUpperCase() + kind.slice(1)}
+                        </button>
+                      ))}
+                    </div>
                     <span className="quick-journal-status" aria-live="polite">
                       {quickJournalStatus}
                     </span>
@@ -891,7 +971,7 @@ export default function App() {
                       type="submit"
                       disabled={journalClosePending || !quickJournalText.trim()}
                     >
-                      Add to journal
+                      Add capture
                     </button>
                   </form>
                 }
@@ -950,6 +1030,35 @@ export default function App() {
                 />
               </section>
             )}
+            {(page === "journal" || page === "today") && (
+              <section className="journal-capture-grid" aria-label="Daily captures">
+                <div className="panel capture-panel">
+                  <div className="section-heading">
+                    <div><span className="section-icon journal">✦</span><h2>Capture the day</h2></div>
+                    <span className="journal-meta">{captures.length} saved</span>
+                  </div>
+                  <div className="capture-kind-switch" role="group" aria-label="Capture type">
+                    {(["thought", "moment", "reminder"] as const).map((kind) => (
+                      <button key={kind} type="button" className={captureKind === kind ? "active" : ""} onClick={() => setCaptureKind(kind)}>{kind[0].toUpperCase() + kind.slice(1)}</button>
+                    ))}
+                  </div>
+                  <form className="capture-compose" onSubmit={(event) => void addCapture(event)}>
+                    <input maxLength={500} value={quickJournalText} onChange={(event) => setQuickJournalText(event.target.value)} placeholder={`Add a ${captureKind}…`} aria-label={`Add a ${captureKind}`} />
+                    <button className="secondary-button" type="submit" disabled={!quickJournalText.trim()}>Add</button>
+                  </form>
+                  <ul className="capture-list">
+                    {captures.map((capture) => (
+                      <li className={`capture-card ${capture.completed ? "completed" : ""}`} key={capture.id}>
+                        {capture.kind === "reminder" ? <input type="checkbox" checked={capture.completed} onChange={() => void toggleCapture(capture)} aria-label={`Complete ${capture.content}`} /> : <span className="capture-kind-dot" aria-hidden="true" />}
+                        <div><small>{capture.kind}</small><p>{capture.content}</p></div>
+                        <button type="button" className="todo-delete" onClick={() => void removeCapture(capture)} aria-label={`Delete ${capture.content}`}><Trash2 size={14} /></button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                {page === "journal" && <div className="panel journal-prompt-card"><p className="eyebrow">A SMALL SPARK</p><h2>What felt worth keeping from today?</h2><button type="button" className="secondary-button" onClick={() => changeJournalContent(`${journalContent}${journalContent.trim() ? "\n\n" : ""}What felt worth keeping from today?\n`)}>Use prompt</button></div>}
+              </section>
+            )}
             {page === "today" && (
               <div className="daily-progress-strip" aria-label="Daily habit progress">
                 <span>
@@ -968,6 +1077,62 @@ export default function App() {
                 <strong>{summary.percentage}%</strong>
               </div>
             )}
+            {page === "today" && (
+                <section className="panel todo-panel" aria-labelledby="todo-title">
+                  <div className="section-heading todo-heading">
+                    <div>
+                      <span className="section-icon"><ListChecks size={17} /></span>
+                      <h2 id="todo-title">
+                        {date === todayDate
+                          ? "Today’s list"
+                          : `Tasks for ${new Intl.DateTimeFormat(undefined, {
+                              month: "short",
+                              day: "numeric",
+                            }).format(selectedDate)}`}
+                      </h2>
+                    </div>
+                    <span className="todo-count">{todoItems.filter((item) => !item.completed).length} open</span>
+                  </div>
+                  <form className="todo-add-form" onSubmit={(event) => void addTodo(event)}>
+                    <input
+                      aria-label="Add a task"
+                      maxLength={160}
+                      value={todoDraft}
+                      onChange={(event) => setTodoDraft(event.target.value)}
+                      placeholder="Add a task…"
+                    />
+                    <button className="secondary-button" type="submit" disabled={!todoDraft.trim()}>
+                      Add
+                    </button>
+                  </form>
+                  {todoItems.length > 0 && (
+                    <ul className="todo-list">
+                      {todoItems.map((item) => (
+                        <li className={`todo-item ${item.completed ? "completed" : ""}`} key={item.id}>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={item.completed}
+                              onChange={() => void toggleTodo(item)}
+                              aria-label={`Mark ${item.title} ${item.completed ? "open" : "complete"}`}
+                            />
+                            <span>{item.title}</span>
+                          </label>
+                          <button
+                            type="button"
+                            className="todo-delete"
+                            onClick={() => void removeTodo(item)}
+                            aria-label={`Delete ${item.title}`}
+                            title="Delete task"
+                          >
+                            <Trash2 size={15} aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+            )}
             {(page === "today" || page === "habits") && (
               <section className="panel habit-panel">
                 <div className="section-heading">
@@ -983,13 +1148,13 @@ export default function App() {
                 </div>
                 {loading ? (
                   <p className="empty-copy">Loading your local habits…</p>
-                ) : habits.length === 0 ? (
+                ) : pageHabits.length === 0 ? (
                   <p className="empty-copy">
                     No habits yet. Add one small thing you want to do today.
                   </p>
                 ) : (
                   <div className="habit-list">
-                    {habits.map((habit) => {
+                    {pageHabits.map((habit) => {
                       const entry = entryFor(habit.id);
                       const done = isHabitComplete({
                         target: habit.target,
@@ -1100,6 +1265,20 @@ export default function App() {
                     })}
                   </div>
                 )}
+                {page === "habits" && archivedHabits.length > 0 && (
+                  <details className="archived-habits">
+                    <summary>Archived habits ({archivedHabits.length})</summary>
+                    <div className="habit-list">
+                      {archivedHabits.map((habit) => (
+                        <article className="habit-row archived" key={habit.id}>
+                          <span className="habit-color" style={{ background: habit.color }} />
+                          <div className="habit-info"><strong>{habit.name}</strong><span>Archived {habit.archivedAt}</span></div>
+                          <button className="secondary-button" onClick={async () => { try { await habitsApi.restore(habit.id); await reloadHabits(); await reloadMonth(); } catch (reason) { setError(errorMessage(reason)); } }}>Restore</button>
+                        </article>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </section>
             )}
             {page === "today" && (
@@ -1143,20 +1322,11 @@ export default function App() {
                   />
                 </label>
                 <label>
-                  Type
-                  <select
-                    value={form.target === null ? "checkbox" : "numeric"}
-                    onChange={(event) =>
-                      setForm({
-                        ...form,
-                        target: event.target.value === "checkbox" ? null : 1,
-                        unit: event.target.value === "checkbox" ? null : form.unit,
-                      })
-                    }
-                  >
-                    <option value="checkbox">Checkbox</option>
-                    <option value="numeric">Number with target</option>
-                  </select>
+                  How do you want to track it?
+                  <span className="habit-type-switch" role="group" aria-label="Habit tracking type">
+                    <button type="button" className={form.target === null ? "active" : ""} onClick={() => setForm({ ...form, target: null, unit: null })}>✓ Check off</button>
+                    <button type="button" className={form.target !== null ? "active" : ""} onClick={() => setForm({ ...form, target: form.target ?? 1 })}># Count toward a target</button>
+                  </span>
                 </label>
                 {form.target !== null && (
                   <>
@@ -1184,6 +1354,29 @@ export default function App() {
                     </label>
                   </>
                 )}
+                <label>
+                  Tracking period
+                  <select
+                    value={form.endsOn ? "custom" : "ongoing"}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value === "ongoing") setForm({ ...form, endsOn: null });
+                      else if (value === "7" || value === "30" || value === "90") {
+                        const start = parseLocalDate(form.startsOn ?? date) ?? selectedDate;
+                        const end = new Date(start); end.setDate(end.getDate() + Number(value) - 1);
+                        setForm({ ...form, endsOn: formatLocalDate(end) });
+                      } else setForm({ ...form, endsOn: form.endsOn ?? date });
+                    }}
+                  >
+                    <option value="ongoing">Keep going</option>
+                    <option value="7">7 days</option>
+                    <option value="30">30 days</option>
+                    <option value="90">90 days</option>
+                    <option value="custom">Choose an end date</option>
+                  </select>
+                  {form.endsOn && <input type="date" value={form.endsOn} min={form.startsOn ?? date} onChange={(event) => setForm({ ...form, endsOn: event.target.value || null })} />}
+                  <small className="form-helper">{form.endsOn ? `Tracks through ${new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric" }).format(new Date(`${form.endsOn}T12:00:00`))}.` : "No end date — this habit stays active until you archive it."}</small>
+                </label>
                 <label>
                   Color
                   <input
@@ -1253,24 +1446,58 @@ export default function App() {
             >
               <form className="mood-form panel" onSubmit={(event) => void saveMood(event)}>
                 <h2>{String(moodHour).padStart(2, "0")}:00 check-in</h2>
+                <p className="mood-form-helper">Choose how you felt at this specific time.</p>
                 {(["mood", "energy"] as const).map((key) => (
                   <fieldset key={key}>
                     <legend>
                       {key === "mood" ? "Mood" : "Energy"}: {moodDraft[key]}/10
                     </legend>
-                    <input
+                    <div
+                      className="mood-score-grid"
+                      role="radiogroup"
                       aria-label={key === "mood" ? "Mood score" : "Energy score"}
-                      type="range"
-                      min="1"
-                      max="10"
-                      step="1"
-                      value={moodDraft[key]}
-                      onChange={(event) =>
-                        setMoodDraft({ ...moodDraft, [key]: Number(event.target.value) })
-                      }
-                    />
+                    >
+                      {(key === "mood" ? MOOD_SCORE_OPTIONS : ENERGY_SCORE_OPTIONS).map(
+                        ([score, emoji, label]) => (
+                          <button
+                            key={score}
+                            type="button"
+                            className={`mood-score-chip ${moodDraft[key] === score ? "selected" : ""}`}
+                            role="radio"
+                            aria-checked={moodDraft[key] === score}
+                            onClick={() => setMoodDraft({ ...moodDraft, [key]: score })}
+                          >
+                            <span aria-hidden="true">{emoji}</span>
+                            <strong>{score}</strong>
+                            <small>{label}</small>
+                          </button>
+                        ),
+                      )}
+                    </div>
                   </fieldset>
                 ))}
+                <fieldset className="mood-activity-fieldset">
+                  <legend>What were you doing?</legend>
+                  <div className="mood-activity-chips" role="radiogroup" aria-label="Activity">
+                    {MOOD_ACTIVITIES.map((activity) => (
+                      <button
+                        type="button"
+                        key={activity}
+                        className={`mood-activity-chip ${moodDraft.activity === activity ? "selected" : ""}`}
+                        role="radio"
+                        aria-checked={moodDraft.activity === activity}
+                        onClick={() =>
+                          setMoodDraft({
+                            ...moodDraft,
+                            activity: moodDraft.activity === activity ? null : activity,
+                          })
+                        }
+                      >
+                        {activity}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
                 <label>
                   Note (optional)
                   <textarea
@@ -1338,6 +1565,7 @@ function MoodHoursCard({
                 ? "No check-ins yet"
                 : `Mood ${averages.mood.toFixed(1)} / 10 · Energy ${averages.energy?.toFixed(1)} / 10`}
             </p>
+            <p className="mood-time-helper">Each check-in is tied to a specific hour.</p>
           </div>
         </div>
         <div className="mood-card-meta">
@@ -1346,7 +1574,7 @@ function MoodHoursCard({
         </div>
       </div>
       {!home && <MoodTrendChart entries={entries} date={date} />}
-      <div className="mood-hours" aria-label={`Hourly mood and energy logs for ${date}`}>
+      <div className="mood-hours" aria-label={`Mood and energy check-in times for ${date}`}>
         {HOURS.map((hourLabel) => {
           const hour = Number(hourLabel);
           const entry = entries.find((item) => item.hour === hour);
@@ -1357,7 +1585,7 @@ function MoodHoursCard({
               aria-label={`${String(hour).padStart(2, "0")}:00${entry ? `, mood ${entry.mood}, energy ${entry.energy}` : ", not logged"}`}
               onClick={() => onSelectHour(hour)}
             >
-              <span>{String(hour).padStart(2, "0")}</span>
+              <span>{String(hour).padStart(2, "0")}:00</span>
               <i style={entry ? { opacity: 0.35 + entry.mood * 0.065 } : undefined} />
             </button>
           );
@@ -1431,18 +1659,41 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
         )}
         {ordered.map((entry) => (
           <g key={`${date}:${entry.hour}`}>
-            <circle
-              cx={xFor(entry.hour)}
-              cy={yFor(entry.mood)}
-              r="4"
-              className="mood-point mood-point-mood"
-            />
-            <circle
-              cx={xFor(entry.hour)}
-              cy={yFor(entry.energy)}
-              r="4"
-              className="mood-point mood-point-energy"
-            />
+            {entry.mood === entry.energy ? (
+              <g className="mood-point-overlap">
+                <circle
+                  cx={xFor(entry.hour)}
+                  cy={yFor(entry.mood)}
+                  r="6"
+                  className="mood-point mood-point-overlap-ring"
+                />
+                <rect
+                  x={xFor(entry.hour) - 3}
+                  y={yFor(entry.mood) - 3}
+                  width="6"
+                  height="6"
+                  rx="1"
+                  transform={`rotate(45 ${xFor(entry.hour)} ${yFor(entry.mood)})`}
+                  className="mood-point-overlap-core"
+                />
+                <title>{`Mood and energy: ${entry.mood}/10 at ${String(entry.hour).padStart(2, "0")}:00`}</title>
+              </g>
+            ) : (
+              <>
+                <circle
+                  cx={xFor(entry.hour)}
+                  cy={yFor(entry.mood)}
+                  r="4"
+                  className="mood-point mood-point-mood"
+                />
+                <circle
+                  cx={xFor(entry.hour)}
+                  cy={yFor(entry.energy)}
+                  r="4"
+                  className="mood-point mood-point-energy"
+                />
+              </>
+            )}
           </g>
         ))}
       </svg>

@@ -44,3 +44,19 @@ describe("errorMessage", () => {
     expect(errorMessage("plain")).toBe("plain");
   });
 });
+
+describe("date-bound API validation", () => {
+  it("rejects invalid or empty todo titles before invoking Tauri", async () => {
+    const { todosApi } = await import("../api/todos");
+    expect(() => todosApi.list("2026-2-30")).toThrow();
+    expect(() => todosApi.create("2026-11-18", "   ")).toThrow();
+    expect(() => todosApi.create("2026-11-18", "x".repeat(161))).toThrow();
+  });
+
+  it("rejects invalid or empty daily captures before invoking Tauri", async () => {
+    const { capturesApi } = await import("../api/captures");
+    expect(() => capturesApi.list("2026-2-30")).toThrow();
+    expect(() => capturesApi.create("2026-11-18", "thought", "   ")).toThrow();
+    expect(() => capturesApi.create("2026-11-18", "moment", "x".repeat(501))).toThrow();
+  });
+});

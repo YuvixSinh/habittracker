@@ -59,6 +59,18 @@ describe("mood averages and validation", () => {
     expect(() => validateMoodInput({ ...base, mood: 0 })).toThrow();
     expect(() => validateMoodInput({ ...base, energy: 11 })).toThrow();
   });
+  it("normalizes an optional mood activity and validates its length", () => {
+    const input = validateMoodInput({
+      date: "2026-11-18",
+      hour: 9,
+      mood: 7,
+      energy: 6,
+      note: "  calm  ",
+      activity: "  Outside  ",
+    });
+    expect(input).toMatchObject({ note: "calm", activity: "Outside" });
+    expect(() => validateMoodInput({ ...input, activity: "x".repeat(41) })).toThrow();
+  });
   it("uses local date and hour at midnight boundaries", () => {
     expect(localDateAndHour(new Date(2026, 10, 18, 23, 59))).toEqual({
       date: "2026-11-18",

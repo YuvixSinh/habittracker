@@ -7,6 +7,7 @@ export type MoodInput = {
   mood: number;
   energy: number;
   note: string | null;
+  activity?: string | null;
 };
 export function validateMoodDate(date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Date must use YYYY-MM-DD format.");
@@ -29,12 +30,19 @@ export function validateMoodInput(input: MoodInput): MoodInput {
       throw new Error("Mood and energy must be whole numbers from 1 to 10.");
   if (input.note !== null && input.note.length > 500)
     throw new Error("Note must be 500 characters or fewer.");
-  return { ...input, note: input.note?.trim() || null };
+  if (input.activity != null && input.activity.length > 40)
+    throw new Error("Activity must be 40 characters or fewer.");
+  return { ...input, note: input.note?.trim() || null, activity: input.activity?.trim() || null };
 }
 
 export const moodApi = {
   list: (date: string) =>
     invoke<MoodEntry[]>("mood_entries_list", { date: validateMoodDate(date) }),
+  listRange: (startDate: string, endDate: string) =>
+    invoke<MoodEntry[]>("mood_entries_list_range", {
+      startDate: validateMoodDate(startDate),
+      endDate: validateMoodDate(endDate),
+    }),
   save: (input: MoodInput) =>
     invoke<MoodEntry>("mood_entry_upsert", { input: validateMoodInput(input) }),
   remove: (date: string, hour: number) =>

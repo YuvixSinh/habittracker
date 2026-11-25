@@ -6,7 +6,14 @@ export type MonthHabit = {
   target: number | null;
   unit: string | null;
   color: string;
+  startsOn?: string;
+  endsOn?: string | null;
+  archivedAt?: string | null;
 };
+
+export function isHabitActiveOnDate(habit: MonthHabit, date: string): boolean {
+  return date >= (habit.startsOn ?? "0000-01-01") && (!habit.endsOn || date <= habit.endsOn);
+}
 
 export type MonthEntry = {
   habitId: string;
@@ -57,33 +64,34 @@ export function calculateDailyCompletion(
   entries: readonly MonthEntry[],
   date: string,
 ): DayCompletion {
+  const activeHabits = habits.filter((habit) => isHabitActiveOnDate(habit, date));
   const entriesByHabit = new Map(
     entries
       .filter((entry) => {
         if (entry.date !== date) return false;
-        const habit = habits.find((item) => item.id === entry.habitId);
+        const habit = activeHabits.find((item) => item.id === entry.habitId);
         return habit?.target === null || (habit !== undefined && entry.value !== null);
       })
       .map((entry) => [entry.habitId, entry]),
   );
-  const completed = habits.filter((habit) => {
+  const completed = activeHabits.filter((habit) => {
     const entry = entriesByHabit.get(habit.id);
     return entry
       ? isHabitComplete({ ...habit, completed: entry.completed, value: entry.value })
       : false;
   }).length;
-  const progress = habits.reduce((sum, habit) => {
+  const progress = activeHabits.reduce((sum, habit) => {
     const entry = entriesByHabit.get(habit.id);
     return sum + (entry ? getHabitDailyProgress(habit, entry) : 0);
   }, 0);
   return {
     date,
     completed,
-    total: habits.length,
+    total: activeHabits.length,
     percentage:
       entriesByHabit.size === 0 || habits.length === 0
         ? null
-        : Math.round(progress / habits.length),
+        : Math.round(progress / activeHabits.length),
   };
 }
 
@@ -106,20 +114,21 @@ export function calculateHabitMonthCompletion(
       )
       .map((entry) => [entry.date, entry]),
   );
-  const completed = applicableDates.filter((date) => {
+  const activeDates = applicableDates.filter((date) => isHabitActiveOnDate(habit, date));
+  const completed = activeDates.filter((date) => {
     const entry = entryByDate.get(date);
     return entry
       ? isHabitComplete({ ...habit, completed: entry.completed, value: entry.value })
       : false;
   }).length;
-  const hasMeaningfulData = applicableDates.some((date) => entryByDate.has(date));
+  const hasMeaningfulData = activeDates.some((date) => entryByDate.has(date));
   return {
     completed,
-    total: applicableDates.length,
+    total: activeDates.length,
     percentage:
-      !hasMeaningfulData || applicableDates.length === 0
+      !hasMeaningfulData || activeDates.length === 0
         ? null
-        : Math.round((completed / applicableDates.length) * 100),
+        : Math.round((completed / activeDates.length) * 100),
   };
 }
 
@@ -132,6 +141,7 @@ export function monthSummary(
     return (
       sum +
       applicableDates.filter((date) => {
+        if (!isHabitActiveOnDate(habit, date)) return false;
         const entry = entries.find((item) => item.habitId === habit.id && item.date === date);
         return (
           entry && isHabitComplete({ ...habit, completed: entry.completed, value: entry.value })
@@ -139,7 +149,7 @@ export function monthSummary(
       }).length
     );
   }, 0);
-  const denominator = habits.length * applicableDates.length;
+  const denominator = habits.reduce((sum, habit) => sum + applicableDates.filter((date) => isHabitActiveOnDate(habit, date)).length, 0);
   const hasMeaningfulData = entries.some((entry) => {
     if (!applicableDates.includes(entry.date)) return false;
     const habit = habits.find((item) => item.id === entry.habitId);

@@ -10,6 +10,7 @@ import {
   getElapsedMonthDates,
   getGridEntry,
   getMonthDates,
+  isHabitActiveOnDate,
   monthSummary,
 } from "../domain/monthlyDashboard";
 
@@ -108,6 +109,21 @@ describe("monthly dashboard calculations", () => {
       calculateHabitMonthCompletion(habits[1], emptyNumeric, ["2026-11-01"]).percentage,
     ).toBeNull();
     expect(monthSummary(habits, emptyNumeric, ["2026-11-01"]).percentage).toBeNull();
+  });
+
+  it("limits scheduled habits to their inclusive tracking window", () => {
+    const scheduled = {
+      ...habits[0],
+      startsOn: "2026-11-05",
+      endsOn: "2026-11-07",
+    };
+    expect(isHabitActiveOnDate(scheduled, "2026-11-04")).toBe(false);
+    expect(isHabitActiveOnDate(scheduled, "2026-11-05")).toBe(true);
+    expect(isHabitActiveOnDate(scheduled, "2026-11-07")).toBe(true);
+    expect(isHabitActiveOnDate(scheduled, "2026-11-08")).toBe(false);
+    expect(
+      calculateHabitMonthCompletion(scheduled, [], ["2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08"]),
+    ).toMatchObject({ total: 3, percentage: null });
   });
 });
 

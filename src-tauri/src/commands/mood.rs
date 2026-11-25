@@ -37,7 +37,7 @@ pub fn mood_entries_list(
 ) -> Result<Vec<MoodEntry>, AppError> {
     validate_date(&date)?;
     let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
-    let mut statement = connection.prepare("SELECT id, date, hour, mood, energy, note, created_at, updated_at FROM mood_entries WHERE date = ?1 ORDER BY hour")?;
+    let mut statement = connection.prepare("SELECT id, date, hour, mood, energy, note, activity, created_at, updated_at FROM mood_entries WHERE date = ?1 ORDER BY hour")?;
     let rows = statement.query_map([date], |row| {
         Ok(MoodEntry {
             id: row.get(0)?,
@@ -46,8 +46,38 @@ pub fn mood_entries_list(
             mood: row.get(3)?,
             energy: row.get(4)?,
             note: row.get(5)?,
-            created_at: row.get(6)?,
-            updated_at: row.get(7)?,
+            activity: row.get(6)?,
+            created_at: row.get(7)?,
+            updated_at: row.get(8)?,
+        })
+    })?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+#[tauri::command]
+pub fn mood_entries_list_range(
+    start_date: String,
+    end_date: String,
+    database: State<'_, Database>,
+) -> Result<Vec<MoodEntry>, AppError> {
+    validate_date(&start_date)?;
+    validate_date(&end_date)?;
+    if start_date > end_date {
+        return Err(AppError::Validation("Start date must be before end date.".into()));
+    }
+    let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
+    let mut statement = connection.prepare("SELECT id, date, hour, mood, energy, note, activity, created_at, updated_at FROM mood_entries WHERE date BETWEEN ?1 AND ?2 ORDER BY date, hour")?;
+    let rows = statement.query_map(params![start_date, end_date], |row| {
+        Ok(MoodEntry {
+            id: row.get(0)?,
+            date: row.get(1)?,
+            hour: row.get(2)?,
+            mood: row.get(3)?,
+            energy: row.get(4)?,
+            note: row.get(5)?,
+            activity: row.get(6)?,
+            created_at: row.get(7)?,
+            updated_at: row.get(8)?,
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
@@ -75,8 +105,21 @@ pub fn mood_entry_upsert(
             "Note must be 500 characters or fewer.".into(),
         ));
     }
+    if input
+        .activity
+        .as_ref()
+        .is_some_and(|activity| activity.chars().count() > 40)
+    {
+        return Err(AppError::Validation(
+            "Activity must be 40 characters or fewer.".into(),
+        ));
+    }
     let note = input
         .note
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let activity = input
+        .activity
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
     let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
@@ -91,8 +134,8 @@ pub fn mood_entry_upsert(
         existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), Utc::now().to_rfc3339()));
     let updated_at = Utc::now().to_rfc3339();
     connection.execute(
-        "INSERT INTO mood_entries (id,date,hour,mood,energy,note,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(date,hour) DO UPDATE SET mood=excluded.mood, energy=excluded.energy, note=excluded.note, updated_at=excluded.updated_at",
-        params![id, input.date, input.hour, input.mood, input.energy, note, created_at, updated_at],
+        "INSERT INTO mood_entries (id,date,hour,mood,energy,note,activity,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(date,hour) DO UPDATE SET mood=excluded.mood, energy=excluded.energy, note=excluded.note, activity=excluded.activity, updated_at=excluded.updated_at",
+        params![id, input.date, input.hour, input.mood, input.energy, note, activity, created_at, updated_at],
     )?;
     Ok(MoodEntry {
         id,
@@ -101,6 +144,7 @@ pub fn mood_entry_upsert(
         mood: input.mood,
         energy: input.energy,
         note,
+        activity,
         created_at,
         updated_at,
     })

@@ -8,16 +8,20 @@ import {
   getGridEntry,
   getHabitDailyProgress,
   getMonthDates,
+  isHabitActiveOnDate,
   type MonthEntry,
   type MonthHabit,
   monthSummary,
 } from "../domain/monthlyDashboard";
+import { moodAverages } from "../domain/mood";
+import type { MoodEntry } from "../types/models";
 
 type Props = {
   month: Date;
   today: Date;
   habits: MonthHabit[];
   entries: MonthEntry[];
+  moodEntries?: MoodEntry[];
   onMonthChange: (date: Date) => void;
   onToday: () => void;
   onAddHabit: () => void;
@@ -33,6 +37,7 @@ export function MonthlyDashboard({
   today,
   habits,
   entries,
+  moodEntries = [],
   onMonthChange,
   onToday,
   onAddHabit,
@@ -60,6 +65,7 @@ export function MonthlyDashboard({
     () => monthSummary(habits, entries, elapsedDates),
     [habits, entries, elapsedDates],
   );
+  const moodSummary = useMemo(() => moodAverages(moodEntries), [moodEntries]);
   const daily = useMemo(
     () => dates.map((date) => calculateDailyCompletion(habits, entries, date)),
     [dates, habits, entries],
@@ -148,6 +154,14 @@ export function MonthlyDashboard({
           <div>
             <span>Completion</span>
             <strong>{summary.percentage === null ? "—" : `${summary.percentage}%`}</strong>
+          </div>
+          <div>
+            <span>Average mood</span>
+            <strong>{moodSummary.mood === null ? "—" : moodSummary.mood.toFixed(1)}</strong>
+          </div>
+          <div>
+            <span>Average energy</span>
+            <strong>{moodSummary.energy === null ? "—" : moodSummary.energy.toFixed(1)}</strong>
           </div>
           <p className="metric-note">
             {elapsedDates.length === 0
@@ -268,6 +282,7 @@ export function MonthlyDashboard({
                             </small>
                           </th>
                           {dates.map((date) => {
+                            const active = isHabitActiveOnDate(habit, date);
                             const entry = getGridEntry(grid, habit.id, date);
                             const done = entry
                               ? habit.target === null
@@ -282,6 +297,8 @@ export function MonthlyDashboard({
                                   <button
                                     className={`habit-check-cell ${done ? "is-done" : ""}`}
                                     onClick={() => onSave(habit, date, !done, null)}
+                                    disabled={!active}
+                                    aria-disabled={!active}
                                     aria-label={`${habit.name}, ${dateLabel(date)}, ${done ? "complete" : "not complete"}`}
                                     aria-pressed={done}
                                     title={`${habit.name} · ${dateLabel(date)}${done ? " · complete" : " · not logged"}`}
@@ -296,7 +313,7 @@ export function MonthlyDashboard({
                             return (
                               <td className={cellClass} key={date}>
                                 <input
-                                  className={`numeric-cell ${done ? "is-done" : ""}`}
+                                  className={`numeric-cell ${done ? "is-done" : ""} ${!active ? "is-disabled" : ""}`}
                                   type="text"
                                   inputMode="decimal"
                                   value={
@@ -308,6 +325,7 @@ export function MonthlyDashboard({
                                   placeholder="—"
                                   aria-label={`${habit.name}, ${dateLabel(date)} value; target ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}`}
                                   title={`${habit.name} · ${dateLabel(date)} · target ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}${entry?.value == null ? " · not logged" : ` · value ${entry.value}`}`}
+                                  disabled={!active}
                                   onChange={(event) =>
                                     setNumericDrafts((previous) => ({
                                       ...previous,
@@ -429,8 +447,83 @@ export function MonthlyDashboard({
           {elapsedDates.length > 0 && (
             <p className="denominator-note">Unlogged days remain visually blank in the calendar.</p>
           )}
+          <section className="monthly-mood-summary" aria-labelledby="monthly-mood-title">
+            <div className="summary-panel-heading">
+              <div>
+                <h2 id="monthly-mood-title">Mood &amp; energy this month</h2>
+                <p>Daily averages from your timed check-ins</p>
+              </div>
+            </div>
+            <MonthlyMoodChart entries={moodEntries} onSelectDate={onSelectDate} />
+          </section>
         </aside>
       </section>
+    </div>
+  );
+}
+
+function MonthlyMoodChart({
+  entries,
+  onSelectDate,
+}: {
+  entries: MoodEntry[];
+  onSelectDate: (date: string) => void;
+}) {
+  const width = 760;
+  const height = 190;
+  const left = 34;
+  const right = width - 12;
+  const top = 12;
+  const bottom = height - 30;
+  const grouped = new Map<string, MoodEntry[]>();
+  entries.forEach((entry) => grouped.set(entry.date, [...(grouped.get(entry.date) ?? []), entry]));
+  const days = [...grouped.keys()].sort().map((date) => ({ date, ...moodAverages(grouped.get(date) ?? []) }));
+  const firstDate = days[0]?.date ?? "";
+  const [year, month] = firstDate.split("-").map(Number);
+  const daysInMonth = year && month ? new Date(year, month, 0).getDate() : 31;
+  const xFor = (date: string) => {
+    const day = Number(date.slice(-2));
+    return left + (daysInMonth <= 1 ? 0 : ((day - 1) / (daysInMonth - 1)) * (right - left));
+  };
+  const yFor = (score: number) => bottom - ((score - 1) / 9) * (bottom - top);
+  const points = (key: "mood" | "energy") =>
+    days
+      .map((day) => (day[key] === null ? null : `${xFor(day.date)},${yFor(day[key] as number)}`))
+      .filter(Boolean)
+      .join(" ");
+
+  if (days.length === 0) return <p className="summary-empty">Log a mood or energy check-in to see this trend.</p>;
+
+  return (
+    <div className="monthly-mood-chart">
+      <div className="mood-chart-legend" aria-hidden="true">
+        <span><i className="mood-series-mood" /> Mood</span>
+        <span><i className="mood-series-energy" /> Energy</span>
+        <span><i className="monthly-overlap-key" /> Same score</span>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Daily average mood and energy for this month">
+        {[1, 5, 10].map((value) => (
+          <g key={value}>
+            <line x1={left} x2={right} y1={yFor(value)} y2={yFor(value)} className="chart-grid-line" />
+            <text x={left - 8} y={yFor(value) + 4} textAnchor="end" className="chart-axis-label">{value}</text>
+          </g>
+        ))}
+        {points("mood") && <polyline points={points("mood")} className="monthly-mood-line" />}
+        {points("energy") && <polyline points={points("energy")} className="monthly-energy-line" />}
+        {days.map((day) => {
+          const mood = day.mood ?? 0;
+          const energy = day.energy ?? 0;
+          const same = day.mood !== null && day.energy !== null && Math.abs(mood - energy) < 0.001;
+          return (
+            <g key={day.date} className="monthly-mood-day" onClick={() => onSelectDate(day.date)} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") onSelectDate(day.date); }}>
+              <title>{`${day.date}: mood ${day.mood?.toFixed(1) ?? "—"}, energy ${day.energy?.toFixed(1) ?? "—"}`}</title>
+              {day.mood !== null && <circle cx={xFor(day.date)} cy={yFor(mood)} r={same ? 6 : 4} className={same ? "monthly-mood-overlap" : "monthly-mood-point"} />}
+              {day.energy !== null && !same && <rect x={xFor(day.date) - 3.5} y={yFor(energy) - 3.5} width="7" height="7" rx="2" className="monthly-energy-point" />}
+              {Number(day.date.slice(-2)) % 5 === 1 || Number(day.date.slice(-2)) === daysInMonth ? <text x={xFor(day.date)} y={height - 8} textAnchor="middle" className="chart-axis-label">{Number(day.date.slice(-2))}</text> : null}
+            </g>
+          );
+        })}
+      </svg>
     </div>
   );
 }

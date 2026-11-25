@@ -8,8 +8,25 @@ afterEach(() => {
 });
 
 describe("Daymark shell", () => {
-  it("opens on a clear empty dashboard with a collapsed, expandable sidebar", () => {
+  function renderReadyApp() {
+    vi.useFakeTimers();
     render(<App />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), {
+      target: { value: "Yuvraj" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    act(() => vi.advanceTimersByTime(4500));
+  }
+
+  it("shows the name onboarding before the dashboard", () => {
+    render(<App />);
+    expect(screen.getByRole("heading", { name: "What’s your name?" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Your name" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+  });
+
+  it("opens on a clear empty dashboard with a collapsed, expandable sidebar", () => {
+    renderReadyApp();
     expect(screen.queryByRole("button", { name: "Previous month" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Go to today" })).toBeNull();
     expect(screen.queryByRole("heading", { name: /\d{4}/ })).toBeNull();
@@ -34,7 +51,7 @@ describe("Daymark shell", () => {
   });
 
   it("opens Settings and changes the selected theme", () => {
-    render(<App />);
+    renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Light" }));
@@ -42,14 +59,13 @@ describe("Daymark shell", () => {
   });
 
   it("opens the habit form from the empty dashboard", () => {
-    render(<App />);
+    renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Add your first habit" }));
     expect(screen.getByRole("heading", { name: "Add a habit" })).toBeTruthy();
   });
 
   it("keeps a cancelled habit form mounted long enough for its exit animation", () => {
-    vi.useFakeTimers();
-    render(<App />);
+    renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Add your first habit" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(document.querySelector(".modal-backdrop.is-closing")).toBeTruthy();

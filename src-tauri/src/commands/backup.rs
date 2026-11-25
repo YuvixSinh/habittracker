@@ -7,7 +7,7 @@ use tauri::State;
 
 use crate::{database::Database, error::AppError};
 
-const BACKUP_VERSION: u32 = 1;
+const BACKUP_VERSION: u32 = 4;
 const MAX_JOURNAL_CHARS: usize = 100_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +26,10 @@ struct BackupData {
     habit_entries: Vec<BackupHabitEntry>,
     mood_entries: Vec<BackupMoodEntry>,
     journal_entries: Vec<BackupJournalEntry>,
+    #[serde(default)]
+    todo_items: Vec<BackupTodoItem>,
+    #[serde(default)]
+    daily_captures: Vec<BackupDailyCapture>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +44,12 @@ struct BackupHabit {
     color: String,
     created_at: String,
     updated_at: String,
+    #[serde(default)]
+    starts_on: Option<String>,
+    #[serde(default)]
+    ends_on: Option<String>,
+    #[serde(default)]
+    archived_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +74,8 @@ struct BackupMoodEntry {
     energy: u8,
     #[serde(deserialize_with = "deserialize_required_option")]
     note: Option<String>,
+    #[serde(default)]
+    activity: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -74,6 +86,29 @@ struct BackupJournalEntry {
     id: String,
     date: String,
     content: String,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BackupTodoItem {
+    id: String,
+    date: String,
+    title: String,
+    completed: bool,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BackupDailyCapture {
+    id: String,
+    date: String,
+    kind: String,
+    content: String,
+    completed: bool,
     created_at: String,
     updated_at: String,
 }
@@ -156,6 +191,8 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
         data.journal_entries.iter().map(|row| row.id.as_str()),
         "journal entry",
     )?;
+    check_ids(data.todo_items.iter().map(|row| row.id.as_str()), "to-do item")?;
+    check_ids(data.daily_captures.iter().map(|row| row.id.as_str()), "daily capture")?;
 
     let habit_ids: HashSet<&str> = data.habits.iter().map(|row| row.id.as_str()).collect();
     for row in &data.habits {
@@ -176,6 +213,10 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
                 .as_ref()
                 .is_some_and(|unit| unit.chars().count() > 24)
             || !valid_color
+            || row.starts_on.as_ref().is_some_and(|date| !valid_date(date))
+            || row.ends_on.as_ref().is_some_and(|date| !valid_date(date))
+            || row.archived_at.as_ref().is_some_and(|date| !valid_date(date))
+            || row.starts_on.as_ref().zip(row.ends_on.as_ref()).is_some_and(|(start, end)| start > end)
             || !valid_timestamp(&row.created_at)
             || !valid_timestamp(&row.updated_at)
         {
@@ -209,6 +250,10 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
                 .note
                 .as_ref()
                 .is_some_and(|note| note.chars().count() > 500)
+            || row
+                .activity
+                .as_ref()
+                .is_some_and(|activity| activity.chars().count() > 40)
             || !valid_timestamp(&row.created_at)
             || !valid_timestamp(&row.updated_at)
             || !mood_date_hours.insert((row.date.as_str(), row.hour))
@@ -233,6 +278,19 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
             ));
         }
     }
+    for row in &data.todo_items {
+        if !valid_date(&row.date)
+            || row.title.trim().is_empty()
+            || row.title.chars().count() > 160
+            || !valid_timestamp(&row.created_at)
+            || !valid_timestamp(&row.updated_at)
+        {
+            return Err(validation_error("Backup contains an invalid to-do item."));
+        }
+    }
+    for row in &data.daily_captures {
+        if !valid_date(&row.date) || !matches!(row.kind.as_str(), "thought" | "moment" | "reminder") || row.content.trim().is_empty() || row.content.chars().count() > 500 || !valid_timestamp(&row.created_at) || !valid_timestamp(&row.updated_at) { return Err(validation_error("Backup contains an invalid daily capture.")); }
+    }
     Ok(())
 }
 
@@ -252,7 +310,7 @@ fn parse_backup(json: &str) -> Result<BackupEnvelope, AppError> {
     if backup.app != "Daymark" {
         return Err(validation_error("This file is not a Daymark backup."));
     }
-    if backup.version != BACKUP_VERSION {
+    if backup.version != 1 && backup.version != 2 && backup.version != 3 && backup.version != BACKUP_VERSION {
         return Err(validation_error("This backup version is not supported."));
     }
     if !valid_timestamp(&backup.exported_at) {
@@ -270,7 +328,7 @@ fn load_backup(path: &str) -> Result<BackupEnvelope, AppError> {
 
 fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
     let mut habits_statement = connection.prepare(
-        "SELECT id, name, target, unit, color, created_at, updated_at FROM habits ORDER BY id",
+        "SELECT id, name, target, unit, color, created_at, updated_at, starts_on, ends_on, archived_at FROM habits ORDER BY id",
     )?;
     let habits = habits_statement
         .query_map([], |row| {
@@ -282,6 +340,9 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
                 color: row.get(4)?,
                 created_at: row.get(5)?,
                 updated_at: row.get(6)?,
+                starts_on: row.get(7)?,
+                ends_on: row.get(8)?,
+                archived_at: row.get(9)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -303,7 +364,7 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut mood_statement = connection.prepare(
-        "SELECT id, date, hour, mood, energy, note, created_at, updated_at FROM mood_entries ORDER BY date, hour",
+        "SELECT id, date, hour, mood, energy, note, activity, created_at, updated_at FROM mood_entries ORDER BY date, hour",
     )?;
     let mood_entries = mood_statement
         .query_map([], |row| {
@@ -314,8 +375,9 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
                 mood: row.get(3)?,
                 energy: row.get(4)?,
                 note: row.get(5)?,
-                created_at: row.get(6)?,
-                updated_at: row.get(7)?,
+                activity: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -335,11 +397,32 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let mut todo_statement = connection.prepare(
+        "SELECT id, date, title, completed, created_at, updated_at FROM todo_items ORDER BY date, created_at",
+    )?;
+    let todo_items = todo_statement
+        .query_map([], |row| {
+            Ok(BackupTodoItem {
+                id: row.get(0)?,
+                date: row.get(1)?,
+                title: row.get(2)?,
+                completed: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut capture_statement = connection.prepare("SELECT id,date,kind,content,completed,created_at,updated_at FROM daily_captures ORDER BY date, created_at")?;
+    let daily_captures = capture_statement.query_map([], |row| Ok(BackupDailyCapture { id: row.get(0)?, date: row.get(1)?, kind: row.get(2)?, content: row.get(3)?, completed: row.get(4)?, created_at: row.get(5)?, updated_at: row.get(6)? }))?.collect::<Result<Vec<_>, _>>()?;
+
     Ok(BackupData {
         habits,
         habit_entries,
         mood_entries,
         journal_entries,
+        todo_items,
+        daily_captures,
     })
 }
 
@@ -355,8 +438,8 @@ fn create_backup(connection: &Connection) -> Result<BackupEnvelope, AppError> {
 fn insert_backup(transaction: &Transaction<'_>, data: &BackupData) -> Result<(), AppError> {
     for row in &data.habits {
         transaction.execute(
-            "INSERT INTO habits (id,name,target,unit,color,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![row.id, row.name, row.target, row.unit, row.color, row.created_at, row.updated_at],
+            "INSERT INTO habits (id,name,target,unit,color,created_at,updated_at,starts_on,ends_on,archived_at) VALUES (?1,?2,?3,?4,?5,?6,?7,COALESCE(?8,substr(?6,1,10)),?9,?10)",
+            params![row.id, row.name, row.target, row.unit, row.color, row.created_at, row.updated_at, row.starts_on, row.ends_on, row.archived_at],
         )?;
     }
     for row in &data.habit_entries {
@@ -367,8 +450,8 @@ fn insert_backup(transaction: &Transaction<'_>, data: &BackupData) -> Result<(),
     }
     for row in &data.mood_entries {
         transaction.execute(
-            "INSERT INTO mood_entries (id,date,hour,mood,energy,note,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![row.id, row.date, row.hour, row.mood, row.energy, row.note, row.created_at, row.updated_at],
+            "INSERT INTO mood_entries (id,date,hour,mood,energy,note,activity,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![row.id, row.date, row.hour, row.mood, row.energy, row.note, row.activity, row.created_at, row.updated_at],
         )?;
     }
     for row in &data.journal_entries {
@@ -376,6 +459,15 @@ fn insert_backup(transaction: &Transaction<'_>, data: &BackupData) -> Result<(),
             "INSERT INTO journal_entries (id,date,content,created_at,updated_at) VALUES (?1,?2,?3,?4,?5)",
             params![row.id, row.date, row.content, row.created_at, row.updated_at],
         )?;
+    }
+    for row in &data.todo_items {
+        transaction.execute(
+            "INSERT INTO todo_items (id,date,title,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![row.id, row.date, row.title, row.completed, row.created_at, row.updated_at],
+        )?;
+    }
+    for row in &data.daily_captures {
+        transaction.execute("INSERT INTO daily_captures (id,date,kind,content,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![row.id,row.date,row.kind,row.content,row.completed,row.created_at,row.updated_at])?;
     }
     Ok(())
 }
@@ -385,6 +477,8 @@ fn replace_data(connection: &mut Connection, data: &BackupData) -> Result<(), Ap
     transaction.execute("DELETE FROM habit_entries", [])?;
     transaction.execute("DELETE FROM mood_entries", [])?;
     transaction.execute("DELETE FROM journal_entries", [])?;
+    transaction.execute("DELETE FROM todo_items", [])?;
+    transaction.execute("DELETE FROM daily_captures", [])?;
     transaction.execute("DELETE FROM habits", [])?;
     insert_backup(&transaction, data)?;
     transaction.commit()?;
@@ -453,6 +547,9 @@ mod tests {
                     color: "#EFB366".into(),
                     created_at: STAMP.into(),
                     updated_at: STAMP.into(),
+                    starts_on: Some("2026-11-18".into()),
+                    ends_on: None,
+                    archived_at: None,
                 }],
                 habit_entries: vec![super::BackupHabitEntry {
                     id: "habit-entry-1".into(),
@@ -469,6 +566,7 @@ mod tests {
                     mood: 7,
                     energy: 6,
                     note: None,
+                    activity: None,
                     created_at: STAMP.into(),
                     updated_at: STAMP.into(),
                 }],
@@ -479,6 +577,8 @@ mod tests {
                     created_at: STAMP.into(),
                     updated_at: STAMP.into(),
                 }],
+                todo_items: vec![],
+                daily_captures: vec![],
             },
         }
     }
@@ -517,7 +617,7 @@ mod tests {
         let json = serde_json::to_string(&backup).unwrap();
         let parsed: BackupEnvelope = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.app, "Daymark");
-        assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.version, 4);
         assert!(super::valid_timestamp(&parsed.exported_at));
         assert_eq!(parsed.data.habits.len(), 1);
         assert_eq!(parsed.data.habit_entries.len(), 1);

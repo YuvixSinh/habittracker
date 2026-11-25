@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, Utc};
+use chrono::{Local, NaiveDate, Utc};
 use rusqlite::{OptionalExtension, params};
 use tauri::State;
 use uuid::Uuid;
@@ -65,7 +65,7 @@ fn lock_database(
 pub fn habit_list(database: State<'_, Database>) -> Result<Vec<Habit>, AppError> {
     let connection = lock_database(&database)?;
     let mut statement = connection.prepare(
-        "SELECT id, name, target, unit, color, created_at, updated_at FROM habits ORDER BY created_at, name",
+        "SELECT id, name, target, unit, color, created_at, updated_at, COALESCE(starts_on, substr(created_at,1,10)), ends_on, archived_at FROM habits ORDER BY created_at, name",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(Habit {
@@ -76,6 +76,9 @@ pub fn habit_list(database: State<'_, Database>) -> Result<Vec<Habit>, AppError>
             color: row.get(4)?,
             created_at: row.get(5)?,
             updated_at: row.get(6)?,
+            starts_on: row.get(7)?,
+            ends_on: row.get(8)?,
+            archived_at: row.get(9)?,
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
@@ -105,10 +108,13 @@ pub fn habit_create(
         .filter(|unit| !unit.is_empty());
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
+    let starts_on = input.starts_on.unwrap_or_else(|| Local::now().date_naive().format("%Y-%m-%d").to_string());
+    validate_date(&starts_on)?;
+    if let Some(end) = &input.ends_on { validate_date(end)?; if end < &starts_on { return Err(AppError::Validation("End date must be on or after the start date.".into())); } }
     let connection = lock_database(&database)?;
     connection.execute(
-        "INSERT INTO habits (id, name, target, unit, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-        params![id, name, input.target, unit, color, now],
+        "INSERT INTO habits (id, name, target, unit, color, created_at, updated_at, starts_on, ends_on) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+        params![id, name, input.target, unit, color, now, starts_on, input.ends_on],
     )?;
     Ok(Habit {
         id,
@@ -118,6 +124,9 @@ pub fn habit_create(
         color,
         created_at: now.clone(),
         updated_at: now,
+        starts_on,
+        ends_on: input.ends_on,
+        archived_at: None,
     })
 }
 
@@ -129,6 +138,9 @@ pub fn habit_update(
     let name = validate_name(&input.name)?;
     validate_target(input.target)?;
     validate_color(&input.color)?;
+    let starts_on = input.starts_on.unwrap_or_else(|| editing_start_fallback(&input.id, &database));
+    validate_date(&starts_on)?;
+    if let Some(end) = &input.ends_on { validate_date(end)?; if end < &starts_on { return Err(AppError::Validation("End date must be on or after the start date.".into())); } }
     if input
         .unit
         .as_ref()
@@ -146,14 +158,14 @@ pub fn habit_update(
     let now = Utc::now().to_rfc3339();
     let connection = lock_database(&database)?;
     let changed = connection.execute(
-        "UPDATE habits SET name = ?1, target = ?2, unit = ?3, color = ?4, updated_at = ?5 WHERE id = ?6",
-        params![name, input.target, unit, input.color, now, input.id],
+        "UPDATE habits SET name = ?1, target = ?2, unit = ?3, color = ?4, starts_on = ?5, ends_on = ?6, archived_at = NULL, updated_at = ?7 WHERE id = ?8",
+        params![name, input.target, unit, input.color, starts_on, input.ends_on, now, input.id],
     )?;
     if changed == 0 {
         return Err(AppError::NotFound);
     }
     let habit = connection.query_row(
-        "SELECT id, name, target, unit, color, created_at, updated_at FROM habits WHERE id = ?1",
+        "SELECT id, name, target, unit, color, created_at, updated_at, COALESCE(starts_on, substr(created_at,1,10)), ends_on, archived_at FROM habits WHERE id = ?1",
         [&input.id],
         |row| {
             Ok(Habit {
@@ -164,9 +176,24 @@ pub fn habit_update(
                 color: row.get(4)?,
                 created_at: row.get(5)?,
                 updated_at: row.get(6)?,
+                starts_on: row.get(7)?,
+                ends_on: row.get(8)?,
+                archived_at: row.get(9)?,
             })
         },
     )?;
+    Ok(habit)
+}
+
+fn editing_start_fallback(id: &str, database: &Database) -> String {
+    database.0.lock().ok().and_then(|connection| connection.query_row("SELECT COALESCE(starts_on, substr(created_at,1,10)) FROM habits WHERE id = ?1", [id], |row| row.get(0)).ok()).unwrap_or_else(|| Local::now().date_naive().format("%Y-%m-%d").to_string())
+}
+
+#[tauri::command]
+pub fn habit_restore(id: String, database: State<'_, Database>) -> Result<Habit, AppError> {
+    let connection = lock_database(&database)?;
+    connection.execute("UPDATE habits SET archived_at = NULL, ends_on = NULL, updated_at = ?1 WHERE id = ?2", params![Utc::now().to_rfc3339(), id])?;
+    let habit = connection.query_row("SELECT id,name,target,unit,color,created_at,updated_at,COALESCE(starts_on,substr(created_at,1,10)),ends_on,archived_at FROM habits WHERE id = ?1", [&id], |row| Ok(Habit { id: row.get(0)?, name: row.get(1)?, target: row.get(2)?, unit: row.get(3)?, color: row.get(4)?, created_at: row.get(5)?, updated_at: row.get(6)?, starts_on: row.get(7)?, ends_on: row.get(8)?, archived_at: row.get(9)? }))?;
     Ok(habit)
 }
 
@@ -228,15 +255,18 @@ pub fn habit_entry_save_today(
         ));
     }
     let connection = lock_database(&database)?;
-    let habit = connection
+    let habit: (Option<f64>, String, Option<String>, Option<String>) = connection
         .query_row(
-            "SELECT target FROM habits WHERE id = ?1",
+            "SELECT target, COALESCE(starts_on, substr(created_at,1,10)), ends_on, archived_at FROM habits WHERE id = ?1",
             [&input.habit_id],
-            |row| row.get::<_, Option<f64>>(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?
         .ok_or(AppError::NotFound)?;
-    let completed = if let Some(target) = habit {
+    if habit.3.is_some() || input.date < habit.1 || habit.2.as_ref().is_some_and(|end| &input.date > end) {
+        return Err(AppError::Validation("This habit is outside its tracking period.".into()));
+    }
+    let completed = if let Some(target) = habit.0 {
         input.value.is_some_and(|value| value >= target)
     } else {
         input.completed
@@ -262,6 +292,14 @@ pub fn habit_entry_save_today(
         value: input.value,
         updated_at: now,
     })
+}
+
+#[tauri::command]
+pub fn habit_archive_expired(today: String, database: State<'_, Database>) -> Result<(), AppError> {
+    validate_date(&today)?;
+    let connection = lock_database(&database)?;
+    connection.execute("UPDATE habits SET archived_at = ?1, updated_at = ?2 WHERE archived_at IS NULL AND ends_on IS NOT NULL AND ends_on < ?1", params![today, Utc::now().to_rfc3339()])?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -317,6 +355,6 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 7);
     }
 }

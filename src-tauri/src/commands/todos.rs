@@ -1,0 +1,65 @@
+use chrono::{NaiveDate, Utc};
+use rusqlite::params;
+use tauri::State;
+use uuid::Uuid;
+
+use crate::{database::Database, error::AppError, models::{CreateTodoInput, TodoItem, UpdateTodoInput}};
+
+fn validate_date(date: &str) -> Result<(), AppError> {
+    if date.len() != 10 || NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+        return Err(AppError::Validation("Date must use YYYY-MM-DD format.".into()));
+    }
+    Ok(())
+}
+
+fn clean_title(title: &str) -> Result<String, AppError> {
+    let clean = title.trim();
+    if clean.is_empty() || clean.chars().count() > 160 {
+        return Err(AppError::Validation("Task must be between 1 and 160 characters.".into()));
+    }
+    Ok(clean.to_owned())
+}
+
+fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<TodoItem> {
+    Ok(TodoItem { id: row.get(0)?, date: row.get(1)?, title: row.get(2)?, completed: row.get(3)?, created_at: row.get(4)?, updated_at: row.get(5)? })
+}
+
+#[tauri::command]
+pub fn todo_items_list(date: String, database: State<'_, Database>) -> Result<Vec<TodoItem>, AppError> {
+    validate_date(&date)?;
+    let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
+    let mut statement = connection.prepare("SELECT id,date,title,completed,created_at,updated_at FROM todo_items WHERE date = ?1 ORDER BY completed, created_at")?;
+    let rows = statement.query_map([date], row_to_item)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+#[tauri::command]
+pub fn todo_item_create(input: CreateTodoInput, database: State<'_, Database>) -> Result<TodoItem, AppError> {
+    validate_date(&input.date)?;
+    let title = clean_title(&input.title)?;
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
+    connection.execute("INSERT INTO todo_items (id,date,title,completed,created_at,updated_at) VALUES (?1,?2,?3,0,?4,?4)", params![id, input.date, title, now])?;
+    Ok(TodoItem { id, date: input.date, title, completed: false, created_at: now.clone(), updated_at: now })
+}
+
+#[tauri::command]
+pub fn todo_item_update(input: UpdateTodoInput, database: State<'_, Database>) -> Result<TodoItem, AppError> {
+    if input.id.trim().is_empty() { return Err(AppError::Validation("Task id is required.".into())); }
+    let title = input.title.as_deref().map(clean_title).transpose()?;
+    if title.is_none() && input.completed.is_none() { return Err(AppError::Validation("Provide a task change.".into())); }
+    let now = Utc::now().to_rfc3339();
+    let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
+    let changed = connection.execute("UPDATE todo_items SET title = COALESCE(?1,title), completed = COALESCE(?2,completed), updated_at = ?3 WHERE id = ?4", params![title, input.completed, now, input.id])?;
+    if changed == 0 { return Err(AppError::NotFound); }
+    connection.query_row("SELECT id,date,title,completed,created_at,updated_at FROM todo_items WHERE id = ?1", [&input.id], row_to_item).map_err(AppError::from)
+}
+
+#[tauri::command]
+pub fn todo_item_delete(id: String, database: State<'_, Database>) -> Result<(), AppError> {
+    if id.trim().is_empty() { return Err(AppError::Validation("Task id is required.".into())); }
+    let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
+    connection.execute("DELETE FROM todo_items WHERE id = ?1", [id])?;
+    Ok(())
+}
