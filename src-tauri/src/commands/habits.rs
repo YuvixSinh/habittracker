@@ -61,6 +61,10 @@ fn lock_database(
     database.0.lock().map_err(|_| AppError::StateUnavailable)
 }
 
+fn is_within_tracking_period(date: &str, starts_on: &str, ends_on: Option<&String>) -> bool {
+    date >= starts_on && ends_on.is_none_or(|end| date <= end.as_str())
+}
+
 #[tauri::command]
 pub fn habit_list(database: State<'_, Database>) -> Result<Vec<Habit>, AppError> {
     let connection = lock_database(&database)?;
@@ -255,15 +259,15 @@ pub fn habit_entry_save_today(
         ));
     }
     let connection = lock_database(&database)?;
-    let habit: (Option<f64>, String, Option<String>, Option<String>) = connection
+    let habit: (Option<f64>, String, Option<String>) = connection
         .query_row(
-            "SELECT target, COALESCE(starts_on, substr(created_at,1,10)), ends_on, archived_at FROM habits WHERE id = ?1",
+            "SELECT target, COALESCE(starts_on, substr(created_at,1,10)), ends_on FROM habits WHERE id = ?1",
             [&input.habit_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?
         .ok_or(AppError::NotFound)?;
-    if habit.3.is_some() || input.date < habit.1 || habit.2.as_ref().is_some_and(|end| &input.date > end) {
+    if !is_within_tracking_period(&input.date, &habit.1, habit.2.as_ref()) {
         return Err(AppError::Validation("This habit is outside its tracking period.".into()));
     }
     let completed = if let Some(target) = habit.0 {
@@ -322,7 +326,7 @@ pub fn habit_entry_delete(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_date;
+    use super::{is_within_tracking_period, validate_date};
     use rusqlite::Connection;
 
     use crate::database::migrations::apply_migrations;
@@ -343,6 +347,15 @@ mod tests {
         assert!(validate_date("2026-1-18").is_err());
         assert!(validate_date("2026-11-8").is_err());
         assert!(validate_date("2026-02-30").is_err());
+    }
+
+    #[test]
+    fn archived_habits_can_still_be_corrected_within_their_original_period() {
+        let ends_on = Some("2026-11-07".to_owned());
+        assert!(is_within_tracking_period("2026-11-05", "2026-11-05", ends_on.as_ref()));
+        assert!(is_within_tracking_period("2026-11-07", "2026-11-05", ends_on.as_ref()));
+        assert!(!is_within_tracking_period("2026-11-04", "2026-11-05", ends_on.as_ref()));
+        assert!(!is_within_tracking_period("2026-11-08", "2026-11-05", ends_on.as_ref()));
     }
 
     #[test]

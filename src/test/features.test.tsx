@@ -8,6 +8,12 @@ import App from "../App";
 
 const today = new Date().toISOString().slice(0, 10);
 
+function localDateOffset(offset: number) {
+  const value = new Date();
+  value.setDate(value.getDate() + offset);
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+}
+
 function makeHabit(input: Record<string, unknown>, id = "habit-1") {
   return {
     id,
@@ -160,9 +166,15 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Focused work" }));
     const energy = screen.getByRole("radiogroup", { name: "Energy score" });
     fireEvent.click(within(energy).getByRole("radio", { name: /7.*Active/ }));
+    const rangeCallsBeforeSave = invokeMock.mock.calls.filter(
+      ([command]) => command === "mood_entries_list_range",
+    ).length;
     fireEvent.click(screen.getByRole("button", { name: "Save check-in" }));
     await act(async () => {});
     expect(document.querySelector(".mood-point-overlap")).toBeTruthy();
+    expect(
+      invokeMock.mock.calls.filter(([command]) => command === "mood_entries_list_range").length,
+    ).toBeGreaterThan(rangeCallsBeforeSave);
   });
 
   it("keeps separate thought, moment, and reminder captures and completes a reminder", async () => {
@@ -194,5 +206,19 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use prompt" }));
     expect((screen.getByRole("textbox", { name: "Daily journal entry" }) as HTMLTextAreaElement).value).toContain("What felt worth keeping from today?");
     expect(invokeMock.mock.calls.some(([command]) => command === "journal_entry_upsert")).toBe(false);
+  });
+
+  it("adds a journal capture to the selected date rather than today", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Journal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    await act(async () => {});
+    const composer = screen.getByRole("textbox", { name: "Add a thought" });
+    fireEvent.change(composer, { target: { value: "Yesterday's note" } });
+    fireEvent.click(within(composer.closest("form")!).getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    const createCall = invokeMock.mock.calls.find(([command]) => command === "daily_capture_create");
+    expect(createCall?.[1]?.input.date).toBe(localDateOffset(-1));
+    expect(screen.getByText("Yesterday's note")).toBeTruthy();
   });
 });

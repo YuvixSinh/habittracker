@@ -310,14 +310,14 @@ export default function App() {
       if (targetDate === date) setCaptures(next);
     } catch (reason) { setError(errorMessage(reason)); }
   }
-  async function addCapture(event: React.FormEvent) {
+  async function addCapture(event: React.FormEvent, targetDate = date) {
     event.preventDefault();
     const content = quickJournalText.trim();
     if (!content || journalClosePending || quickJournalWrite.current) return;
     setQuickJournalStatus("Saving…");
-    const write = capturesApi.create(todayDate, captureKind, content).then(async () => {
+    const write = capturesApi.create(targetDate, captureKind, content).then(async () => {
       setQuickJournalText(""); setQuickJournalStatus("Saved locally");
-      if (date === todayDate) await reloadCaptures(todayDate);
+      if (targetDate === date) await reloadCaptures(targetDate);
       return true;
     }).catch((reason) => { setQuickJournalStatus("Couldn't save"); setError(errorMessage(reason)); return false; });
     quickJournalWrite.current = write;
@@ -635,6 +635,7 @@ export default function App() {
       await moodApi.save(moodDraft);
       closeMoodForm();
       await reloadMoodForDate(targetDate);
+      await reloadMonth();
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -646,6 +647,7 @@ export default function App() {
       await moodApi.remove(targetDate, moodHour);
       closeMoodForm();
       await reloadMoodForDate(targetDate);
+      await reloadMonth();
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -937,7 +939,7 @@ export default function App() {
                 journalSlot={
                   <form
                     className="quick-journal"
-                    onSubmit={(event) => void addCapture(event)}
+                    onSubmit={(event) => void addCapture(event, todayDate)}
                   >
                     <div>
                       <p className="eyebrow">A QUICK NOTE FOR TODAY</p>
