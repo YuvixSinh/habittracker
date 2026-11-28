@@ -86,6 +86,15 @@ button:focus-visible,
   border-color: var(--accent);
   color: var(--ink);
 }
+.sidebar-toggle > svg {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 160ms var(--motion-ease);
+}
+.sidebar-toggle:hover > svg,
+.sidebar-toggle:focus-visible > svg {
+  transform: scale(1.14);
+}
 .nav-list {
   display: grid;
   gap: 8px;
