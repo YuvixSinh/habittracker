@@ -2,15 +2,11 @@
 
 ## Current state
 
-Daymark's current test branch contains the local-first desktop workflow: monthly habits, duration-based archiving, daily mood and energy check-ins, monthly and daily charts, journal editing, multiple daily captures, date-specific to-dos, settings, and JSON backup/restore.
+Daymark contains the local-first desktop workflow: monthly habits, duration-based archiving, daily mood and energy check-ins, monthly and daily charts, journal editing, multiple daily captures, date-specific to-dos, settings, and JSON backup/restore.
 
-## Recent validation
+## Previously recorded validation
 
-- Frontend build passes with npm run build.
-- Frontend tests pass with npm test -- --run.
-- Rust checks and tests pass with cargo check and cargo test.
-- The Windows Tauri release build completes with npm run tauri build.
-- The packaged executable is suitable for tester handoff without Node.js or Rust installed.
+The preceding feature pass recorded successful frontend and Rust checks and a Windows Tauri release build. Re-run the checklist in [`release-checklist.md`](release-checklist.md) for the exact commit intended for distribution. A prebuilt installer is not currently published with this repository.
 
 ## Deliberately deferred
 

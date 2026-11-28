@@ -1,8 +1,8 @@
 # Agent handoff
 
-## Current branch
+## Branch workflow
 
-The current tester branch is test. Keep main stable until the owner reviews the tester build.
+Use `main` as the shared integration branch unless the owner requests a separate review branch. Confirm the tested commit before publishing a Windows tester build.
 
 ## Verification
 

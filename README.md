@@ -15,11 +15,11 @@ Daymark is a local-first Windows desktop app for habits, mood, energy, journalin
 - Dark, light, and system appearance modes.
 - Local JSON backup and restore in Settings → Backup & Restore.
 
-## Test the packaged Windows app
+## Windows tester builds
 
-Testers do not need Node.js, Rust, Git, or Visual Studio Build Tools. Share the packaged Windows installer produced by the release build. They may need the Microsoft Edge WebView2 Runtime, which is already present on most supported Windows installations and can be installed from Microsoft if Windows asks for it.
+There is not currently a prebuilt installer attached to this repository. When a test build is published, download the Windows setup `.exe` from the GitHub release and run it. The installer is configured for the current Windows user, so it normally does not need administrator access. Testers do not need Node.js, Rust, Git, or Visual Studio Build Tools.
 
-For a portable test copy, send the generated daymark.exe together with its surrounding release files, or build the NSIS installer and send the installer instead. Do not send node_modules, the repository database, or personal backup files.
+Windows 10 and 11 usually include Microsoft Edge WebView2. If a test computer is missing the runtime, the installer may need internet access to download it. Do not share the repository database or personal backup files.
 
 ## Development setup
 
@@ -27,7 +27,6 @@ Install Node.js LTS 22+, Rust with the stable MSVC toolchain, Visual Studio Buil
 
     git clone https://github.com/YuvixSinh/habittracker.git
     cd habittracker
-    git switch test
     npm install
     npm run tauri dev
 
@@ -60,7 +59,10 @@ Daymark is designed for offline personal use. It does not create an account or s
 ## Repository guide
 
 - docs/architecture.md — application boundaries and data flow.
+- docs/data-contracts.md — frontend/Rust storage contracts.
 - docs/implementation-status.md — feature and validation status.
+- docs/privacy.md — local data and backup privacy.
 - docs/release-checklist.md — packaging and tester handoff checklist.
 - docs/ux-flows.md — user-flow notes.
+- docs/AGENT_HANDOFF.md — development handoff notes.
 - LICENSE — project license.
