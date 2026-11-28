@@ -1319,7 +1319,7 @@ footer {
 .welcome-wave {
   position: absolute;
   z-index: 0;
-  right: 0;
+  right: -4%;
   bottom: 0;
   display: grid;
   width: 76%;
