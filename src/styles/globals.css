@@ -61,8 +61,8 @@ button:focus-visible,
 }
 .brand-mark-icon {
   display: block;
-  width: 23px;
-  height: 23px;
+  width: 26px;
+  height: 26px;
 }
 .brand-mark:focus-visible {
   outline: 2px solid var(--focus);
@@ -3516,12 +3516,15 @@ footer,
   margin-bottom: 20px;
 }
 .app.sidebar-collapsed .sidebar-toggle {
-  margin: -15px 0 20px auto;
+  align-self: center;
+  margin: -15px 0 20px;
 }
 @media (max-width: 620px) {
-  .sidebar-toggle,
-  .app.sidebar-collapsed .sidebar-toggle {
+  .sidebar-toggle {
     margin: -11px 0 16px auto;
+  }
+  .app.sidebar-collapsed .sidebar-toggle {
+    margin: -11px 0 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
