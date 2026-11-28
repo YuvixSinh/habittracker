@@ -1107,6 +1107,31 @@ footer {
   fill: var(--ink-muted);
   font-size: 12px;
 }
+.chart-hover-guide {
+  stroke: color-mix(in srgb, var(--accent) 72%, transparent);
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+  pointer-events: none;
+}
+.chart-value-tooltip {
+  pointer-events: none;
+}
+.chart-value-tooltip rect {
+  fill: var(--surface-raised);
+  stroke: color-mix(in srgb, var(--accent) 62%, var(--border));
+  stroke-width: 1;
+  filter: drop-shadow(0 3px 8px rgb(0 0 0 / 38%));
+}
+.chart-value-tooltip text {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+.chart-value-tooltip .chart-value-tooltip-subtitle {
+  fill: var(--ink-muted);
+  font-size: 10px;
+  font-weight: 450;
+}
 .trend-line {
   fill: none;
   stroke: var(--accent);
@@ -1119,6 +1144,19 @@ footer {
   stroke: var(--surface);
   stroke-width: 2;
   cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    transform 160ms var(--motion-ease),
+    filter 160ms var(--motion-ease);
+}
+.trend-point.is-active {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent));
+  transform: scale(1.45);
+}
+.trend-line.is-active {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent));
+  stroke-width: 3.5;
 }
 .trend-point:focus-visible {
   outline: 3px solid var(--focus);
@@ -3341,6 +3379,24 @@ footer,
   opacity: 0.9;
   transition: d 240ms var(--motion-ease);
 }
+.habit-series-line.is-active {
+  filter: drop-shadow(0 0 3px currentColor);
+  opacity: 1;
+  stroke-width: 3.5;
+}
+.habit-series-point {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    transform 160ms var(--motion-ease),
+    filter 160ms var(--motion-ease);
+}
+.habit-series-point.is-active {
+  filter: drop-shadow(0 0 4px currentColor);
+  transform: scale(1.65);
+}
 .habit-series-legend {
   display: flex;
   flex-wrap: wrap;
@@ -3420,16 +3476,35 @@ footer,
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+  transition:
+    stroke-width 160ms var(--motion-ease),
+    filter 160ms var(--motion-ease);
+}
+.mood-series-line.is-active {
+  filter: drop-shadow(0 0 3px currentColor);
+  stroke-width: 3.5;
 }
 .mood-point {
   fill: var(--surface);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    transform 160ms var(--motion-ease),
+    filter 160ms var(--motion-ease);
+}
+.mood-point.is-active,
+.mood-chart-hour.is-active .mood-point {
+  filter: drop-shadow(0 0 4px currentColor);
+  transform: scale(1.45);
 }
 .mood-point-mood {
+  color: #8aa8d8;
   stroke: #8aa8d8;
 }
 .mood-point-energy {
+  color: #71a99a;
   stroke: #71a99a;
 }
 .mood-point-overlap-ring {
@@ -3463,9 +3538,17 @@ footer,
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+  transition:
+    stroke-width 160ms var(--motion-ease),
+    filter 160ms var(--motion-ease);
 }
-.monthly-mood-line { stroke: #8aa8d8; }
-.monthly-energy-line { stroke: #71a99a; }
+.monthly-mood-line.is-active,
+.monthly-energy-line.is-active {
+  filter: drop-shadow(0 0 3px currentColor);
+  stroke-width: 3.5;
+}
+.monthly-mood-line { color: #8aa8d8; stroke: #8aa8d8; }
+.monthly-energy-line { color: #71a99a; stroke: #71a99a; }
 .monthly-mood-day {
   cursor: pointer;
   outline: none;
@@ -3475,13 +3558,28 @@ footer,
   stroke: var(--focus);
   stroke-width: 3;
 }
+.monthly-mood-day circle,
+.monthly-mood-day rect {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    transform 160ms var(--motion-ease),
+    filter 160ms var(--motion-ease);
+}
+.monthly-mood-day.is-active circle,
+.monthly-mood-day.is-active rect {
+  filter: drop-shadow(0 0 4px currentColor);
+  transform: scale(1.45);
+}
 .monthly-mood-point {
+  color: #8aa8d8;
   fill: var(--surface);
   stroke: #8aa8d8;
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .monthly-energy-point {
+  color: #71a99a;
   fill: var(--surface);
   stroke: #71a99a;
   stroke-width: 2;

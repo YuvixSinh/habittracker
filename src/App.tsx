@@ -1612,6 +1612,7 @@ function MoodHoursCard({
 }
 
 function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string }) {
+  const [activeHour, setActiveHour] = useState<number | null>(null);
   if (entries.length === 0) {
     return <p className="mood-chart-empty">Log an hour to see your mood and energy trend.</p>;
   }
@@ -1626,6 +1627,12 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
   const ordered = [...entries].sort((a, b) => a.hour - b.hour);
   const points = (key: "mood" | "energy") =>
     ordered.map((entry) => `${xFor(entry.hour)},${yFor(entry[key])}`).join(" ");
+  const activeEntry = ordered.find((entry) => entry.hour === activeHour);
+  const activeX = activeEntry ? xFor(activeEntry.hour) : 0;
+  const activeY = activeEntry ? Math.min(yFor(activeEntry.mood), yFor(activeEntry.energy)) : 0;
+  const tooltipWidth = 182;
+  const tooltipX = Math.max(left, Math.min(activeX - tooltipWidth / 2, right - tooltipWidth));
+  const tooltipY = activeY > top + 46 ? activeY - 40 : activeY + 10;
 
   return (
     <div className="mood-trend-chart">
@@ -1669,12 +1676,37 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
         ))}
         {ordered.length > 1 && (
           <>
-            <polyline points={points("mood")} className="mood-series-line mood-series-mood" />
-            <polyline points={points("energy")} className="mood-series-line mood-series-energy" />
+            <polyline
+              points={points("mood")}
+              className={`mood-series-line mood-series-mood ${activeEntry ? "is-active" : ""}`}
+            />
+            <polyline
+              points={points("energy")}
+              className={`mood-series-line mood-series-energy ${activeEntry ? "is-active" : ""}`}
+            />
           </>
         )}
+        {activeEntry && (
+          <line
+            x1={activeX}
+            x2={activeX}
+            y1={top}
+            y2={bottom}
+            className="chart-hover-guide"
+          />
+        )}
         {ordered.map((entry) => (
-          <g key={`${date}:${entry.hour}`}>
+          <g
+            key={`${date}:${entry.hour}`}
+            className={`mood-chart-hour ${activeHour === entry.hour ? "is-active" : ""}`}
+            role="img"
+            tabIndex={0}
+            aria-label={`${String(entry.hour).padStart(2, "0")}:00 · mood ${entry.mood} out of 10 · energy ${entry.energy} out of 10`}
+            onMouseEnter={() => setActiveHour(entry.hour)}
+            onMouseLeave={() => setActiveHour(null)}
+            onFocus={() => setActiveHour(entry.hour)}
+            onBlur={() => setActiveHour(null)}
+          >
             {entry.mood === entry.energy ? (
               <g className="mood-point-overlap">
                 <circle
@@ -1712,6 +1744,14 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
             )}
           </g>
         ))}
+        {activeEntry && (
+          <g className="chart-value-tooltip" pointerEvents="none">
+            <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height="28" rx="7" />
+            <text x={tooltipX + tooltipWidth / 2} y={tooltipY + 18} textAnchor="middle">
+              {`${String(activeEntry.hour).padStart(2, "0")}:00 · Mood ${activeEntry.mood} · Energy ${activeEntry.energy}`}
+            </text>
+          </g>
+        )}
       </svg>
     </div>
   );
