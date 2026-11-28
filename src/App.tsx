@@ -753,7 +753,21 @@ export default function App() {
           aria-label="Go to homepage"
           title="Homepage"
         >
-          D
+          <svg
+            className="brand-mark-icon"
+            viewBox="0 0 28 28"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle cx="14" cy="8" r="2.4" fill="currentColor" />
+            <path
+              d="M7 18a7 7 0 0 1 14 0M4.5 19.5h19M14 3.2v1.5M6.6 8l1.3.7M21.4 8l-1.3.7"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
         <button
           className="sidebar-toggle"
@@ -1575,7 +1589,6 @@ function MoodHoursCard({
           <span className="mood-total">{entries.length} logged</span>
         </div>
       </div>
-      {!home && <MoodTrendChart entries={entries} date={date} />}
       <div className="mood-hours" aria-label={`Mood and energy check-in times for ${date}`}>
         {HOURS.map((hourLabel) => {
           const hour = Number(hourLabel);
@@ -1593,6 +1606,7 @@ function MoodHoursCard({
           );
         })}
       </div>
+      {!home && <MoodTrendChart entries={entries} date={date} />}
     </section>
   );
 }

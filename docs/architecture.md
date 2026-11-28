@@ -1,20 +1,15 @@
-# Phase 1 Architecture
+# Daymark architecture
 
-The desktop application uses a Tauri 2 host. The webview loads a locally bundled React and TypeScript interface built by Vite. The Rust host is intentionally empty in Phase 1: later phases add typed commands and Rust-owned SQLite storage.
+Daymark is a Tauri 2 desktop application. Vite builds the React and TypeScript interface into the local webview; Rust owns the SQLite database, migrations, validation, backups, and typed Tauri commands.
 
-## Process boundaries
+## Boundaries
 
-- React components own presentation and temporary view state.
-- Tauri commands will provide a narrow typed interface to Rust in later phases.
-- Rust will own database connections, migrations, repositories, file dialogs, and system integrations.
-- The frontend will never issue SQL or make remote HTTP requests.
+- src/App.tsx coordinates pages, local view state, and user actions.
+- src/components/ contains reusable screen components.
+- src/domain/ contains pure date, completion, mood, journal, and dashboard calculations.
+- src/api/ contains typed frontend wrappers around Tauri commands.
+- src-tauri/src/commands/ exposes validated commands for habits, mood, journal, captures, to-dos, and backups.
+- src-tauri/src/database/ opens the app-owned SQLite connection and applies migrations.
+- src-tauri/migrations/ contains the versioned SQL schema.
 
-## Phase 1 files
-
-- `src/App.tsx`: minimal Today and Settings views.
-- `src/styles/theme.css`: Tailwind import and dark/light/system design tokens.
-- `src-tauri/src/lib.rs`: minimal Tauri application builder.
-- `src-tauri/tauri.conf.json`: local frontend URL, CSP, window, and NSIS target.
-- `src-tauri/capabilities/default.json`: core webview permissions only.
-
-No user data is persisted in Phase 1.
+The frontend does not issue SQL and normal app flows do not use remote HTTP requests. Backup replacement runs transactionally so invalid input does not partially change the database. Habit schedules preserve historical entries when a habit is archived.

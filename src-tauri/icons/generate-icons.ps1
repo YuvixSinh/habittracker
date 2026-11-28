@@ -1,4 +1,4 @@
-# Draw simple local placeholder icons for the Daymark desktop shell.
+# Draw the Daymark sunrise mark for the desktop shell.
 Add-Type -AssemblyName System.Drawing
 
 function New-RoundedRectanglePath([single]$x, [single]$y, [single]$width, [single]$height, [single]$radius) {
@@ -25,20 +25,29 @@ foreach ($size in $sizes) {
     $scale = $size / 256.0
     $background = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 8, 10, 13))
     $paper = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 241, 245, 249))
+    $sun = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 224, 193, 119))
+    $mark = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 173, 200, 228), 15 * $scale)
+    $mark.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $mark.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
 
     $rounded = New-RoundedRectanglePath (12 * $scale) (12 * $scale) (232 * $scale) (232 * $scale) (52 * $scale)
     $graphics.FillPath($background, $rounded)
 
-    $font = [System.Drawing.Font]::new('Segoe UI', 142 * $scale, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-    $format = [System.Drawing.StringFormat]::new()
-    $format.Alignment = [System.Drawing.StringAlignment]::Center
-    $format.LineAlignment = [System.Drawing.StringAlignment]::Center
-    $graphics.DrawString('D', $font, $paper, [System.Drawing.RectangleF]::new(0, 10 * $scale, 256 * $scale, 240 * $scale), $format)
+    $graphics.FillEllipse($sun, 108 * $scale, 68 * $scale, 40 * $scale, 40 * $scale)
+    $start = [System.Drawing.PointF]::new(58 * $scale, 176 * $scale)
+    $controlOne = [System.Drawing.PointF]::new(76 * $scale, 102 * $scale)
+    $controlTwo = [System.Drawing.PointF]::new(180 * $scale, 102 * $scale)
+    $end = [System.Drawing.PointF]::new(198 * $scale, 176 * $scale)
+    $graphics.DrawBezier($mark, $start, $controlOne, $controlTwo, $end)
+    $graphics.DrawLine($mark, 45 * $scale, 188 * $scale, 211 * $scale, 188 * $scale)
+    $graphics.DrawLine($mark, 128 * $scale, 42 * $scale, 128 * $scale, 57 * $scale)
+    $graphics.DrawLine($mark, 74 * $scale, 62 * $scale, 86 * $scale, 71 * $scale)
+    $graphics.DrawLine($mark, 182 * $scale, 62 * $scale, 170 * $scale, 71 * $scale)
 
     $pngPath = Join-Path $iconDir ("{0}.png" -f $size)
     $bitmap.Save($pngPath, [System.Drawing.Imaging.ImageFormat]::Png)
     $pngPaths[$size] = $pngPath
-    $font.Dispose(); $format.Dispose(); $background.Dispose(); $paper.Dispose(); $rounded.Dispose()
+    $background.Dispose(); $paper.Dispose(); $sun.Dispose(); $mark.Dispose(); $rounded.Dispose()
     $graphics.Dispose(); $bitmap.Dispose()
 }
 
@@ -95,4 +104,4 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 foreach ($bytes in $entries) { $writer.Write($bytes) }
 [System.IO.File]::WriteAllBytes((Join-Path $iconDir 'icon.ico'), $ico.ToArray())
 $writer.Dispose(); $ico.Dispose()
-Write-Output "Created Daymark placeholder icons in $iconDir"
+Write-Output "Created Daymark sunrise icons in $iconDir"
