@@ -1,0 +1,19 @@
+import { useEffect, useMemo, useState } from "react";
+import { formatLocalDate } from "../domain/dates";
+import { formatClockTime, formatDuration, loadStudySessions, STUDY_SESSIONS_EVENT, type StudySession } from "../domain/studySessions";
+
+export function DailyStudySummary({ date }: { date: string }) {
+  const [allSessions, setAllSessions] = useState<StudySession[]>(loadStudySessions);
+  useEffect(() => {
+    const refresh = (event?: Event) => setAllSessions(event instanceof CustomEvent ? event.detail as StudySession[] : loadStudySessions());
+    window.addEventListener(STUDY_SESSIONS_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => { window.removeEventListener(STUDY_SESSIONS_EVENT, refresh); window.removeEventListener("storage", refresh); };
+  }, []);
+  const sessions = useMemo(() => allSessions.filter((session) => formatLocalDate(new Date(session.startedAt)) === date).sort((a, b) => a.startedAt.localeCompare(b.startedAt)), [allSessions, date]);
+  const total = sessions.reduce((seconds, session) => seconds + session.durationSeconds, 0);
+  return <section className="panel daily-study-panel" aria-labelledby="daily-study-title">
+    <div className="section-heading"><div><span className="section-icon">◷</span><div><h2 id="daily-study-title">Study time</h2><p className="journal-meta">{formatDuration(total)} · {sessions.length} session{sessions.length === 1 ? "" : "s"}</p></div></div></div>
+    {sessions.length === 0 ? <p className="daily-study-empty">No study sessions logged for this day yet.</p> : <ul className="daily-study-list">{sessions.map((session) => <li key={session.id}><span className="study-session-dot"/><div><strong>{session.taskTitle ?? "General study"}</strong><small>{formatClockTime(session.startedAt)} – {formatClockTime(session.endedAt)} · {formatDuration(session.durationSeconds)}</small>{session.notes && <p>{session.notes}</p>}</div></li>)}</ul>}
+  </section>;
+}

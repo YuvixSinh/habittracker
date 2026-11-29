@@ -21,6 +21,7 @@ import { journalApi, validateJournalContent } from "./api/journal";
 import { capturesApi } from "./api/captures";
 import { type MoodInput, moodApi } from "./api/mood";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
+import { DailyStudySummary } from "./components/DailyStudySummary";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { PlannerPage } from "./components/PlannerPage";
 import {
@@ -41,7 +42,7 @@ import { todosApi } from "./api/todos";
 import type { DailyCapture, Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry, TodoItem } from "./types/models";
 
 type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
-type DashboardSection = "habits" | "plan-study";
+type DashboardSection = "focus" | "habits";
 type Theme = "dark" | "light" | "system";
 type WelcomeStage = "name" | "greeting" | "main";
 const THEME_STORAGE_KEY = "daymark.theme";
@@ -158,7 +159,7 @@ export default function App() {
   const [welcome, setWelcome] = useState(loadWelcomeState);
   const [nameDraft, setNameDraft] = useState("");
   const [page, setPage] = useState<Page>("dashboard");
-  const [dashboardSection, setDashboardSection] = useState<DashboardSection>("habits");
+  const [dashboardSection, setDashboardSection] = useState<DashboardSection>("focus");
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
@@ -913,11 +914,11 @@ export default function App() {
         ) : page === "dashboard" ? (
           <>
           <div className="dashboard-section-switcher" role="tablist" aria-label="Dashboard sections">
+            <button role="tab" aria-selected={dashboardSection === "focus"} className={dashboardSection === "focus" ? "selected" : ""} onClick={() => setDashboardSection("focus")}>Focus</button>
             <button role="tab" aria-selected={dashboardSection === "habits"} className={dashboardSection === "habits" ? "selected" : ""} onClick={() => setDashboardSection("habits")}>Habits</button>
-            <button role="tab" aria-selected={dashboardSection === "plan-study"} className={dashboardSection === "plan-study" ? "selected" : ""} onClick={() => setDashboardSection("plan-study")}>Plan &amp; study</button>
           </div>
           <div className="dashboard-section-view" key={dashboardSection} role="tabpanel">
-          {dashboardSection === "plan-study" ? <PlannerPage /> : habits.length === 0 ? (
+          {dashboardSection === "focus" ? <PlannerPage /> : habits.length === 0 ? (
             <section className="dashboard-welcome" aria-labelledby="dashboard-empty-title">
               <div className="setup-copy">
                 <p className="eyebrow">YOUR WORKSPACE</p>
@@ -1086,24 +1087,7 @@ export default function App() {
                 {page === "journal" && <div className="panel journal-prompt-card"><p className="eyebrow">A SMALL SPARK</p><h2>What felt worth keeping from today?</h2><button type="button" className="secondary-button" onClick={() => changeJournalContent(`${journalContent}${journalContent.trim() ? "\n\n" : ""}What felt worth keeping from today?\n`)}>Use prompt</button></div>}
               </section>
             )}
-            {page === "today" && (
-              <div className="daily-progress-strip" aria-label="Daily habit progress">
-                <span>
-                  {summary.completed} of {summary.total} habits complete
-                </span>
-                <div
-                  className="daily-progress-track"
-                  role="progressbar"
-                  aria-label="Daily habit completion"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={summary.percentage}
-                >
-                  <span style={{ width: `${summary.percentage}%` }} />
-                </div>
-                <strong>{summary.percentage}%</strong>
-              </div>
-            )}
+            {page === "today" && <DailyStudySummary date={date} />}
             {page === "today" && (
                 <section className="panel todo-panel" aria-labelledby="todo-title">
                   <div className="section-heading todo-heading">
@@ -1143,7 +1127,7 @@ export default function App() {
                               onChange={() => void toggleTodo(item)}
                               aria-label={`Mark ${item.title} ${item.completed ? "open" : "complete"}`}
                             />
-                            <span>{item.title}</span>
+                            <span className="daily-todo-copy"><span>{item.title}</span>{item.details && <small>{item.details}</small>}</span>
                           </label>
                           <button
                             type="button"
@@ -1159,6 +1143,13 @@ export default function App() {
                     </ul>
                   )}
                 </section>
+            )}
+            {page === "today" && (
+              <div className="daily-progress-strip" aria-label="Daily habit progress">
+                <span>{summary.completed} of {summary.total} habits complete</span>
+                <div className="daily-progress-track" role="progressbar" aria-label="Daily habit completion" aria-valuemin={0} aria-valuemax={100} aria-valuenow={summary.percentage}><span style={{ width: `${summary.percentage}%` }} /></div>
+                <strong>{summary.percentage}%</strong>
+              </div>
             )}
             {(page === "today" || page === "habits") && (
               <section className="panel habit-panel">
