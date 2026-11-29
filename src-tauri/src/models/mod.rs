@@ -113,6 +113,7 @@ pub struct TodoItem {
     pub id: String,
     pub date: String,
     pub title: String,
+    pub details: Option<String>,
     pub completed: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -123,6 +124,7 @@ pub struct TodoItem {
 pub struct CreateTodoInput {
     pub date: String,
     pub title: String,
+    pub details: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,6 +132,7 @@ pub struct CreateTodoInput {
 pub struct UpdateTodoInput {
     pub id: String,
     pub title: Option<String>,
+    pub details: Option<String>,
     pub completed: Option<bool>,
 }
 

@@ -5,14 +5,12 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   LayoutDashboard,
   ListChecks,
   NotebookPen,
   Pencil,
   SlidersHorizontal,
   SunMoon,
-  Timer,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,7 +21,6 @@ import { journalApi, validateJournalContent } from "./api/journal";
 import { capturesApi } from "./api/captures";
 import { type MoodInput, moodApi } from "./api/mood";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
-import { FocusPage } from "./components/FocusPage";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { PlannerPage } from "./components/PlannerPage";
 import {
@@ -43,7 +40,8 @@ import { moodAverages } from "./domain/mood";
 import { todosApi } from "./api/todos";
 import type { DailyCapture, Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry, TodoItem } from "./types/models";
 
-type Page = "dashboard" | "today" | "habits" | "journal" | "planner" | "focus" | "settings";
+type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
+type DashboardSection = "habits" | "plan-study";
 type Theme = "dark" | "light" | "system";
 type WelcomeStage = "name" | "greeting" | "main";
 const THEME_STORAGE_KEY = "daymark.theme";
@@ -160,6 +158,7 @@ export default function App() {
   const [welcome, setWelcome] = useState(loadWelcomeState);
   const [nameDraft, setNameDraft] = useState("");
   const [page, setPage] = useState<Page>("dashboard");
+  const [dashboardSection, setDashboardSection] = useState<DashboardSection>("habits");
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
@@ -789,8 +788,6 @@ export default function App() {
               ["today", "Day detail", "Check in on today’s habits", CalendarCheck2],
               ["habits", "Habits", "Build and manage your routines", ListChecks],
               ["journal", "Journal", "Write and revisit daily notes", NotebookPen],
-              ["planner", "Planner", "Plan tasks across your days", ClipboardList],
-              ["focus", "Focus", "Work in calm focus sessions", Timer],
               ["settings", "Settings", "Personalise your Daymark workspace", SlidersHorizontal],
             ] as const
           ).map(([key, label, description, Icon]) => (
@@ -851,11 +848,7 @@ export default function App() {
                     ? "Habits"
                     : page === "journal"
                       ? "Journal"
-                    : page === "planner"
-                      ? "Planner"
-                      : page === "focus"
-                        ? "Focus"
-                        : "Settings"}
+                    : "Settings"}
               </h1>
             </div>
             {(page === "today" || page === "journal") && (
@@ -886,11 +879,7 @@ export default function App() {
             {error}
           </p>
         )}
-        {page === "planner" ? (
-          <PlannerPage />
-        ) : page === "focus" ? (
-          <FocusPage />
-        ) : page === "settings" ? (
+        {page === "settings" ? (
           <>
             <section className="panel settings-panel">
               <p className="eyebrow">PERSONALISE YOUR SPACE</p>
@@ -922,7 +911,13 @@ export default function App() {
             />
           </>
         ) : page === "dashboard" ? (
-          habits.length === 0 ? (
+          <>
+          <div className="dashboard-section-switcher" role="tablist" aria-label="Dashboard sections">
+            <button role="tab" aria-selected={dashboardSection === "habits"} className={dashboardSection === "habits" ? "selected" : ""} onClick={() => setDashboardSection("habits")}>Habits</button>
+            <button role="tab" aria-selected={dashboardSection === "plan-study"} className={dashboardSection === "plan-study" ? "selected" : ""} onClick={() => setDashboardSection("plan-study")}>Plan &amp; study</button>
+          </div>
+          <div className="dashboard-section-view" key={dashboardSection} role="tabpanel">
+          {dashboardSection === "plan-study" ? <PlannerPage /> : habits.length === 0 ? (
             <section className="dashboard-welcome" aria-labelledby="dashboard-empty-title">
               <div className="setup-copy">
                 <p className="eyebrow">YOUR WORKSPACE</p>
@@ -1014,7 +1009,9 @@ export default function App() {
                 home
               />
             </div>
-          )
+          )}
+          </div>
+          </>
         ) : (
           <>
             {(page === "today" || page === "journal") && (

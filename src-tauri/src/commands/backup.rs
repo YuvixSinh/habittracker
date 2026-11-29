@@ -7,7 +7,7 @@ use tauri::State;
 
 use crate::{database::Database, error::AppError};
 
-const BACKUP_VERSION: u32 = 4;
+const BACKUP_VERSION: u32 = 5;
 const MAX_JOURNAL_CHARS: usize = 100_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +96,8 @@ struct BackupTodoItem {
     id: String,
     date: String,
     title: String,
+    #[serde(default)]
+    details: Option<String>,
     completed: bool,
     created_at: String,
     updated_at: String,
@@ -282,6 +284,7 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
         if !valid_date(&row.date)
             || row.title.trim().is_empty()
             || row.title.chars().count() > 160
+            || row.details.as_ref().is_some_and(|details| details.chars().count() > 2000)
             || !valid_timestamp(&row.created_at)
             || !valid_timestamp(&row.updated_at)
         {
@@ -310,7 +313,7 @@ fn parse_backup(json: &str) -> Result<BackupEnvelope, AppError> {
     if backup.app != "Daymark" {
         return Err(validation_error("This file is not a Daymark backup."));
     }
-    if backup.version != 1 && backup.version != 2 && backup.version != 3 && backup.version != BACKUP_VERSION {
+    if backup.version != 1 && backup.version != 2 && backup.version != 3 && backup.version != 4 && backup.version != BACKUP_VERSION {
         return Err(validation_error("This backup version is not supported."));
     }
     if !valid_timestamp(&backup.exported_at) {
@@ -398,7 +401,7 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut todo_statement = connection.prepare(
-        "SELECT id, date, title, completed, created_at, updated_at FROM todo_items ORDER BY date, created_at",
+        "SELECT id, date, title, details, completed, created_at, updated_at FROM todo_items ORDER BY date, created_at",
     )?;
     let todo_items = todo_statement
         .query_map([], |row| {
@@ -406,9 +409,10 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
                 id: row.get(0)?,
                 date: row.get(1)?,
                 title: row.get(2)?,
-                completed: row.get(3)?,
-                created_at: row.get(4)?,
-                updated_at: row.get(5)?,
+                details: row.get(3)?,
+                completed: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -462,8 +466,8 @@ fn insert_backup(transaction: &Transaction<'_>, data: &BackupData) -> Result<(),
     }
     for row in &data.todo_items {
         transaction.execute(
-            "INSERT INTO todo_items (id,date,title,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
-            params![row.id, row.date, row.title, row.completed, row.created_at, row.updated_at],
+            "INSERT INTO todo_items (id,date,title,details,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![row.id, row.date, row.title, row.details, row.completed, row.created_at, row.updated_at],
         )?;
     }
     for row in &data.daily_captures {
@@ -617,7 +621,7 @@ mod tests {
         let json = serde_json::to_string(&backup).unwrap();
         let parsed: BackupEnvelope = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.app, "Daymark");
-        assert_eq!(parsed.version, 4);
+        assert_eq!(parsed.version, 5);
         assert!(super::valid_timestamp(&parsed.exported_at));
         assert_eq!(parsed.data.habits.len(), 1);
         assert_eq!(parsed.data.habit_entries.len(), 1);

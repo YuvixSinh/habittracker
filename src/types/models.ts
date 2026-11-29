@@ -49,6 +49,7 @@ export type TodoItem = {
   id: string;
   date: string;
   title: string;
+  details: string | null;
   completed: boolean;
   createdAt: string;
   updatedAt: string;
