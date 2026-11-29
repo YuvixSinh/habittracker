@@ -130,6 +130,7 @@ afterEach(() => {
 describe("new rendered Daymark flows", () => {
   it("switches the habit type control and expands numeric fields", async () => {
     await renderReadyApp();
+    fireEvent.click(screen.getByRole("tab", { name: "Habits" }));
     fireEvent.click(screen.getByRole("button", { name: "Add your first habit" }));
     const checkOff = screen.getAllByRole("button").find((button) => button.textContent?.includes("Check off"));
     expect(checkOff).toBeTruthy();

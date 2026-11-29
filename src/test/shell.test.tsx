@@ -25,20 +25,11 @@ describe("Daymark shell", () => {
     expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
   });
 
-  it("opens on a clear empty dashboard with a collapsed, expandable sidebar", () => {
+  it("opens on the Focus dashboard with a collapsed, expandable sidebar", () => {
     renderReadyApp();
-    expect(screen.queryByRole("button", { name: "Previous month" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Go to today" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: /\d{4}/ })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Dashboard" })).toBeNull();
-    expect(screen.queryByText("Take what helps. Leave the rest.")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Start with one small habit." })).toBeTruthy();
-    expect(
-      screen.getByText("Your workspace is ready. Add a habit whenever you’re ready."),
-    ).toBeTruthy();
-    expect(screen.queryByLabelText("Month summary")).toBeNull();
-    expect(document.querySelector(".quick-journal")).toBeNull();
-    expect(document.querySelector(".dashboard-workspace")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Focus" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Previous month" })).toBeTruthy();
     const expand = screen.getByRole("button", { name: "Expand sidebar" });
     expect(expand.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(expand);
@@ -48,6 +39,8 @@ describe("Daymark shell", () => {
     expect(
       screen.getByRole("button", { name: "Expand sidebar" }).getAttribute("aria-expanded"),
     ).toBe("false");
+    fireEvent.click(screen.getByRole("tab", { name: "Habits" }));
+    expect(screen.getByRole("heading", { name: "Start with one small habit." })).toBeTruthy();
   });
 
   it("opens Settings and changes the selected theme", () => {
@@ -60,12 +53,14 @@ describe("Daymark shell", () => {
 
   it("opens the habit form from the empty dashboard", () => {
     renderReadyApp();
+    fireEvent.click(screen.getByRole("tab", { name: "Habits" }));
     fireEvent.click(screen.getByRole("button", { name: "Add your first habit" }));
     expect(screen.getByRole("heading", { name: "Add a habit" })).toBeTruthy();
   });
 
   it("keeps a cancelled habit form mounted long enough for its exit animation", () => {
     renderReadyApp();
+    fireEvent.click(screen.getByRole("tab", { name: "Habits" }));
     fireEvent.click(screen.getByRole("button", { name: "Add your first habit" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(document.querySelector(".modal-backdrop.is-closing")).toBeTruthy();
