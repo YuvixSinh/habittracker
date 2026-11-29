@@ -3626,6 +3626,243 @@ footer,
   align-self: center;
   margin: -15px 0 20px;
 }
+.planner-panel,
+.focus-panel,
+.focus-history {
+  padding: 22px 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 0;
+  background: transparent;
+}
+.planner-title-row {
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+.planner-title-row h2,
+.focus-panel h2,
+.focus-history h2 {
+  margin: 0;
+}
+.planner-title-row p:not(.eyebrow),
+.focus-intro {
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+}
+.planner-view-switch,
+.focus-modes {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.planner-view-switch button,
+.focus-modes button {
+  border: 0;
+  border-radius: 6px;
+  padding: 7px 11px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.planner-view-switch button.selected,
+.focus-modes button.selected {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.planner-month-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 16px 0 12px;
+}
+.planner-day-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 0 12px;
+}
+.planner-day-strip button,
+.planner-day {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  min-width: 52px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 8px 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.planner-day-strip button.selected,
+.planner-day.selected {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--ink);
+}
+.planner-day-strip button span,
+.planner-day span,
+.planner-day small {
+  font-size: 11px;
+}
+.planner-day-strip button strong,
+.planner-day strong {
+  font-size: 15px;
+}
+.planner-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin: 16px 0;
+}
+.planner-calendar .planner-day {
+  min-height: 76px;
+  align-content: start;
+  border-color: color-mix(in srgb, var(--border) 65%, transparent);
+}
+.planner-task-heading {
+  margin: 12px 0 10px;
+}
+.planner-task-heading > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.planner-task-heading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.planner-task-heading span,
+.focus-history .panel-title-row > span {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+.planner-add-form {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+.planner-add-form input,
+.focus-task-label select {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 10px 12px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.planner-add-form button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.planner-task-list {
+  margin-top: 8px;
+}
+.planner-empty {
+  padding: 24px 0;
+  color: var(--ink-muted);
+}
+.planner-empty p {
+  margin: 0 0 4px;
+  color: var(--ink);
+}
+.focus-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr);
+  gap: 28px;
+  align-items: start;
+}
+.focus-panel {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.focus-panel > .eyebrow,
+.focus-panel > h2,
+.focus-panel > .focus-intro {
+  justify-self: stretch;
+}
+.focus-modes {
+  margin-top: 8px;
+}
+.focus-clock {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(280px, 68vw);
+  aspect-ratio: 1;
+  margin: 8px 0;
+}
+.focus-clock svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.focus-clock-track,
+.focus-clock-progress {
+  fill: none;
+  stroke-width: 3;
+}
+.focus-clock-track {
+  stroke: var(--border);
+}
+.focus-clock-progress {
+  stroke: var(--accent);
+  stroke-dasharray: 1;
+  transition: stroke-dashoffset 240ms linear;
+}
+.focus-clock strong {
+  font-size: clamp(42px, 8vw, 64px);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.focus-task-label {
+  display: grid;
+  gap: 7px;
+  width: min(100%, 390px);
+  color: var(--ink-muted);
+  text-align: left;
+  font-size: 13px;
+}
+.focus-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.focus-selected-task {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+.focus-history ul {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.focus-history li {
+  display: grid;
+  gap: 3px;
+  padding: 10px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.focus-history li small {
+  color: var(--ink-muted);
+}
+@media (max-width: 760px) {
+  .focus-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 620px) {
   .sidebar-toggle {
     margin: -11px 0 16px auto;

@@ -5,12 +5,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   LayoutDashboard,
   ListChecks,
   NotebookPen,
   Pencil,
   SlidersHorizontal,
   SunMoon,
+  Timer,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +23,9 @@ import { journalApi, validateJournalContent } from "./api/journal";
 import { capturesApi } from "./api/captures";
 import { type MoodInput, moodApi } from "./api/mood";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
+import { FocusPage } from "./components/FocusPage";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
+import { PlannerPage } from "./components/PlannerPage";
 import {
   formatLocalDate,
   msUntilNextLocalDay,
@@ -39,7 +43,7 @@ import { moodAverages } from "./domain/mood";
 import { todosApi } from "./api/todos";
 import type { DailyCapture, Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry, TodoItem } from "./types/models";
 
-type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
+type Page = "dashboard" | "today" | "habits" | "journal" | "planner" | "focus" | "settings";
 type Theme = "dark" | "light" | "system";
 type WelcomeStage = "name" | "greeting" | "main";
 const THEME_STORAGE_KEY = "daymark.theme";
@@ -785,6 +789,8 @@ export default function App() {
               ["today", "Day detail", "Check in on today’s habits", CalendarCheck2],
               ["habits", "Habits", "Build and manage your routines", ListChecks],
               ["journal", "Journal", "Write and revisit daily notes", NotebookPen],
+              ["planner", "Planner", "Plan tasks across your days", ClipboardList],
+              ["focus", "Focus", "Work in calm focus sessions", Timer],
               ["settings", "Settings", "Personalise your Daymark workspace", SlidersHorizontal],
             ] as const
           ).map(([key, label, description, Icon]) => (
@@ -845,7 +851,11 @@ export default function App() {
                     ? "Habits"
                     : page === "journal"
                       ? "Journal"
-                      : "Settings"}
+                    : page === "planner"
+                      ? "Planner"
+                      : page === "focus"
+                        ? "Focus"
+                        : "Settings"}
               </h1>
             </div>
             {(page === "today" || page === "journal") && (
@@ -876,7 +886,11 @@ export default function App() {
             {error}
           </p>
         )}
-        {page === "settings" ? (
+        {page === "planner" ? (
+          <PlannerPage />
+        ) : page === "focus" ? (
+          <FocusPage />
+        ) : page === "settings" ? (
           <>
             <section className="panel settings-panel">
               <p className="eyebrow">PERSONALISE YOUR SPACE</p>
