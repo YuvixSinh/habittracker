@@ -1,13 +1,12 @@
-import { ChevronLeft, ChevronRight, ChevronDown, Plus, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { todosApi } from "../api/todos";
 import { formatLocalDate } from "../domain/dates";
-import { formatClockTime, formatDuration, loadStudySessions, STUDY_SESSIONS_EVENT, type StudySession } from "../domain/studySessions";
+import { formatClockTime, formatDuration, loadStudySessions, STUDY_SESSIONS_EVENT, studySessionSliceForDate, type StudySession } from "../domain/studySessions";
 import type { TodoItem } from "../types/models";
 import { FocusPage } from "./FocusPage";
 
 const monthLabel = (date: Date) => date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-const localDate = (iso: string) => formatLocalDate(new Date(iso));
 type CalendarView = "day" | "week" | "month";
 
 function hourMinute(date: Date) { return date.getHours() * 60 + date.getMinutes(); }
@@ -16,12 +15,14 @@ function DayTimeline({ date, sessions, onSelect, compact = false }: { date: stri
   return <div className={`study-timeline ${compact ? "compact" : ""}`} aria-label={`Study timeline for ${date}`}>
     {Array.from({ length: 24 }, (_, hour) => <div className="study-hour" key={hour}><span>{String(hour).padStart(2, "0")}:00</span><i /></div>)}
     {sessions.map((session) => {
-      const start = new Date(session.startedAt);
-      const top = Math.min(99, hourMinute(start) / 1440 * 100);
-      const blockSeconds = Math.max(60, (Date.parse(session.endedAt) - Date.parse(session.startedAt)) / 1000);
+      const slice = studySessionSliceForDate(session, date);
+      if (!slice) return null;
+      const top = Math.min(99, hourMinute(new Date(slice.startedAt)) / 1440 * 100);
+      const blockSeconds = Math.max(60, slice.durationSeconds);
       const height = Math.max(compact ? 4 : 2.2, Math.min(100 - top, blockSeconds / 864 * 100));
-      return <button key={session.id} className="study-block" style={{ top: `${top}%`, height: `${height}%` }} onClick={() => onSelect(session)} aria-label={`${session.taskTitle ?? "General study"}, ${formatClockTime(session.startedAt)} to ${formatClockTime(session.endedAt)}, ${formatDuration(session.durationSeconds)}`}>
-        <strong>{formatClockTime(session.startedAt)}</strong><span>{session.taskTitle ?? "General study"}</span>{!compact && <small>{formatDuration(session.durationSeconds)}</small>}
+      const color = session.subjectColor ?? "#a69b82";
+      return <button key={session.id} className="study-block" style={{ top: `${top}%`, height: `${height}%`, borderColor: color, borderLeftColor: color, backgroundColor: `color-mix(in srgb, ${color} 18%, var(--surface-raised))` }} onClick={() => onSelect(session)} aria-label={`${session.subjectName ?? session.taskTitle ?? "General study"}, ${formatClockTime(slice.startedAt)} to ${formatClockTime(slice.endedAt)}, ${formatDuration(slice.durationSeconds)}`}>
+        <strong>{formatClockTime(slice.startedAt)}–{formatClockTime(slice.endedAt)}</strong><span>{session.subjectName ?? session.taskTitle ?? "General study"}</span>{!compact && <small>{formatDuration(slice.durationSeconds)}</small>}
       </button>;
     })}
   </div>;
@@ -32,9 +33,11 @@ function SessionDetails({ session, onClose }: { session: StudySession; onClose: 
     <section className="panel study-session-details" role="dialog" aria-modal="true" aria-labelledby="study-session-title">
       <button type="button" className="study-session-close" onClick={onClose} aria-label="Close session details">×</button>
       <p className="eyebrow">STUDY SESSION</p>
-      <h2 id="study-session-title">{session.taskTitle ?? "General study"}</h2>
+      <h2 id="study-session-title">{session.subjectName ?? session.taskTitle ?? "General study"}</h2>
       <p className="study-session-range">{new Date(session.startedAt).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p>
+      {session.subjectName && <p className="study-session-subject"><span className="study-subject-dot" style={{ backgroundColor: session.subjectColor ?? "#a69b82" }}/>{session.subjectName}</p>}
       <div className="study-session-facts"><div><small>Started</small><strong>{formatClockTime(session.startedAt)}</strong></div><div><small>Finished</small><strong>{formatClockTime(session.endedAt)}</strong></div><div><small>Focused</small><strong>{formatDuration(session.durationSeconds)}</strong></div></div>
+      {session.taskTitle && <p className="study-session-task">Task · {session.taskTitle}</p>}
       <div className="study-session-notes"><small>Session notes</small><p>{session.notes || "No notes were added for this session."}</p></div>
       <button type="button" className="primary-button" onClick={onClose}>Done</button>
     </section>
@@ -111,9 +114,9 @@ export function PlannerPage() {
   const tasks = tasksByDate[selectedDate] ?? [];
   const openTasks = tasks.filter((task) => !task.completed);
   const completedTasks = tasks.filter((task) => task.completed);
-  const sessionsOn = (date: string) => sessions.filter((session) => localDate(session.startedAt) === date).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const sessionsOn = (date: string) => sessions.filter((session) => studySessionSliceForDate(session, date)).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const daySessions = sessionsOn(selectedDate);
-  const daySeconds = (date: string) => sessionsOn(date).reduce((total, session) => total + session.durationSeconds, 0);
+  const daySeconds = (date: string) => sessionsOn(date).reduce((total, session) => total + (studySessionSliceForDate(session, date)?.durationSeconds ?? 0), 0);
   const totalSeconds = daySeconds(selectedDate);
 
   return <div className="planner-study-layout">
@@ -128,18 +131,18 @@ export function PlannerPage() {
       </div>
       {view === "month" && <><div className="planner-weekdays" aria-hidden="true">{"SMTWTFS".split("").map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div><div className="planner-calendar month-view" role="grid" aria-label={monthLabel(month)}>
         {Array.from({ length: firstWeekday }, (_, index) => <span className="planner-day-empty" key={`empty-${index}`} />)}
-        {days.map((date) => { const open = (tasksByDate[date] ?? []).filter((task) => !task.completed).length; const seconds = daySeconds(date); const day = new Date(`${date}T12:00:00`); return <button key={date} role="gridcell" className={`planner-day ${selectedDate === date ? "selected" : ""} ${sessionsOn(date).length ? "has-sessions" : ""}`} onClick={() => setSelectedDate(date)} aria-pressed={selectedDate === date} aria-label={`${day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}, ${open} open tasks, ${formatDuration(seconds)} study time`}><span>{day.getDate()}</span><small>{open > 0 ? `${open} task${open === 1 ? "" : "s"}` : ""}</small><small className="planner-day-study-time">{seconds > 0 ? formatDuration(seconds) : ""}</small></button>; })}
+        {days.map((date) => { const open = (tasksByDate[date] ?? []).filter((task) => !task.completed).length; const seconds = daySeconds(date); const day = new Date(`${date}T12:00:00`); const colors = [...new Set(sessionsOn(date).map((session) => session.subjectColor).filter((color): color is string => Boolean(color)))].slice(0, 4); return <button key={date} role="gridcell" className={`planner-day ${selectedDate === date ? "selected" : ""} ${sessionsOn(date).length ? "has-sessions" : ""}`} onClick={() => setSelectedDate(date)} aria-pressed={selectedDate === date} aria-label={`${day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}, ${open} open tasks, ${formatDuration(seconds)} study time`}><span>{day.getDate()}</span><small>{open > 0 ? `${open} task${open === 1 ? "" : "s"}` : ""}</small><small className="planner-day-study-time">{seconds > 0 ? formatDuration(seconds) : ""}</small><span className="planner-subject-dots" aria-hidden="true">{colors.map((color) => <i key={color} style={{ backgroundColor: color }}/>)}</span></button>; })}
       </div></>}
-      {view === "week" && <div className="planner-week-grid">{weekDates.map((date) => <button key={date} className={`planner-week-day ${selectedDate === date ? "selected" : ""}`} onClick={() => selectDate(date)}><span>{new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</span><strong>{Number(date.slice(-2))}</strong><small>{formatDuration(daySeconds(date))}</small>{sessionsOn(date).slice(0, 2).map((session) => <em key={session.id}>{formatClockTime(session.startedAt)} · {session.taskTitle ?? "Study"}</em>)}{sessionsOn(date).length > 2 && <i>+{sessionsOn(date).length - 2} more</i>}{sessionsOn(date).length === 0 && <i>No study</i>}</button>)}</div>}
+      {view === "week" && <div className="planner-week-grid">{weekDates.map((date) => <button key={date} className={`planner-week-day ${selectedDate === date ? "selected" : ""}`} onClick={() => selectDate(date)}><span>{new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</span><strong>{Number(date.slice(-2))}</strong><small>{formatDuration(daySeconds(date))}</small>{sessionsOn(date).slice(0, 2).map((session) => { const slice = studySessionSliceForDate(session, date); return <em key={session.id} style={{ color: session.subjectColor ?? undefined }}>{slice && `${formatClockTime(slice.startedAt)}–${formatClockTime(slice.endedAt)}`} · {session.subjectName ?? session.taskTitle ?? "Study"}</em>; })}{sessionsOn(date).length > 2 && <i>+{sessionsOn(date).length - 2} more</i>}{sessionsOn(date).length === 0 && <i>No study</i>}</button>)}</div>}
       {view === "day" && <DayTimeline date={selectedDate} sessions={daySessions} onSelect={setSelectedSession} />}
-      {view === "month" && daySessions.length > 0 && <div className="study-session-list" aria-label="Sessions on selected date">{daySessions.map((session) => <button key={session.id} className="study-session-list-item" onClick={() => setSelectedSession(session)}><span className="study-session-dot" /><span><strong>{session.taskTitle ?? "General study"}</strong><small>{formatClockTime(session.startedAt)}–{formatClockTime(session.endedAt)}</small></span><b>{formatDuration(session.durationSeconds)}</b></button>)}</div>}
+      {view === "month" && daySessions.length > 0 && <div className="study-session-list" aria-label="Sessions on selected date">{daySessions.map((session) => { const slice = studySessionSliceForDate(session, selectedDate); return <button key={session.id} className="study-session-list-item" onClick={() => setSelectedSession(session)}><span className="study-session-dot" style={{ backgroundColor: session.subjectColor ?? undefined }} /><span><strong>{session.subjectName ?? session.taskTitle ?? "General study"}</strong><small>{slice && `${formatClockTime(slice.startedAt)}–${formatClockTime(slice.endedAt)}`}</small></span><b>{formatDuration(slice?.durationSeconds ?? 0)}</b></button>; })}</div>}
       {view === "week" && sessionsOn(selectedDate).length > 0 && <DayTimeline date={selectedDate} sessions={sessionsOn(selectedDate)} onSelect={setSelectedSession} compact />}
       <div className="planner-task-heading"><div><h3>{new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h3><span>{openTasks.length} open · {completedTasks.length} done</span></div></div>
       <form className="todo-add-form planner-add-form" onSubmit={(event) => void addTask(event)}><input value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={160} placeholder="Add a task…" aria-label="Add a task"/><button className="secondary-button" disabled={!draft.trim()}><Plus size={16}/> Add</button></form>
       {error && <p className="error-message" role="alert">{error}</p>}
       {tasks.length === 0 ? <div className="planner-empty"><p>No tasks for this day yet.</p><small>Add a task or start a study session when you’re ready.</small></div> : <ul className="todo-list planner-task-list">
-        {openTasks.map((task) => <li key={task.id} className="todo-item planner-task-item"><div className="planner-task-row"><button className="planner-task-expand" aria-label={`${expandedTask === task.id ? "Hide" : "Add or edit"} details for ${task.title}`} aria-expanded={expandedTask === task.id} onClick={() => { setExpandedTask(expandedTask === task.id ? null : task.id); setDetailsDraft(task.details ?? ""); }}><ChevronDown size={15} /></button><span className="planner-task-title">{task.title}</span><button className="todo-delete" aria-label={`Delete ${task.title}`} onClick={() => void deleteTask(task)}><Trash2 size={14}/></button><label className="planner-check"><input type="checkbox" checked={task.completed} onChange={() => void completeTask(task)}/><span className="sr-only">Complete {task.title}</span></label></div>{task.details && expandedTask !== task.id && <p className="planner-task-details-preview">{task.details}</p>}{expandedTask === task.id && <div className="planner-task-details"><label htmlFor={`details-${task.id}`}>Details <span>optional</span></label><textarea id={`details-${task.id}`} maxLength={2000} value={detailsDraft} onChange={(event) => setDetailsDraft(event.target.value)} placeholder="Add a note or useful next step…"/><button className="secondary-button" onClick={() => void saveDetails(task)}>Save details</button></div>}</li>)}
-        {completedTasks.length > 0 && <li className="planner-completed-group"><details><summary>Completed · {completedTasks.length}</summary>{completedTasks.map((task) => <div className="planner-task-row completed" key={task.id}><label className="planner-check"><input type="checkbox" checked onChange={() => void completeTask(task)}/><span className="sr-only">Reopen {task.title}</span></label><span className="planner-task-title">{task.title}</span><button className="todo-delete" aria-label={`Delete ${task.title}`} onClick={() => void deleteTask(task)}><Trash2 size={14}/></button></div>)}</details></li>}
+        {openTasks.map((task) => <li key={task.id} className="todo-item planner-task-item"><div className="planner-task-row"><label className="planner-check"><input type="checkbox" checked={task.completed} onChange={() => void completeTask(task)}/><span className="sr-only">Complete {task.title}</span></label><button className="planner-task-main" aria-expanded={expandedTask === task.id} aria-label={`${expandedTask === task.id ? "Hide" : "View or edit"} details for ${task.title}`} onClick={() => { setExpandedTask(expandedTask === task.id ? null : task.id); setDetailsDraft(task.details ?? ""); }}><strong className="planner-task-title">{task.title}</strong><small>{task.details || "Add a note"}</small></button><button className="todo-delete" aria-label={`Delete ${task.title}`} onClick={() => void deleteTask(task)}><Trash2 size={14}/></button></div>{expandedTask === task.id && <div className="planner-task-details"><label htmlFor={`details-${task.id}`}>A note for this task <span>optional</span></label><textarea id={`details-${task.id}`} maxLength={2000} value={detailsDraft} onChange={(event) => setDetailsDraft(event.target.value)} placeholder="What would help you get this done?"/><button className="secondary-button" onClick={() => void saveDetails(task)}>Save note</button></div>}</li>)}
+        {completedTasks.length > 0 && <li className="planner-completed-group"><details><summary>Completed <span>{completedTasks.length}</span></summary>{completedTasks.map((task) => <div className="planner-task-row completed" key={task.id}><label className="planner-check"><input type="checkbox" checked onChange={() => void completeTask(task)}/><span className="sr-only">Reopen {task.title}</span></label><span className="planner-task-title">{task.title}</span><button className="todo-delete" aria-label={`Delete ${task.title}`} onClick={() => void deleteTask(task)}><Trash2 size={14}/></button></div>)}</details></li>}
       </ul>}
       <div className="planner-study-history"><strong>{formatDuration(totalSeconds)} studied</strong><span>{daySessions.length} sessions logged on this day</span></div>
     </section>

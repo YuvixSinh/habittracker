@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import type { TodoItem } from "../types/models";
-import { formatDuration, normalizeStudySessions, publishStudySessions, STUDY_STORAGE_KEY, type StudySession } from "../domain/studySessions";
+import { formatDuration, normalizeStudySessions, normalizeStudySubjects, publishStudySessions, STUDY_STORAGE_KEY, type StudySession, type StudySubject } from "../domain/studySessions";
 
 type TimerStyle = "stopwatch" | "pomodoro";
-type SavedState = { style: TimerStyle; mode: "focus" | "break"; remainingMs: number; endsAt: number | null; startedAt: string | null; taskId: string; sessions: StudySession[] };
+type SavedState = { style: TimerStyle; mode: "focus" | "break"; remainingMs: number; endsAt: number | null; startedAt: string | null; taskId: string; subjectId: string; subjects: StudySubject[]; sessions: StudySession[] };
 type PendingSession = Omit<StudySession, "notes">;
-const DEFAULT_STATE: SavedState = { style: "stopwatch", mode: "focus", remainingMs: 0, endsAt: null, startedAt: null, taskId: "", sessions: [] };
+const DEFAULT_STATE: SavedState = { style: "stopwatch", mode: "focus", remainingMs: 0, endsAt: null, startedAt: null, taskId: "", subjectId: "", subjects: [], sessions: [] };
 
 function loadState(): SavedState {
   try {
     const parsed = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");
     const legacyTimer = parsed.mode !== undefined || parsed.remainingMs !== undefined;
-    return { ...DEFAULT_STATE, ...parsed, style: parsed.style ?? (legacyTimer ? "pomodoro" : "stopwatch"), startedAt: parsed.startedAt ?? null, sessions: normalizeStudySessions(parsed.sessions) };
+    const subjects = normalizeStudySubjects(parsed.subjects);
+    return { ...DEFAULT_STATE, ...parsed, style: parsed.style ?? (legacyTimer ? "pomodoro" : "stopwatch"), startedAt: parsed.startedAt ?? null, subjectId: subjects.some((subject) => subject.id === parsed.subjectId) ? parsed.subjectId : "", subjects, sessions: normalizeStudySessions(parsed.sessions) };
   } catch { return DEFAULT_STATE; }
 }
 
@@ -20,14 +21,18 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
   const [now, setNow] = useState(Date.now());
   const [pendingSession, setPendingSession] = useState<PendingSession | null>(null);
   const [sessionNotes, setSessionNotes] = useState("");
+  const [subjectFormOpen, setSubjectFormOpen] = useState(false);
+  const [subjectNameDraft, setSubjectNameDraft] = useState("");
+  const [subjectColorDraft, setSubjectColorDraft] = useState("#a69b82");
   useEffect(() => {
-    localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(saved));
+    try { globalThis.localStorage?.setItem(STUDY_STORAGE_KEY, JSON.stringify(saved)); } catch { /* Storage can be unavailable in private or test contexts. */ }
     onSessionsChange(saved.sessions);
     publishStudySessions(saved.sessions);
   }, [saved, onSessionsChange]);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
 
   const task = tasks.find((item) => item.id === saved.taskId) ?? null;
+  const subject = saved.subjects.find((item) => item.id === saved.subjectId) ?? null;
   const running = saved.endsAt !== null;
   const elapsed = saved.style === "stopwatch"
     ? Math.max(0, running ? now - (saved.endsAt ?? now) : saved.remainingMs)
@@ -47,6 +52,9 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
         durationSeconds: 25 * 60,
         taskId: saved.taskId || null,
         taskTitle: tasks.find((item) => item.id === saved.taskId)?.title ?? null,
+        subjectId: subject?.id ?? null,
+        subjectName: subject?.name ?? null,
+        subjectColor: subject?.color ?? null,
       });
       setSessionNotes("");
     }
@@ -57,6 +65,15 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
 
   function start() {
     setSaved((state) => ({ ...state, endsAt: state.style === "stopwatch" ? Date.now() - state.remainingMs : Date.now() + state.remainingMs, startedAt: state.startedAt ?? new Date().toISOString() }));
+  }
+  function addSubject(event: React.FormEvent) {
+    event.preventDefault();
+    const name = subjectNameDraft.trim();
+    if (!name || saved.subjects.some((item) => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) return;
+    const created = { id: crypto.randomUUID(), name: name.slice(0, 36), color: subjectColorDraft };
+    setSaved((state) => ({ ...state, subjects: [...state.subjects, created], subjectId: running || elapsed > 0 ? state.subjectId : created.id }));
+    setSubjectNameDraft("");
+    setSubjectFormOpen(false);
   }
   function pause() {
     setSaved((state) => ({ ...state, endsAt: null, remainingMs: state.style === "stopwatch" ? Math.max(0, Date.now() - (state.endsAt ?? Date.now())) : Math.max(0, (state.endsAt ?? Date.now()) - Date.now()) }));
@@ -79,6 +96,9 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
       durationSeconds,
       taskId: task?.id ?? null,
       taskTitle: task?.title ?? null,
+      subjectId: subject?.id ?? null,
+      subjectName: subject?.name ?? null,
+      subjectColor: subject?.color ?? null,
     });
     setSessionNotes("");
     pause();
@@ -101,10 +121,15 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
         <svg viewBox="0 0 220 220" aria-hidden="true"><circle className="focus-clock-track" cx="110" cy="110" r="96"/><circle className="focus-clock-progress" cx="110" cy="110" r="96" pathLength="1" style={{ strokeDashoffset: saved.style === "stopwatch" ? 1 - progress : progress }}/></svg>
         <div className="focus-clock-reading"><strong>{timeLabel}</strong><span>{saved.style === "stopwatch" ? "elapsed" : "time left"}</span></div>
       </div>
-      <label className="focus-task-label">Track time for<select disabled={pendingSession !== null} value={saved.taskId} onChange={(event) => setSaved((state) => ({ ...state, taskId: event.target.value }))}><option value="">General study</option>{tasks.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+      <div className="study-subject-picker">
+        <label className="focus-task-label">Study subject<select disabled={pendingSession !== null || running || elapsed > 0} value={saved.subjectId} onChange={(event) => setSaved((state) => ({ ...state, subjectId: event.target.value }))}><option value="">General study</option>{saved.subjects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <button type="button" className="study-add-subject" onClick={() => setSubjectFormOpen((open) => !open)}>{subjectFormOpen ? "Close" : "+ Add subject"}</button>
+      </div>
+      {subjectFormOpen && <form className="study-subject-form" onSubmit={addSubject}><label>Subject name<input autoFocus maxLength={36} value={subjectNameDraft} onChange={(event) => setSubjectNameDraft(event.target.value)} placeholder="e.g. Biology"/></label><label>Colour<input aria-label="Choose subject colour" type="color" value={subjectColorDraft} onChange={(event) => setSubjectColorDraft(event.target.value)}/></label><button className="secondary-button" disabled={!subjectNameDraft.trim()}>Add subject</button></form>}
+      <label className="focus-task-label">Task <span className="optional-label">optional</span><select disabled={pendingSession !== null || running || elapsed > 0} value={saved.taskId} onChange={(event) => setSaved((state) => ({ ...state, taskId: event.target.value }))}><option value="">No task linked</option>{tasks.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
       <div className="focus-actions">{running ? <button className="secondary-button" onClick={pause}>Pause</button> : <button className="primary-button" onClick={start} disabled={pendingSession !== null}>{elapsed > 0 ? "Resume" : "Start studying"}</button>}<button className="secondary-button" onClick={reset} disabled={elapsed === 0 || pendingSession !== null}>Reset</button><button className="secondary-button" onClick={finish} disabled={elapsed === 0 || pendingSession !== null}>Finish session</button></div>
-      {task && <p className="focus-selected-task">Tracking <strong>{task.title}</strong></p>}
-      {pendingSession && <form className="study-notes-form" onSubmit={saveFinishedSession}><div><strong>What did you work on?</strong><span>{formatDuration(pendingSession.durationSeconds)} · {pendingSession.taskTitle ?? "General study"}</span></div><textarea autoFocus maxLength={1000} value={sessionNotes} onChange={(event) => setSessionNotes(event.target.value)} placeholder="Add a quick note about this session…" aria-label="Study session notes"/><div><button type="button" className="secondary-button" onClick={() => setPendingSession(null)}>Cancel</button><button className="primary-button">Save session</button></div></form>}
+      {(task || subject) && <p className="focus-selected-task">Tracking <strong>{subject?.name ?? "General study"}</strong>{task && <> · {task.title}</>}</p>}
+      {pendingSession && <form className="study-notes-form" onSubmit={saveFinishedSession}><div><strong>What did you work on?</strong><span>{formatDuration(pendingSession.durationSeconds)} · {pendingSession.subjectName ?? pendingSession.taskTitle ?? "General study"}</span></div><textarea autoFocus maxLength={1000} value={sessionNotes} onChange={(event) => setSessionNotes(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Add a quick note about this session…" aria-label="Study session notes"/><div className="study-notes-actions"><small>Ctrl + Enter to save</small><span><button type="button" className="secondary-button" onClick={() => setPendingSession(null)}>Cancel</button><button className="primary-button">Save session</button></span></div></form>}
       <p className="focus-session-count">{formatDuration(saved.sessions.reduce((sum, session) => sum + session.durationSeconds, 0))} logged · {saved.sessions.length} sessions</p>
     </section>
   </div>;
