@@ -106,6 +106,16 @@ fn validate_span(start_ms: i64, end_ms: i64) -> Result<(), String> {
     Ok(())
 }
 
+fn create_sync_error(event_synced: bool, sent: usize) -> Option<String> {
+    if event_synced {
+        None
+    } else if sent == 0 {
+        Some("The event was saved, but Google has not confirmed it yet.".to_owned())
+    } else {
+        Some("The event was saved, but its Google sync is still pending.".to_owned())
+    }
+}
+
 fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarEvent> {
     Ok(CalendarEvent {
         id: row.get(0)?,
@@ -184,10 +194,9 @@ pub async fn calendar_event_create(
     let event = get_event(&database, &id)?;
     match sync_result {
         Ok(result) => Ok(CreateCalendarEventResult {
+            synced: event.synced,
+            sync_error: create_sync_error(event.synced, result.sent),
             event,
-            synced: true,
-            sync_error: (result.sent == 0)
-                .then(|| "The event was saved, but Google has not confirmed it yet.".to_owned()),
         }),
         Err(error) => Ok(CreateCalendarEventResult {
             event,
@@ -968,6 +977,18 @@ mod tests {
     fn rejects_invalid_or_zero_length_events() {
         assert!(validate_span(10, 10).is_err());
         assert!(validate_span(10, 9).is_err());
+    }
+
+    #[test]
+    fn create_reports_the_persisted_event_sync_state() {
+        assert!(create_sync_error(true, 1).is_none());
+        assert!(create_sync_error(true, 0).is_none());
+        assert!(create_sync_error(false, 0)
+            .unwrap()
+            .contains("Google has not confirmed"));
+        assert!(create_sync_error(false, 1)
+            .unwrap()
+            .contains("sync is still pending"));
     }
 
     #[test]
