@@ -4530,3 +4530,27 @@ button:not(:disabled):active {
     translate: none;
   }
 }
+
+/* Major page cards reveal as they scroll into view. Individual translate keeps
+   this motion independent from the existing transform-based hover and entry effects. */
+.main-content .scroll-reveal {
+  opacity: 0;
+  translate: 0 11px;
+  transition: opacity 360ms var(--motion-ease), translate 360ms var(--motion-ease);
+  animation: none !important;
+}
+
+.main-content .scroll-reveal.is-revealed {
+  opacity: 1;
+  translate: 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-content .scroll-reveal,
+  .main-content .scroll-reveal.is-revealed {
+    opacity: 1 !important;
+    translate: none !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}

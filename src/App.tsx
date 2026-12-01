@@ -41,6 +41,7 @@ import {
 import { getMonthDates } from "./domain/monthlyDashboard";
 import { moodAverages } from "./domain/mood";
 import { todosApi } from "./api/todos";
+import { useScrollReveal } from "./hooks/useScrollReveal";
 import type { DailyCapture, Habit, HabitEntry, HabitInput, JournalEntry, MoodEntry, TodoItem } from "./types/models";
 
 type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
@@ -213,6 +214,7 @@ export default function App() {
   const monthIndex = selectedDate.getMonth();
   const today = useToday();
   const todayDate = formatLocalDate(today);
+  useScrollReveal(page, dashboardSection, welcome.stage);
   const reloadMonth = useCallback(async () => {
     const firstDate = `${String(monthYear).padStart(4, "0")}-${String(monthIndex + 1).padStart(2, "0")}-01`;
     const monthDates = getMonthDates(monthYear, monthIndex);
