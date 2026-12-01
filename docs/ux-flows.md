@@ -2,16 +2,22 @@
 
 ## First launch
 
-Daymark asks for a name, shows the greeting animation, and then opens the monthly dashboard. Clicking the name returns to the welcome screen so it can be changed.
+Daymark asks for a name, shows the greeting animation, and then opens the dashboard. Clicking the name returns to the welcome screen so it can be changed.
 
-## Dashboard
+## Dashboard and daily detail
 
-The dashboard shows the selected month, habit calendar, completion trend, habit progress, monthly mood and energy trend, and a quick capture composer. Clicking a date opens its daily detail.
+The dashboard shows the selected month, habit calendar, completion trend, habit progress, monthly mood and energy trend, and a quick capture composer. Selecting a date opens its daily detail. The day page contains the journal, separate thought/moment/reminder captures, daily progress, tasks, habits, and hourly mood/energy check-ins. Journal edits save explicitly or when navigating away.
 
-## Daily detail and journal
+## Planner
 
-The day page keeps date navigation at the top. It contains the long-form journal, separate thought/moment/reminder captures, daily progress, the date-specific to-do list, habits, and hourly mood/energy check-ins. Journal edits save explicitly or when navigating away.
+The Planner offers day, week, and month views for local tasks, local study sessions, and calendar events. Events are distinct from tasks and study blocks. In day and week views, events show their time or all-day label, title, location, and optional details. Month and week views indicate event dates.
+
+Use **Add event** to enter a title, start/end time, and optional location/details. Daymark saves the event locally. When Google is connected, the event is sent to the dedicated Daymark Google Calendar; otherwise it stays locally saved and can be sent after connection. Use **Sync Google Calendar** to manually import Google-side changes, reflect removed events, and send pending Daymark events. Google Tasks and study sessions are not synced.
+
+## Google Calendar connection
+
+Open Settings and connect using the system browser. Sign-in uses OAuth PKCE; credentials remain in Windows Credential Manager. The build needs `VITE_GOOGLE_CALENDAR_CLIENT_ID` configured. On first sync, Daymark finds or creates a dedicated calendar marked as belonging to the app; it does not read unrelated calendars. Disconnecting or switching accounts clears imported Google events and the previous sync cursor while preserving locally created Daymark events.
 
 ## Settings
 
-Settings controls appearance and local JSON backup/restore. Import validation completes before replacement so an invalid backup does not partially modify local records.
+Settings controls appearance, local JSON backup/restore, and Google Calendar connection. Backup validation completes before replacement so an invalid backup does not partially modify local records. Calendar events and study sessions are not currently part of JSON backups.
