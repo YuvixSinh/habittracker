@@ -1,5 +1,5 @@
 use chrono::{Local, NaiveDate, Utc};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use tauri::State;
 use uuid::Uuid;
 
@@ -196,9 +196,24 @@ fn editing_start_fallback(id: &str, database: &Database) -> String {
 #[tauri::command]
 pub fn habit_restore(id: String, database: State<'_, Database>) -> Result<Habit, AppError> {
     let connection = lock_database(&database)?;
-    connection.execute("UPDATE habits SET archived_at = NULL, ends_on = NULL, updated_at = ?1 WHERE id = ?2", params![Utc::now().to_rfc3339(), id])?;
-    let habit = connection.query_row("SELECT id,name,target,unit,color,created_at,updated_at,COALESCE(starts_on,substr(created_at,1,10)),ends_on,archived_at FROM habits WHERE id = ?1", [&id], |row| Ok(Habit { id: row.get(0)?, name: row.get(1)?, target: row.get(2)?, unit: row.get(3)?, color: row.get(4)?, created_at: row.get(5)?, updated_at: row.get(6)?, starts_on: row.get(7)?, ends_on: row.get(8)?, archived_at: row.get(9)? }))?;
-    Ok(habit)
+    restore_habit(&connection, &id)
+}
+
+fn restore_habit(connection: &Connection, id: &str) -> Result<Habit, AppError> {
+    let changed = connection.execute(
+        "UPDATE habits SET archived_at = NULL, ends_on = NULL, updated_at = ?1 WHERE id = ?2",
+        params![Utc::now().to_rfc3339(), id],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound);
+    }
+    connection
+        .query_row(
+            "SELECT id,name,target,unit,color,created_at,updated_at,COALESCE(starts_on,substr(created_at,1,10)),ends_on,archived_at FROM habits WHERE id = ?1",
+            [id],
+            |row| Ok(Habit { id: row.get(0)?, name: row.get(1)?, target: row.get(2)?, unit: row.get(3)?, color: row.get(4)?, created_at: row.get(5)?, updated_at: row.get(6)?, starts_on: row.get(7)?, ends_on: row.get(8)?, archived_at: row.get(9)? }),
+        )
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -326,10 +341,11 @@ pub fn habit_entry_delete(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_within_tracking_period, validate_date};
+    use super::{is_within_tracking_period, restore_habit, validate_date};
     use rusqlite::Connection;
 
     use crate::database::migrations::apply_migrations;
+    use crate::error::AppError;
 
     #[test]
     fn habit_entry_date_is_unique_per_habit() {
@@ -356,6 +372,14 @@ mod tests {
         assert!(is_within_tracking_period("2026-11-07", "2026-11-05", ends_on.as_ref()));
         assert!(!is_within_tracking_period("2026-11-04", "2026-11-05", ends_on.as_ref()));
         assert!(!is_within_tracking_period("2026-11-08", "2026-11-05", ends_on.as_ref()));
+    }
+
+    #[test]
+    fn restoring_a_missing_habit_returns_not_found() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+
+        assert!(matches!(restore_habit(&connection, "missing"), Err(AppError::NotFound)));
     }
 
     #[test]
