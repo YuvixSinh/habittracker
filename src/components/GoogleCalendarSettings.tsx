@@ -1,7 +1,55 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
 import "../styles/googleCalendarSettings.css";
 
-/** Honest setup state until Daymark has an owner-configured Google OAuth client. */
+type GoogleAuthStatus = { connected: boolean; expiresAt: number | null; needsReconnect: boolean; notice?: string };
+const clientId = import.meta.env.VITE_GOOGLE_CALENDAR_CLIENT_ID?.trim() ?? "";
+
+/** Connection is real OAuth, while sync will be enabled in a later stage. */
 export function GoogleCalendarSettings() {
+  const [status, setStatus] = useState<GoogleAuthStatus>({ connected: false, expiresAt: null, needsReconnect: false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function refreshStatus() {
+    if (!isTauri()) return;
+    try {
+      const next = await invoke<GoogleAuthStatus>("google_calendar_auth_status");
+      setStatus(next);
+      setNotice(next.notice ?? "");
+    }
+    catch { setStatus({ connected: false, expiresAt: null, needsReconnect: false }); }
+  }
+
+  useEffect(() => { void refreshStatus(); }, []);
+
+  async function connect() {
+    if (!clientId || busy || !isTauri()) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      setStatus(await invoke<GoogleAuthStatus>("google_calendar_connect", { clientId }));
+    } catch (cause) {
+      setError(typeof cause === "string" ? cause : "Could not connect to Google Calendar.");
+    } finally { setBusy(false); }
+  }
+
+  async function disconnect() {
+    if (busy || !isTauri()) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await invoke<GoogleAuthStatus>("google_calendar_disconnect");
+      setStatus(result);
+      setNotice(result.notice ?? "");
+    }
+    catch (cause) { setError(typeof cause === "string" ? cause : "Could not disconnect Google Calendar."); }
+    finally { setBusy(false); }
+  }
+
   return (
     <section className="panel google-calendar-settings" aria-labelledby="google-calendar-title">
       <div className="google-calendar-heading">
@@ -9,19 +57,24 @@ export function GoogleCalendarSettings() {
           <p className="eyebrow">CALENDAR CONNECTION</p>
           <h2 id="google-calendar-title">Google Calendar</h2>
         </div>
-        <span className="google-calendar-status" role="status">Not connected</span>
+        <span className={`google-calendar-status ${status.connected && !status.needsReconnect ? "is-connected" : ""}`} role="status">{status.needsReconnect ? "Reconnect required" : status.connected ? "Connected" : "Not connected"}</span>
       </div>
       <p className="google-calendar-copy">
-        Two-way sync for Daymark tasks and study sessions needs a Google OAuth desktop client ID.
-        Daymark does not have one configured yet. Secure sign-in and token storage also need to be
-        completed before syncing can be enabled.
+        {!clientId
+          ? "Google Calendar sign-in is not configured for this build yet. Add a Google OAuth desktop client ID to enable connecting."
+          : status.needsReconnect
+          ? "Your Google sign-in expired. Reconnect to continue preparing calendar sync."
+          : status.connected
+          ? "Your Google account is connected securely. Two-way task and study-session sync is still being built."
+          : "Connect your Google account to prepare two-way sync for Daymark tasks and study sessions."}
       </p>
-      <button className="secondary-button" type="button" disabled aria-describedby="google-calendar-requirement">
-        Connect Google Calendar
+      <button className="secondary-button" type="button" disabled={!clientId || busy || !isTauri()} onClick={() => void (status.connected && !status.needsReconnect ? disconnect() : connect())} aria-describedby="google-calendar-requirement">
+        {busy ? "Connecting…" : status.needsReconnect ? "Reconnect Google Calendar" : status.connected ? "Disconnect Google Calendar" : "Connect Google Calendar"}
       </button>
+      {error && <p className="error-message" role="alert">{error}</p>}
+      {(notice || status.notice) && <p className="google-calendar-notice" role="status">{notice || status.notice}</p>}
       <small id="google-calendar-requirement" className="google-calendar-requirement">
-        Setup required: enable the Google Calendar API and create a Desktop app OAuth client in Google Cloud.
-        Configure its public ID as <code>VITE_GOOGLE_CALENDAR_CLIENT_ID</code>. The app must never include a client secret.
+        {!clientId ? <>Setup required: enable the Google Calendar API and create a Desktop app OAuth client in Google Cloud. Configure its public ID as <code>VITE_GOOGLE_CALENDAR_CLIENT_ID</code>. The app must never include a client secret.</> : <>Sign-in opens in your system browser. Tokens are stored in Windows Credential Manager. Calendar and Tasks sync will be added in a later update.</>}
       </small>
     </section>
   );
