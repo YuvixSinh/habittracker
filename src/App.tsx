@@ -23,6 +23,7 @@ import { type MoodInput, moodApi } from "./api/mood";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { DailyStudySummary } from "./components/DailyStudySummary";
 import { FocusTimerSettings } from "./components/FocusTimerSettings";
+import { GoogleCalendarSettings } from "./components/GoogleCalendarSettings";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { PlannerPage } from "./components/PlannerPage";
 import {
@@ -905,6 +906,7 @@ export default function App() {
               </p>
             </section>
             <FocusTimerSettings />
+            <GoogleCalendarSettings />
             <BackupRestorePanel
               onRestored={async () => {
                 await reload();
