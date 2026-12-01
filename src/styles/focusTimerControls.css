@@ -1,0 +1,13 @@
+.focus-panel button.focus-clock { border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; transition: transform 180ms ease, filter 180ms ease; }
+.focus-panel button.focus-clock:hover:not(:disabled) { filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 22%, transparent)); transform: scale(1.025); }
+.focus-panel button.focus-clock:focus-visible { border-radius: 50%; outline: 3px solid var(--focus); outline-offset: 5px; }
+.focus-panel button.focus-clock:disabled { cursor: default; opacity: 1; }
+.pomodoro-duration-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: min(100%, 390px); }
+.pomodoro-duration-control { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 58%, transparent); color: var(--ink-muted); font-size: 11px; }
+.pomodoro-duration-control > div { display: flex; align-items: center; gap: 7px; }
+.pomodoro-duration-control strong { min-width: 48px; color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
+.pomodoro-duration-control button { display: grid; width: 28px; height: 28px; place-items: center; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 16px; cursor: pointer; transition: background-color 160ms ease, border-color 160ms ease; }
+.pomodoro-duration-control button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); background: color-mix(in srgb, var(--success) 10%, var(--surface)); }
+.pomodoro-duration-control button:disabled { opacity: .45; }
+@media (max-width: 480px) { .pomodoro-duration-controls { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .focus-panel button.focus-clock, .pomodoro-duration-control button { transition: none !important; } }

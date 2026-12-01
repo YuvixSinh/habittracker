@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import type { TodoItem } from "../types/models";
 import { formatDuration, normalizeStudySessions, normalizeStudySubjects, publishStudySessions, STUDY_STORAGE_KEY, type StudySession, type StudySubject } from "../domain/studySessions";
+import { loadFocusTimerPreferences, playTimerEndSound, saveFocusTimerPreferences, unlockTimerAudio } from "../domain/focusTimerPreferences";
+import "../styles/focusTimerControls.css";
 
 type TimerStyle = "stopwatch" | "pomodoro";
 type SavedState = { style: TimerStyle; mode: "focus" | "break"; remainingMs: number; endsAt: number | null; startedAt: string | null; taskId: string; subjectId: string; subjects: StudySubject[]; sessions: StudySession[] };
 type PendingSession = Omit<StudySession, "notes">;
 const DEFAULT_STATE: SavedState = { style: "stopwatch", mode: "focus", remainingMs: 0, endsAt: null, startedAt: null, taskId: "", subjectId: "", subjects: [], sessions: [] };
+const timerPreferencesValueFor = (mode: "focus" | "break", preferences: ReturnType<typeof loadFocusTimerPreferences>) => mode === "focus" ? preferences.focusMinutes : preferences.breakMinutes;
 
 function loadState(): SavedState {
   try {
@@ -17,7 +20,14 @@ function loadState(): SavedState {
 }
 
 export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSessionsChange: (sessions: StudySession[]) => void }) {
-  const [saved, setSaved] = useState<SavedState>(loadState);
+  const [timerPreferences, setTimerPreferences] = useState(loadFocusTimerPreferences);
+  const [saved, setSaved] = useState<SavedState>(() => {
+    const state = loadState();
+    const defaultMs = (state.mode === "focus" ? 25 : 5) * 60_000;
+    return state.style === "pomodoro" && state.endsAt === null && state.startedAt === null && state.remainingMs === defaultMs
+      ? { ...state, remainingMs: timerPreferencesValueFor(state.mode, loadFocusTimerPreferences()) * 60_000 }
+      : state;
+  });
   const [now, setNow] = useState(Date.now());
   const [pendingSession, setPendingSession] = useState<PendingSession | null>(null);
   const [sessionNotes, setSessionNotes] = useState("");
@@ -34,22 +44,24 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
   const task = tasks.find((item) => item.id === saved.taskId) ?? null;
   const subject = saved.subjects.find((item) => item.id === saved.subjectId) ?? null;
   const running = saved.endsAt !== null;
+  const canConfigureIntervals = !running && saved.startedAt === null && pendingSession === null;
   const elapsed = saved.style === "stopwatch"
     ? Math.max(0, running ? now - (saved.endsAt ?? now) : saved.remainingMs)
     : Math.max(0, running ? (saved.endsAt ?? now) - now : saved.remainingMs);
-  const total = (saved.mode === "focus" ? 25 : 5) * 60_000;
+  const total = timerPreferencesValueFor(saved.mode, timerPreferences) * 60_000;
   const progress = saved.style === "stopwatch" ? (elapsed % 3_600_000) / 3_600_000 : 1 - elapsed / total;
   const timeLabel = useMemo(() => formatDuration(Math.floor(elapsed / 1000)), [elapsed]);
 
   useEffect(() => {
     if (saved.style !== "pomodoro" || !running || elapsed > 0) return;
     const endedAt = new Date().toISOString();
+    playTimerEndSound(timerPreferences.endSound);
     if (saved.mode === "focus") {
       setPendingSession({
         id: crypto.randomUUID(),
-        startedAt: saved.startedAt ?? new Date(Date.now() - 25 * 60_000).toISOString(),
+        startedAt: saved.startedAt ?? new Date(Date.now() - total).toISOString(),
         endedAt,
-        durationSeconds: 25 * 60,
+        durationSeconds: Math.round(total / 1000),
         taskId: saved.taskId || null,
         taskTitle: tasks.find((item) => item.id === saved.taskId)?.title ?? null,
         subjectId: subject?.id ?? null,
@@ -59,11 +71,12 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
       setSessionNotes("");
     }
     setSaved((current) => {
-      return { ...current, endsAt: null, startedAt: null, remainingMs: (current.mode === "focus" ? 25 : 5) * 60_000 };
+      return { ...current, endsAt: null, startedAt: null, remainingMs: timerPreferencesValueFor(current.mode, timerPreferences) * 60_000 };
     });
-  }, [elapsed, running, saved.style, saved.mode, tasks]);
+  }, [elapsed, running, saved.style, saved.mode, tasks, timerPreferences, total]);
 
   function start() {
+    if (saved.style === "pomodoro") unlockTimerAudio();
     setSaved((state) => ({ ...state, endsAt: state.style === "stopwatch" ? Date.now() - state.remainingMs : Date.now() + state.remainingMs, startedAt: state.startedAt ?? new Date().toISOString() }));
   }
   function addSubject(event: React.FormEvent) {
@@ -79,10 +92,22 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
     setSaved((state) => ({ ...state, endsAt: null, remainingMs: state.style === "stopwatch" ? Math.max(0, Date.now() - (state.endsAt ?? Date.now())) : Math.max(0, (state.endsAt ?? Date.now()) - Date.now()) }));
   }
   function reset() {
-    setSaved((state) => ({ ...state, endsAt: null, startedAt: null, remainingMs: state.style === "stopwatch" ? 0 : (state.mode === "focus" ? 25 : 5) * 60_000 }));
+    setSaved((state) => ({ ...state, endsAt: null, startedAt: null, remainingMs: state.style === "stopwatch" ? 0 : timerPreferencesValueFor(state.mode, timerPreferences) * 60_000 }));
   }
   function changeStyle(style: TimerStyle) {
-    setSaved((state) => ({ ...state, style, mode: "focus", endsAt: null, startedAt: null, remainingMs: style === "stopwatch" ? 0 : 25 * 60_000 }));
+    setSaved((state) => ({ ...state, style, mode: "focus", endsAt: null, startedAt: null, remainingMs: style === "stopwatch" ? 0 : timerPreferences.focusMinutes * 60_000 }));
+  }
+  function adjustPomodoroMinutes(mode: "focus" | "break", change: number) {
+    const lowerBound = mode === "focus" ? 5 : 1;
+    const upperBound = mode === "focus" ? 180 : 60;
+    const value = timerPreferencesValueFor(mode, timerPreferences);
+    const nextValue = Math.min(upperBound, Math.max(lowerBound, value + change));
+    if (nextValue === value) return;
+    const next = saveFocusTimerPreferences({ ...timerPreferences, [mode === "focus" ? "focusMinutes" : "breakMinutes"]: nextValue });
+    setTimerPreferences(next);
+    if (saved.style === "pomodoro" && saved.mode === mode && canConfigureIntervals) {
+      setSaved((state) => ({ ...state, remainingMs: nextValue * 60_000 }));
+    }
   }
   function finish() {
     if (saved.style === "pomodoro" && saved.mode === "break") { reset(); return; }
@@ -106,7 +131,7 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
   function saveFinishedSession(event: React.FormEvent) {
     event.preventDefault();
     if (!pendingSession) return;
-    setSaved((state) => ({ ...state, endsAt: null, startedAt: null, remainingMs: state.style === "stopwatch" ? 0 : (state.mode === "focus" ? 25 : 5) * 60_000, sessions: [{ ...pendingSession, notes: sessionNotes.trim() }, ...state.sessions].slice(0, 250) }));
+    setSaved((state) => ({ ...state, endsAt: null, startedAt: null, remainingMs: state.style === "stopwatch" ? 0 : timerPreferencesValueFor(state.mode, timerPreferences) * 60_000, sessions: [{ ...pendingSession, notes: sessionNotes.trim() }, ...state.sessions].slice(0, 250) }));
     setPendingSession(null);
     setSessionNotes("");
   }
@@ -116,11 +141,12 @@ export function FocusPage({ tasks, onSessionsChange }: { tasks: TodoItem[]; onSe
       <p className="eyebrow">YOUR STUDY TIME</p>
       <h2>{saved.style === "stopwatch" ? "Study timer" : saved.mode === "focus" ? "Focus" : "Break"}</h2>
       <div className="focus-modes" role="group" aria-label="Timer style"><button className={saved.style === "stopwatch" ? "selected" : ""} disabled={running || elapsed > 0} onClick={() => changeStyle("stopwatch")}>Stopwatch</button><button className={saved.style === "pomodoro" ? "selected" : ""} disabled={running || elapsed > 0} onClick={() => changeStyle("pomodoro")}>Pomodoro</button></div>
-      {saved.style === "pomodoro" && <div className="focus-modes focus-break-modes" role="group" aria-label="Pomodoro interval"><button className={saved.mode === "focus" ? "selected" : ""} disabled={running} onClick={() => setSaved((state) => ({ ...state, mode: "focus", startedAt: null, remainingMs: 25 * 60_000 }))}>Focus · 25 min</button><button className={saved.mode === "break" ? "selected" : ""} disabled={running} onClick={() => setSaved((state) => ({ ...state, mode: "break", startedAt: null, remainingMs: 5 * 60_000 }))}>Break · 5 min</button></div>}
-      <div className={`focus-clock ${running ? "is-running" : ""}`} aria-label={`${timeLabel} ${saved.style === "stopwatch" ? "elapsed" : "remaining"}`}>
+      {saved.style === "pomodoro" && <div className="focus-modes focus-break-modes" role="group" aria-label="Pomodoro interval"><button className={saved.mode === "focus" ? "selected" : ""} disabled={!canConfigureIntervals} onClick={() => setSaved((state) => ({ ...state, mode: "focus", startedAt: null, remainingMs: timerPreferences.focusMinutes * 60_000 }))}>Focus · {timerPreferences.focusMinutes} min</button><button className={saved.mode === "break" ? "selected" : ""} disabled={!canConfigureIntervals} onClick={() => setSaved((state) => ({ ...state, mode: "break", startedAt: null, remainingMs: timerPreferences.breakMinutes * 60_000 }))}>Break · {timerPreferences.breakMinutes} min</button></div>}
+      {saved.style === "pomodoro" && <div className="pomodoro-duration-controls" aria-label="Adjust Pomodoro durations">{(["focus", "break"] as const).map((mode) => { const value = timerPreferencesValueFor(mode, timerPreferences); const minimum = mode === "focus" ? 5 : 1; const maximum = mode === "focus" ? 180 : 60; return <div className="pomodoro-duration-control" key={mode}><span>{mode === "focus" ? "Focus length" : "Break length"}</span><div><button type="button" aria-label={`Decrease ${mode} time`} disabled={!canConfigureIntervals || value <= minimum} onClick={() => adjustPomodoroMinutes(mode, -1)}>−</button><strong>{value} min</strong><button type="button" aria-label={`Increase ${mode} time`} disabled={!canConfigureIntervals || value >= maximum} onClick={() => adjustPomodoroMinutes(mode, 1)}>+</button></div></div>; })}</div>}
+      <button type="button" className={`focus-clock ${running ? "is-running" : ""}`} onClick={start} disabled={running || pendingSession !== null} aria-label={`${running ? "Timer running" : elapsed > 0 ? "Resume" : "Start"} ${saved.style === "pomodoro" ? saved.mode : "stopwatch"}; ${timeLabel} ${saved.style === "stopwatch" ? "elapsed" : "remaining"}`}>
         <svg viewBox="0 0 220 220" aria-hidden="true"><circle className="focus-clock-track" cx="110" cy="110" r="96"/><circle className="focus-clock-progress" cx="110" cy="110" r="96" pathLength="1" style={{ strokeDashoffset: saved.style === "stopwatch" ? 1 - progress : progress }}/></svg>
         <div className="focus-clock-reading"><strong>{timeLabel}</strong><span>{saved.style === "stopwatch" ? "elapsed" : "time left"}</span></div>
-      </div>
+      </button>
       <div className="study-subject-picker">
         <label className="focus-task-label">Study subject<select disabled={pendingSession !== null || running || elapsed > 0} value={saved.subjectId} onChange={(event) => setSaved((state) => ({ ...state, subjectId: event.target.value }))}><option value="">General study</option>{saved.subjects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <button type="button" className="study-add-subject" onClick={() => setSubjectFormOpen((open) => !open)}>{subjectFormOpen ? "Close" : "+ Add subject"}</button>

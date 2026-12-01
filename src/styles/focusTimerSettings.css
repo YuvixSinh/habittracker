@@ -1,0 +1,7 @@
+.timer-settings-panel > p:not(.eyebrow) { margin: 0 0 14px; color: var(--ink-muted); line-height: 1.45; }
+.timer-sound-control { display: grid; gap: 7px; max-width: 420px; color: var(--ink-muted); font-size: 13px; }
+.timer-sound-row { display: flex; align-items: center; gap: 8px; }
+.timer-sound-row select { min-height: 40px; flex: 1; border: 1px solid var(--border); border-radius: 8px; padding: 0 11px; background: var(--surface-raised); color: var(--ink); font: inherit; }
+.timer-sound-row .secondary-button { min-width: 86px; }
+.timer-settings-note { display: block; margin-top: 10px; color: var(--ink-subtle); font-size: 11px; }
+@media (max-width: 520px) { .timer-sound-row { align-items: stretch; flex-direction: column; } }
