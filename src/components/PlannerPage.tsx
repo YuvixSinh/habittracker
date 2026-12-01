@@ -93,6 +93,20 @@ export function PlannerPage() {
     const start = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() - selected.getDay());
     return Array.from({ length: 7 }, (_, index) => formatLocalDate(new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)));
   }, [selectedDate]);
+  const periodLabel = useMemo(() => {
+    if (view === "month") return monthLabel(month);
+    if (view === "day") return new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+
+    const start = new Date(`${weekDates[0]}T12:00:00`);
+    const end = new Date(`${weekDates[6]}T12:00:00`);
+    if (start.getFullYear() !== end.getFullYear()) {
+      return `${start.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} – ${end.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+    }
+    if (start.getMonth() !== end.getMonth()) {
+      return `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${end.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+    }
+    return `${start.toLocaleDateString(undefined, { month: "long" })} ${start.getDate()}–${end.getDate()}, ${end.getFullYear()}`;
+  }, [view, month, selectedDate, weekDates]);
   const range = useMemo(() => {
     if (view === "day") return [selectedDate, nextLocalDate(selectedDate)] as const;
     if (view === "week") return [weekDates[0], nextLocalDate(weekDates[6])] as const;
@@ -104,6 +118,16 @@ export function PlannerPage() {
     const day = Math.min(Number(selectedDate.slice(-2)), new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate());
     setMonth(next);
     setSelectedDate(formatLocalDate(new Date(next.getFullYear(), next.getMonth(), day)));
+  }
+
+  function shiftCalendarPeriod(amount: number) {
+    if (view === "month") {
+      shiftMonth(amount);
+      return;
+    }
+    const next = new Date(`${selectedDate}T12:00:00`);
+    next.setDate(next.getDate() + amount * (view === "week" ? 7 : 1));
+    selectDate(formatLocalDate(next));
   }
 
   async function loadMonth() {
@@ -182,7 +206,7 @@ export function PlannerPage() {
         <div className="planner-day-summary"><strong>{formatDuration(totalSeconds)}</strong><span>studied that day</span></div>
       </div>
       <div className="planner-calendar-toolbar">
-        <div className="planner-month-nav"><button className="icon-button" aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{monthLabel(month)}</strong><button className="icon-button" aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button></div>
+        <div className="planner-month-nav"><button className="icon-button" aria-label={`Previous ${view}`} onClick={() => shiftCalendarPeriod(-1)}><ChevronLeft size={17} /></button><strong>{periodLabel}</strong><button className="icon-button" aria-label={`Next ${view}`} onClick={() => shiftCalendarPeriod(1)}><ChevronRight size={17} /></button></div>
         <div className="planner-view-switch" role="group" aria-label="Calendar view">{(["day", "week", "month"] as const).map((option) => <button key={option} className={view === option ? "selected" : ""} aria-pressed={view === option} onClick={() => setView(option)}>{option[0].toUpperCase() + option.slice(1)}</button>)}</div>
       </div>
       <div className="planner-event-actions"><button type="button" className="secondary-button" onClick={() => { setEventFormOpen((open) => { if (!open) { setEventStart(`${selectedDate}T09:00`); setEventEnd(`${selectedDate}T10:00`); } return !open; }); setEventMessage(""); }} aria-expanded={eventFormOpen}><CalendarPlus size={15}/>{eventFormOpen ? "Close event form" : "Add event"}</button><button type="button" className="secondary-button planner-sync-button" onClick={() => void syncGoogleEvents()} disabled={syncBusy}><RefreshCw size={14} className={syncBusy ? "is-spinning" : ""}/>{syncBusy ? "Syncing…" : "Sync Google Calendar"}</button></div>
