@@ -47,6 +47,9 @@ pub fn run() {
             commands::google_auth::google_calendar_auth_status,
             commands::google_auth::google_calendar_connect,
             commands::google_auth::google_calendar_disconnect,
+            commands::calendar_events::calendar_events_list,
+            commands::calendar_events::calendar_event_create,
+            commands::calendar_events::calendar_events_sync,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Daymark");

@@ -8,6 +8,7 @@ const TODO_ITEMS_SCHEMA: &str = include_str!("../../migrations/005_todo_items.sq
 const DAILY_CAPTURES_SCHEMA: &str = include_str!("../../migrations/006_daily_captures.sql");
 const HABIT_SCHEDULE_SCHEMA: &str = include_str!("../../migrations/007_habit_schedule.sql");
 const TODO_DETAILS_SCHEMA: &str = include_str!("../../migrations/008_todo_details.sql");
+const CALENDAR_EVENTS_SCHEMA: &str = include_str!("../../migrations/009_calendar_events.sql");
 
 pub fn apply_migrations(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
@@ -26,6 +27,7 @@ pub fn apply_migrations(connection: &Connection) -> rusqlite::Result<()> {
         (6, DAILY_CAPTURES_SCHEMA),
         (7, HABIT_SCHEDULE_SCHEMA),
         (8, TODO_DETAILS_SCHEMA),
+        (9, CALENDAR_EVENTS_SCHEMA),
     ] {
         let applied: Option<i64> = connection
             .query_row(

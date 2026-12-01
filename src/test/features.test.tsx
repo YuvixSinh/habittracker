@@ -34,6 +34,7 @@ function installMockBridge() {
     habits: [] as ReturnType<typeof makeHabit>[],
     moods: [] as Array<Record<string, unknown>>,
     todos: [] as Array<Record<string, unknown>>,
+    calendarEvents: [] as Array<Record<string, unknown>>,
     captures: [] as Array<Record<string, unknown>>,
     journal: null as { id: string; date: string; content: string } | null,
   };
@@ -101,6 +102,18 @@ function installMockBridge() {
       case "todo_item_delete":
         state.todos = state.todos.filter((item) => item.id !== args?.id);
         return undefined;
+      case "calendar_events_list":
+        return state.calendarEvents.filter((event) => String(event.startDate) < String(args?.endDate) && String(event.endDate) >= String(args?.startDate));
+      case "calendar_event_create": {
+        const input = args?.input ?? {};
+        const start = new Date(input.startAt);
+        const end = new Date(input.endAt);
+        const event = { id: `event-${state.calendarEvents.length + 1}`, title: input.title, details: input.details, location: input.location, startAt: input.startAt, endAt: input.endAt, allDay: false, startDate: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`, endDate: `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`, googleEventId: "event-google-id", source: "daymark", synced: true };
+        state.calendarEvents.push(event);
+        return { event, synced: true, syncError: null };
+      }
+      case "calendar_events_sync":
+        return { imported: 1, sent: 0, removed: 0, calendarName: "Daymark", syncedAt: new Date().toISOString() };
       default:
         return undefined;
     }
@@ -155,6 +168,21 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete Send the note" }));
     await act(async () => {});
     expect(screen.queryByText("Send the note")).toBeNull();
+  });
+
+  it("creates an event in Daymark and can sync the dedicated Google calendar", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), { target: { value: "Study group" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+    expect(screen.getByText("Study group")).toBeTruthy();
+    expect(screen.getByText("Event added to Daymark and Google Calendar.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+    expect(screen.getByText("Synced 1 Google event.")).toBeTruthy();
+    expect(invokeMock.mock.calls.some(([command]) => command === "calendar_events_sync")).toBe(true);
   });
 
   it("shows the timed mood dialog, activity choices, and the equal-score marker", async () => {

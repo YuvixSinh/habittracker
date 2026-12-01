@@ -1,0 +1,34 @@
+.planner-event-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 2px 0 12px; }
+.planner-event-actions button { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; }
+.planner-event-form { display: grid; gap: 10px; margin: 0 0 16px; padding: 15px; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--surface-raised) 68%, transparent); animation: planner-event-in 180ms ease both; }
+.planner-event-form label { display: grid; gap: 5px; min-width: 0; color: var(--ink-muted); font-size: 11px; }
+.planner-event-form label span { display: inline; color: var(--ink-subtle); font-weight: 400; }
+.planner-event-form input { width: 100%; min-width: 0; min-height: 38px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
+.planner-event-form input:focus { outline: 2px solid color-mix(in srgb, var(--focus) 65%, transparent); outline-offset: 1px; }
+.planner-event-form > p { margin: 0; color: var(--ink-subtle); font-size: 11px; line-height: 1.45; }
+.planner-event-form > button { justify-self: end; display: inline-flex; align-items: center; gap: 6px; }
+.planner-event-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.planner-events-list { display: grid; gap: 7px; margin: 14px 0 20px; }
+.planner-events-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.planner-events-heading h3 { margin: 0; font-size: 14px; font-weight: 580; }
+.planner-events-heading > span { display: grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); font-size: 10px; }
+.planner-event-row { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 11px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 9px; background: var(--surface-raised); animation: planner-event-in 180ms ease both; }
+.planner-event-row time { padding-top: 1px; color: var(--accent); font-size: 11px; font-weight: 560; font-variant-numeric: tabular-nums; }
+.planner-event-row > div { display: grid; gap: 3px; min-width: 0; }
+.planner-event-row strong { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 570; text-overflow: ellipsis; white-space: nowrap; }
+.planner-event-row small, .planner-event-row p { margin: 0; color: var(--ink-muted); font-size: 11px; line-height: 1.45; }
+.planner-event-source { align-self: start; color: var(--ink-subtle); font-size: 10px; }
+.planner-event-source.is-synced { color: var(--accent); }
+.planner-event-message { margin: 12px 0; color: var(--ink-muted); font-size: 12px; line-height: 1.45; }
+.planner-event-count { color: var(--accent) !important; }
+.planner-week-event { color: var(--accent) !important; }
+.planner-sync-button .is-spinning { animation: planner-sync-spin 1s linear infinite; }
+@keyframes planner-event-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes planner-sync-spin { to { transform: rotate(360deg); } }
+@media (max-width: 560px) {
+  .planner-event-actions { justify-content: stretch; }
+  .planner-event-actions button { flex: 1; justify-content: center; }
+  .planner-event-times { grid-template-columns: minmax(0, 1fr); }
+  .planner-event-row { grid-template-columns: 65px minmax(0, 1fr) auto; gap: 7px; padding-inline: 9px; }
+}
+@media (prefers-reduced-motion: reduce) { .planner-event-form, .planner-event-row, .planner-sync-button .is-spinning { animation: none; } }

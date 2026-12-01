@@ -6,14 +6,16 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::async_runtime;
+use tauri::{async_runtime, State};
 use url::Url;
 use uuid::Uuid;
+
+use crate::database::Database;
 
 const AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 const AUTH_SCOPES: &str =
-    "https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/tasks";
+    "https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly";
 const CREDENTIAL_TARGET: &str = "Daymark.GoogleCalendar.OAuth";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -91,20 +93,17 @@ pub async fn google_calendar_auth_status() -> GoogleAuthStatus {
 }
 
 #[tauri::command]
-pub async fn google_calendar_connect(client_id: String) -> Result<GoogleAuthStatus, String> {
+pub async fn google_calendar_connect(
+    client_id: String,
+    database: State<'_, Database>,
+) -> Result<GoogleAuthStatus, String> {
     let client_id = validate_client_id(&client_id)?;
     let oauth_client_id = client_id.clone();
     let pending = async_runtime::spawn_blocking(move || begin_oauth(&oauth_client_id))
         .await
         .map_err(|error| format!("Google sign-in could not start: {error}"))??;
-    let mut tokens = exchange_code(pending, client_id.clone()).await?;
-    if tokens.refresh_token.is_none() {
-        if let Ok(Some(previous)) = read_tokens() {
-            if previous.client_id == client_id {
-                tokens.refresh_token = previous.refresh_token;
-            }
-        }
-    }
+    let tokens = exchange_code(pending, client_id.clone()).await?;
+    clear_google_calendar_cache(&database)?;
     write_tokens(&tokens)?;
     Ok(GoogleAuthStatus {
         connected: true,
@@ -115,7 +114,10 @@ pub async fn google_calendar_connect(client_id: String) -> Result<GoogleAuthStat
 }
 
 #[tauri::command]
-pub async fn google_calendar_disconnect() -> Result<GoogleAuthStatus, String> {
+pub async fn google_calendar_disconnect(
+    database: State<'_, Database>,
+) -> Result<GoogleAuthStatus, String> {
+    clear_google_calendar_cache(&database)?;
     let mut notice = None;
     match read_tokens() {
         Ok(Some(tokens)) => {
@@ -139,6 +141,33 @@ pub async fn google_calendar_disconnect() -> Result<GoogleAuthStatus, String> {
         needs_reconnect: false,
         notice,
     })
+}
+
+/// Drop imported events and detach local events from the old Google account.
+/// Keep local Daymark events so they can be created in the next account's calendar.
+fn clear_google_calendar_cache(database: &Database) -> Result<(), String> {
+    let mut connection = database
+        .0
+        .lock()
+        .map_err(|_| "Local database is unavailable.".to_owned())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| format!("Could not clear Google Calendar data: {error}"))?;
+    transaction
+        .execute("DELETE FROM calendar_events WHERE source='google'", [])
+        .map_err(|error| format!("Could not clear imported Google events: {error}"))?;
+    transaction
+        .execute(
+            "UPDATE calendar_events SET google_event_id=NULL,last_synced_at=NULL WHERE source='daymark'",
+            [],
+        )
+        .map_err(|error| format!("Could not reset local event sync state: {error}"))?;
+    transaction
+        .execute("DELETE FROM google_calendar_sync_state", [])
+        .map_err(|error| format!("Could not clear Google sync state: {error}"))?;
+    transaction
+        .commit()
+        .map_err(|error| format!("Could not save Google Calendar cleanup: {error}"))
 }
 
 /// Supplies a valid access token to later Google Calendar/Tasks commands.
@@ -578,6 +607,9 @@ fn delete_tokens() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::migrations::apply_migrations;
+    use rusqlite::Connection;
+    use std::sync::Mutex;
 
     #[test]
     fn verifier_is_valid_pkce_length_and_challenge_is_url_safe() {
@@ -659,5 +691,64 @@ mod tests {
     fn token_response_never_requires_a_client_secret() {
         let response: TokenResponse = serde_json::from_str(r#"{"access_token":"access","expires_in":3600,"refresh_token":"refresh","token_type":"Bearer"}"#).unwrap();
         assert_eq!(response.refresh_token.as_deref(), Some("refresh"));
+    }
+
+    #[test]
+    fn account_cleanup_removes_imported_events_and_detaches_local_events() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,created_at,updated_at,last_synced_at) VALUES ('local','Daymark event','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1,2,'2026-12-01','2026-12-01','remote-local','daymark','now','now','now')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,created_at,updated_at,last_synced_at) VALUES ('imported','Old account event','2026-12-01T11:00:00+00:00','2026-12-01T12:00:00+00:00',0,3,4,'2026-12-01','2026-12-01','remote-imported','google','now','now','now')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO google_calendar_sync_state (id,calendar_id,sync_token,updated_at) VALUES (1,'old-calendar','old-token','now')",
+            [],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO todo_items (id,date,title,completed,created_at,updated_at) VALUES ('task','2026-12-01','Keep task',0,'now','now')",
+            [],
+        ).unwrap();
+        let database = Database(Mutex::new(connection));
+
+        clear_google_calendar_cache(&database).unwrap();
+
+        let connection = database.0.lock().unwrap();
+        let local: (Option<String>, Option<String>, String) = connection
+            .query_row(
+                "SELECT google_event_id,last_synced_at,title FROM calendar_events WHERE id='local'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(local, (None, None, "Daymark event".into()));
+        let imported_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE source='google'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let sync_state_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM google_calendar_sync_state",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let tasks_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM todo_items WHERE id='task'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(imported_count, 0);
+        assert_eq!(sync_state_count, 0);
+        assert_eq!(tasks_count, 1);
     }
 }

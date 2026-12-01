@@ -1,15 +1,25 @@
-import { ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { CalendarPlus, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { todosApi } from "../api/todos";
+import { calendarEventsApi, type CalendarEventInput, type CalendarSyncResult } from "../api/calendarEvents";
 import { formatLocalDate } from "../domain/dates";
 import { formatClockTime, formatDuration, loadStudySessions, STUDY_SESSIONS_EVENT, studyBlockHeightPercent, studySessionSliceForDate, type StudySession } from "../domain/studySessions";
-import type { TodoItem } from "../types/models";
+import type { CalendarEvent, TodoItem } from "../types/models";
+import "../styles/plannerEvents.css";
 import { FocusPage } from "./FocusPage";
 
 const monthLabel = (date: Date) => date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 type CalendarView = "day" | "week" | "month";
 
 function hourMinute(date: Date) { return date.getHours() * 60 + date.getMinutes(); }
+function nextLocalDate(date: string) { const value = new Date(`${date}T12:00:00`); value.setDate(value.getDate() + 1); return formatLocalDate(value); }
+function eventTimeLabel(event: CalendarEvent) { return event.allDay ? "All day" : `${new Date(event.startAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}–${new Date(event.endAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; }
+function eventIsOnDate(event: CalendarEvent, date: string) {
+  if (event.allDay) return event.startDate <= date && event.endDate > date;
+  const dayStart = new Date(`${date}T00:00:00`).getTime();
+  const dayEnd = new Date(`${nextLocalDate(date)}T00:00:00`).getTime();
+  return Date.parse(event.startAt) < dayEnd && Date.parse(event.endAt) > dayStart;
+}
 
 function DayTimeline({ date, sessions, onSelect, compact = false }: { date: string; sessions: StudySession[]; onSelect: (session: StudySession) => void; compact?: boolean }) {
   return <div className={`study-timeline ${compact ? "compact" : ""}`} aria-label={`Study timeline for ${date}`}>
@@ -58,6 +68,15 @@ export function PlannerPage() {
   const [sessions, setSessions] = useState<StudySession[]>(loadStudySessions);
   const [view, setView] = useState<CalendarView>("week");
   const [selectedSession, setSelectedSession] = useState<StudySession | null>(null);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [eventFormOpen, setEventFormOpen] = useState(false);
+  const [eventTitle, setEventTitle] = useState("");
+  const [eventDetails, setEventDetails] = useState("");
+  const [eventLocation, setEventLocation] = useState("");
+  const [eventStart, setEventStart] = useState(() => `${formatLocalDate(new Date())}T09:00`);
+  const [eventEnd, setEventEnd] = useState(() => `${formatLocalDate(new Date())}T10:00`);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [eventMessage, setEventMessage] = useState("");
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const days = useMemo(() => Array.from({ length: new Date(year, monthIndex + 1, 0).getDate() }, (_, i) => formatLocalDate(new Date(year, monthIndex, i + 1))), [year, monthIndex]);
@@ -72,6 +91,11 @@ export function PlannerPage() {
     const start = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() - selected.getDay());
     return Array.from({ length: 7 }, (_, index) => formatLocalDate(new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)));
   }, [selectedDate]);
+  const range = useMemo(() => {
+    if (view === "day") return [selectedDate, nextLocalDate(selectedDate)] as const;
+    if (view === "week") return [weekDates[0], nextLocalDate(weekDates[6])] as const;
+    return [formatLocalDate(new Date(year, monthIndex, 1)), formatLocalDate(new Date(year, monthIndex + 1, 1))] as const;
+  }, [view, selectedDate, weekDates, year, monthIndex]);
 
   function shiftMonth(amount: number) {
     const next = new Date(year, monthIndex + amount, 1);
@@ -88,6 +112,11 @@ export function PlannerPage() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load tasks."); }
   }
   useEffect(() => { void loadMonth(); }, [year, monthIndex]);
+  async function loadCalendarEvents() {
+    try { setCalendarEvents(await calendarEventsApi.list(range[0], range[1])); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load calendar events."); }
+  }
+  useEffect(() => { void loadCalendarEvents(); }, [range[0], range[1]]);
   useEffect(() => {
     const refresh = (event?: Event) => setSessions(event instanceof CustomEvent ? event.detail as StudySession[] : loadStudySessions());
     window.addEventListener(STUDY_SESSIONS_EVENT, refresh);
@@ -113,12 +142,34 @@ export function PlannerPage() {
     try { await todosApi.update(task.id, { details: detailsDraft }); await loadMonth(); setExpandedTask(null); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save task details."); }
   }
+  async function createCalendarEvent(event: React.FormEvent) {
+    event.preventDefault();
+    if (!eventTitle.trim()) return;
+    const input: CalendarEventInput = { title: eventTitle.trim(), details: eventDetails.trim() || null, location: eventLocation.trim() || null, startAt: new Date(eventStart).toISOString(), endAt: new Date(eventEnd).toISOString() };
+    try {
+      const result = await calendarEventsApi.create(input);
+      setEventTitle(""); setEventDetails(""); setEventLocation(""); setEventFormOpen(false);
+      setEventMessage(result.syncError ?? (result.synced ? "Event added to Daymark and Google Calendar." : "Event saved in Daymark; Google sync is pending."));
+      await loadCalendarEvents();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create calendar event."); }
+  }
+  async function syncGoogleEvents() {
+    setSyncBusy(true); setEventMessage(""); setError("");
+    try {
+      const result: CalendarSyncResult = await calendarEventsApi.sync();
+      await loadCalendarEvents();
+      setEventMessage(`Synced ${result.imported} Google event${result.imported === 1 ? "" : "s"}${result.sent ? ` and sent ${result.sent} from Daymark` : ""}${result.removed ? ` · removed ${result.removed}` : ""}.`);
+    } catch (cause) { setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "Could not sync Google Calendar."); }
+    finally { setSyncBusy(false); }
+  }
 
   const tasks = tasksByDate[selectedDate] ?? [];
   const openTasks = tasks.filter((task) => !task.completed);
   const completedTasks = tasks.filter((task) => task.completed);
   const sessionsOn = (date: string) => sessions.filter((session) => studySessionSliceForDate(session, date)).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const daySessions = sessionsOn(selectedDate);
+  const eventsOn = (date: string) => calendarEvents.filter((event) => eventIsOnDate(event, date)).sort((a, b) => a.startAt.localeCompare(b.startAt));
+  const selectedEvents = eventsOn(selectedDate);
   const daySeconds = (date: string) => sessionsOn(date).reduce((total, session) => total + (studySessionSliceForDate(session, date)?.durationSeconds ?? 0), 0);
   const totalSeconds = daySeconds(selectedDate);
 
@@ -132,14 +183,23 @@ export function PlannerPage() {
         <div className="planner-month-nav"><button className="icon-button" aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{monthLabel(month)}</strong><button className="icon-button" aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button></div>
         <div className="planner-view-switch" role="group" aria-label="Calendar view">{(["day", "week", "month"] as const).map((option) => <button key={option} className={view === option ? "selected" : ""} aria-pressed={view === option} onClick={() => setView(option)}>{option[0].toUpperCase() + option.slice(1)}</button>)}</div>
       </div>
+      <div className="planner-event-actions"><button type="button" className="secondary-button" onClick={() => { setEventFormOpen((open) => { if (!open) { setEventStart(`${selectedDate}T09:00`); setEventEnd(`${selectedDate}T10:00`); } return !open; }); setEventMessage(""); }} aria-expanded={eventFormOpen}><CalendarPlus size={15}/>{eventFormOpen ? "Close event form" : "Add event"}</button><button type="button" className="secondary-button planner-sync-button" onClick={() => void syncGoogleEvents()} disabled={syncBusy}><RefreshCw size={14} className={syncBusy ? "is-spinning" : ""}/>{syncBusy ? "Syncing…" : "Sync Google Calendar"}</button></div>
+      {eventFormOpen && <form className="planner-event-form" onSubmit={(event) => void createCalendarEvent(event)}>
+        <label>Event name<input required maxLength={160} value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} placeholder="What’s happening?"/></label>
+        <div className="planner-event-times"><label>Starts<input type="datetime-local" required value={eventStart} onChange={(event) => setEventStart(event.target.value)}/></label><label>Ends<input type="datetime-local" required value={eventEnd} onChange={(event) => setEventEnd(event.target.value)}/></label></div>
+        <div className="planner-event-times"><label>Location <span>optional</span><input maxLength={300} value={eventLocation} onChange={(event) => setEventLocation(event.target.value)} placeholder="Add a place"/></label><label>Details <span>optional</span><input maxLength={2000} value={eventDetails} onChange={(event) => setEventDetails(event.target.value)} placeholder="Add a note"/></label></div>
+        <p>Saved to Daymark and synced to your dedicated Google Calendar when connected.</p><button className="primary-button" type="submit" disabled={!eventTitle.trim()}>Create event</button>
+      </form>}
       {view === "month" && <><div className="planner-weekdays" aria-hidden="true">{"SMTWTFS".split("").map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div><div className="planner-calendar month-view" role="grid" aria-label={monthLabel(month)}>
         {Array.from({ length: firstWeekday }, (_, index) => <span className="planner-day-empty" key={`empty-${index}`} />)}
-        {days.map((date) => { const open = (tasksByDate[date] ?? []).filter((task) => !task.completed).length; const seconds = daySeconds(date); const day = new Date(`${date}T12:00:00`); const colors = [...new Set(sessionsOn(date).map((session) => session.subjectColor).filter((color): color is string => Boolean(color)))].slice(0, 4); return <button key={date} role="gridcell" className={`planner-day ${selectedDate === date ? "selected" : ""} ${sessionsOn(date).length ? "has-sessions" : ""}`} onClick={() => setSelectedDate(date)} aria-pressed={selectedDate === date} aria-label={`${day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}, ${open} open tasks, ${formatDuration(seconds)} study time`}><span>{day.getDate()}</span><small>{open > 0 ? `${open} task${open === 1 ? "" : "s"}` : ""}</small><small className="planner-day-study-time">{seconds > 0 ? formatDuration(seconds) : ""}</small><span className="planner-subject-dots" aria-hidden="true">{colors.map((color) => <i key={color} style={{ backgroundColor: color }}/>)}</span></button>; })}
+        {days.map((date) => { const open = (tasksByDate[date] ?? []).filter((task) => !task.completed).length; const seconds = daySeconds(date); const day = new Date(`${date}T12:00:00`); const colors = [...new Set(sessionsOn(date).map((session) => session.subjectColor).filter((color): color is string => Boolean(color)))].slice(0, 4); const eventCount = eventsOn(date).length; return <button key={date} role="gridcell" className={`planner-day ${selectedDate === date ? "selected" : ""} ${sessionsOn(date).length ? "has-sessions" : ""}`} onClick={() => setSelectedDate(date)} aria-pressed={selectedDate === date} aria-label={`${day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}, ${open} open tasks, ${eventCount} events, ${formatDuration(seconds)} study time`}><span>{day.getDate()}</span><small>{open > 0 ? `${open} task${open === 1 ? "" : "s"}` : ""}</small>{eventCount > 0 && <small className="planner-event-count">{eventCount} event{eventCount === 1 ? "" : "s"}</small>}<small className="planner-day-study-time">{seconds > 0 ? formatDuration(seconds) : ""}</small><span className="planner-subject-dots" aria-hidden="true">{colors.map((color) => <i key={color} style={{ backgroundColor: color }}/>)}</span></button>; })}
       </div></>}
-      {view === "week" && <div className="planner-week-grid">{weekDates.map((date) => { const seconds = daySeconds(date); const dateSessions = sessionsOn(date); return <button key={date} className={`planner-week-day ${selectedDate === date ? "selected" : ""}`} onClick={() => selectDate(date)}><span>{new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</span><strong>{Number(date.slice(-2))}</strong>{seconds > 0 && <small>{formatDuration(seconds)}</small>}{dateSessions.slice(0, 2).map((session) => { const slice = studySessionSliceForDate(session, date); return <em key={session.id} style={{ color: session.subjectColor ?? undefined }}>{slice && `${formatClockTime(slice.startedAt)}–${formatClockTime(slice.endedAt)}`} · {session.subjectName ?? session.taskTitle ?? "Study"}</em>; })}{dateSessions.length > 2 && <i>+{dateSessions.length - 2} more</i>}{dateSessions.length === 0 && <i>No study</i>}</button>; })}</div>}
+      {view === "week" && <div className="planner-week-grid">{weekDates.map((date) => { const seconds = daySeconds(date); const dateSessions = sessionsOn(date); const dateEvents = eventsOn(date); return <button key={date} className={`planner-week-day ${selectedDate === date ? "selected" : ""}`} onClick={() => selectDate(date)}><span>{new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</span><strong>{Number(date.slice(-2))}</strong>{seconds > 0 && <small>{formatDuration(seconds)}</small>}{dateEvents.slice(0, 2).map((calendarEvent) => <em key={calendarEvent.id} className="planner-week-event">{eventTimeLabel(calendarEvent)} · {calendarEvent.title}</em>)}{dateSessions.slice(0, 2).map((session) => { const slice = studySessionSliceForDate(session, date); return <em key={session.id} style={{ color: session.subjectColor ?? undefined }}>{slice && `${formatClockTime(slice.startedAt)}–${formatClockTime(slice.endedAt)}`} · {session.subjectName ?? session.taskTitle ?? "Study"}</em>; })}{dateEvents.length + dateSessions.length > 4 && <i>+{dateEvents.length + dateSessions.length - 4} more</i>}{dateEvents.length + dateSessions.length === 0 && <i>No events</i>}</button>; })}</div>}
       {view === "day" && <DayTimeline date={selectedDate} sessions={daySessions} onSelect={setSelectedSession} />}
       {view === "month" && daySessions.length > 0 && <div className="study-session-list" aria-label="Sessions on selected date">{daySessions.map((session) => { const slice = studySessionSliceForDate(session, selectedDate); return <button key={session.id} className="study-session-list-item" onClick={() => setSelectedSession(session)}><span className="study-session-dot" style={{ backgroundColor: session.subjectColor ?? undefined }} /><span><strong>{session.subjectName ?? session.taskTitle ?? "General study"}</strong><small>{slice && `${formatClockTime(slice.startedAt)}–${formatClockTime(slice.endedAt)}`}</small></span><b>{formatDuration(slice?.durationSeconds ?? 0)}</b></button>; })}</div>}
       {view === "week" && sessionsOn(selectedDate).length > 0 && <DayTimeline date={selectedDate} sessions={sessionsOn(selectedDate)} onSelect={setSelectedSession} compact />}
+      {eventMessage && <p className="planner-event-message" role="status">{eventMessage}</p>}
+      {selectedEvents.length > 0 && <section className="planner-events-list" aria-label={`Events on ${selectedDate}`}><div className="planner-events-heading"><h3>Events</h3><span>{selectedEvents.length}</span></div>{selectedEvents.map((event) => <article className="planner-event-row" key={event.id}><time>{eventTimeLabel(event)}</time><div><strong>{event.title}</strong>{event.location && <small>{event.location}</small>}{event.details && <p>{event.details}</p>}</div><span className={`planner-event-source ${event.synced ? "is-synced" : ""}`}>{event.synced ? "Google" : "Pending"}</span></article>)}</section>}
       <div className="planner-task-heading"><div><h3>{new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h3><span>{openTasks.length} open · {completedTasks.length} done</span></div></div>
       <form className="todo-add-form planner-add-form" onSubmit={(event) => void addTask(event)}><input value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={160} placeholder="Add a task…" aria-label="Add a task"/><button className="secondary-button" disabled={!draft.trim()}><Plus size={16}/> Add</button></form>
       {error && <p className="error-message" role="alert">{error}</p>}

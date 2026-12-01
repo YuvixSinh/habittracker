@@ -55,6 +55,21 @@ export type TodoItem = {
   updatedAt: string;
 };
 
+export type CalendarEvent = {
+  id: string;
+  title: string;
+  details: string | null;
+  location: string | null;
+  startAt: string;
+  endAt: string;
+  allDay: boolean;
+  startDate: string;
+  endDate: string;
+  googleEventId: string | null;
+  source: "daymark" | "google";
+  synced: boolean;
+};
+
 export type DailyCapture = {
   id: string;
   date: string;
