@@ -1,6 +1,34 @@
 * {
   box-sizing: border-box;
 }
+
+/* Keep scrollbars quiet and consistent with Daymark's theme. */
+* {
+  scrollbar-color: color-mix(in srgb, var(--ink-subtle) 36%, var(--border)) transparent;
+  scrollbar-width: thin;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--ink-subtle) 36%, var(--border));
+  background-clip: padding-box;
+  transition: background-color 180ms var(--motion-ease);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 body {
   margin: 0;
   background: var(--canvas);
