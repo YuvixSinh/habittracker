@@ -1,5 +1,5 @@
 import { CalendarPlus, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { todosApi } from "../api/todos";
 import { calendarEventsApi, type CalendarEventInput, type CalendarSyncResult } from "../api/calendarEvents";
 import { formatLocalDate } from "../domain/dates";
@@ -44,9 +44,48 @@ function DayTimeline({ date, sessions, onSelect, compact = false }: { date: stri
 }
 
 function SessionDetails({ session, onClose }: { session: StudySession; onClose: () => void }) {
+  const dialogRef = useRef<HTMLElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )).filter((element) => element.getAttribute("aria-hidden") !== "true");
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [onClose]);
   return <div className="study-session-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="panel study-session-details" role="dialog" aria-modal="true" aria-labelledby="study-session-title">
-      <button type="button" className="study-session-close" onClick={onClose} aria-label="Close session details">×</button>
+    <section ref={dialogRef} className="panel study-session-details" role="dialog" aria-modal="true" aria-labelledby="study-session-title" tabIndex={-1}>
+      <button ref={closeButtonRef} type="button" className="study-session-close" onClick={onClose} aria-label="Close session details">×</button>
       <p className="eyebrow">STUDY SESSION</p>
       <h2 id="study-session-title">{session.subjectName ?? session.taskTitle ?? "General study"}</h2>
       <p className="study-session-range">{new Date(session.startedAt).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p>
@@ -70,6 +109,7 @@ export function PlannerPage() {
   const [sessions, setSessions] = useState<StudySession[]>(loadStudySessions);
   const [view, setView] = useState<CalendarView>("week");
   const [selectedSession, setSelectedSession] = useState<StudySession | null>(null);
+  const closeSessionDetails = useCallback(() => setSelectedSession(null), []);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [eventFormOpen, setEventFormOpen] = useState(false);
   const [eventTitle, setEventTitle] = useState("");
@@ -171,7 +211,14 @@ export function PlannerPage() {
   async function createCalendarEvent(event: React.FormEvent) {
     event.preventDefault();
     if (!eventTitle.trim()) return;
-    const input: CalendarEventInput = { title: eventTitle.trim(), details: eventDetails.trim() || null, location: eventLocation.trim() || null, startAt: new Date(eventStart).toISOString(), endAt: new Date(eventEnd).toISOString() };
+    const startAt = new Date(eventStart);
+    const endAt = new Date(eventEnd);
+    if (!Number.isFinite(startAt.getTime()) || !Number.isFinite(endAt.getTime()) || endAt <= startAt) {
+      setError("The event end time must be after its start time.");
+      return;
+    }
+    setError("");
+    const input: CalendarEventInput = { title: eventTitle.trim(), details: eventDetails.trim() || null, location: eventLocation.trim() || null, startAt: startAt.toISOString(), endAt: endAt.toISOString() };
     try {
       const result = await calendarEventsApi.create(input);
       setEventTitle(""); setEventDetails(""); setEventLocation(""); setEventFormOpen(false);
@@ -212,7 +259,7 @@ export function PlannerPage() {
       <div className="planner-event-actions"><button type="button" className="secondary-button" onClick={() => { setEventFormOpen((open) => { if (!open) { setEventStart(`${selectedDate}T09:00`); setEventEnd(`${selectedDate}T10:00`); } return !open; }); setEventMessage(""); }} aria-expanded={eventFormOpen}><CalendarPlus size={15}/>{eventFormOpen ? "Close event form" : "Add event"}</button><button type="button" className="secondary-button planner-sync-button" onClick={() => void syncGoogleEvents()} disabled={syncBusy}><RefreshCw size={14} className={syncBusy ? "is-spinning" : ""}/>{syncBusy ? "Syncing…" : "Sync Google Calendar"}</button></div>
       {eventFormOpen && <form className="planner-event-form" onSubmit={(event) => void createCalendarEvent(event)}>
         <label>Event name<input required maxLength={160} value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} placeholder="What’s happening?"/></label>
-        <div className="planner-event-times"><label>Starts<input type="datetime-local" required value={eventStart} onChange={(event) => setEventStart(event.target.value)}/></label><label>Ends<input type="datetime-local" required value={eventEnd} onChange={(event) => setEventEnd(event.target.value)}/></label></div>
+        <div className="planner-event-times"><label>Starts<input type="datetime-local" required value={eventStart} onChange={(event) => setEventStart(event.target.value)}/></label><label>Ends<input type="datetime-local" required min={eventStart} value={eventEnd} onChange={(event) => setEventEnd(event.target.value)}/></label></div>
         <div className="planner-event-times"><label>Location <span>optional</span><input maxLength={300} value={eventLocation} onChange={(event) => setEventLocation(event.target.value)} placeholder="Add a place"/></label><label>Details <span>optional</span><input maxLength={2000} value={eventDetails} onChange={(event) => setEventDetails(event.target.value)} placeholder="Add a note"/></label></div>
         <p>Saved to Daymark and synced to your dedicated Google Calendar when connected.</p><button className="primary-button" type="submit" disabled={!eventTitle.trim()}>Create event</button>
       </form>}
@@ -236,6 +283,6 @@ export function PlannerPage() {
       <div className="planner-study-history"><strong>{formatDuration(totalSeconds)} studied</strong><span>{daySessions.length} sessions logged on this day</span></div>
     </section>
     <FocusPage tasks={Object.values(tasksByDate).flat().filter((task) => !task.completed)} onSessionsChange={setSessions} />
-    {selectedSession && <SessionDetails session={selectedSession} onClose={() => setSelectedSession(null)} />}
+    {selectedSession && <SessionDetails session={selectedSession} onClose={closeSessionDetails} />}
   </div>;
 }

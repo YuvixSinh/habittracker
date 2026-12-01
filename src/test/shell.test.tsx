@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 
 afterEach(() => {
@@ -8,6 +8,8 @@ afterEach(() => {
 });
 
 describe("Daymark shell", () => {
+  beforeEach(() => window.localStorage.clear());
+
   function renderReadyApp() {
     vi.useFakeTimers();
     render(<App />);
@@ -29,7 +31,7 @@ describe("Daymark shell", () => {
     renderReadyApp();
     expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Focus" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("button", { name: "Previous month" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Previous week" })).toBeTruthy();
     const expand = screen.getByRole("button", { name: "Expand sidebar" });
     expect(expand.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(expand);

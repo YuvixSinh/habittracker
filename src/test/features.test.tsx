@@ -131,6 +131,7 @@ async function renderReadyApp() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   installMockBridge();
 });
 
@@ -152,6 +153,53 @@ describe("new rendered Daymark flows", () => {
     expect(screen.getByPlaceholderText("glasses, pages…")).toBeTruthy();
     fireEvent.click(checkOff!);
     expect(screen.queryByLabelText("Target")).toBeNull();
+  });
+
+  it("moves between dashboard tabs with arrow keys and keeps the panel associated", async () => {
+    await renderReadyApp();
+    const focusTab = screen.getByRole("tab", { name: "Focus" });
+    const habitsTab = screen.getByRole("tab", { name: "Habits" });
+    expect(focusTab.getAttribute("aria-controls")).toBe("dashboard-section-panel");
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(focusTab.id);
+    expect(habitsTab.tabIndex).toBe(-1);
+    focusTab.focus();
+    fireEvent.keyDown(focusTab, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(habitsTab);
+    expect(habitsTab.getAttribute("aria-selected")).toBe("true");
+    expect(habitsTab.tabIndex).toBe(0);
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(habitsTab.id);
+  });
+
+  it("contains focus in session details, closes on Escape, and restores the opener", async () => {
+    const sessionDate = localDateOffset(0);
+    const session = {
+      id: "session-a",
+      startedAt: new Date(`${sessionDate}T09:00:00`).toISOString(),
+      endedAt: new Date(`${sessionDate}T09:30:00`).toISOString(),
+      durationSeconds: 1800,
+      taskId: null,
+      taskTitle: null,
+      notes: "Review notes",
+      subjectId: "subject-a",
+      subjectName: "Biology",
+      subjectColor: "#a69b82",
+    };
+    window.localStorage.setItem("daymark.focus.v1", JSON.stringify({ sessions: [session] }));
+    await renderReadyApp();
+    const opener = screen.getByRole("button", { name: /Biology, .* to .* 30:00/ });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "Biology" });
+    const closeButton = within(dialog).getByRole("button", { name: "Close session details" });
+    expect(document.activeElement).toBe(closeButton);
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Done" }));
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(closeButton);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    window.localStorage.removeItem("daymark.focus.v1");
   });
 
   it("adds a task, completes it, and removes it", async () => {
@@ -183,6 +231,19 @@ describe("new rendered Daymark flows", () => {
     await act(async () => {});
     expect(screen.getByText("Synced 1 Google event.")).toBeTruthy();
     expect(invokeMock.mock.calls.some(([command]) => command === "calendar_events_sync")).toBe(true);
+  });
+
+  it("rejects a calendar event whose end is not after its start", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), { target: { value: "Invalid event" } });
+    const [start, end] = screen.getAllByLabelText(/^(Starts|Ends)/);
+    fireEvent.change(start, { target: { value: "2026-12-01T10:00" } });
+    fireEvent.change(end, { target: { value: "2026-12-01T09:00" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Create event" }).closest("form")!);
+    expect(screen.getByRole("alert").textContent).toContain("The event end time must be after its start time.");
+    expect(invokeMock.mock.calls.some(([command]) => command === "calendar_event_create")).toBe(false);
   });
 
   it("shows the timed mood dialog, activity choices, and the equal-score marker", async () => {

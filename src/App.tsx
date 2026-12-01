@@ -163,6 +163,7 @@ export default function App() {
   const [nameDraft, setNameDraft] = useState("");
   const [page, setPage] = useState<Page>("dashboard");
   const [dashboardSection, setDashboardSection] = useState<DashboardSection>("focus");
+  const dashboardTabRefs = useRef<Record<DashboardSection, HTMLButtonElement | null>>({ focus: null, habits: null });
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
@@ -214,6 +215,20 @@ export default function App() {
   const monthIndex = selectedDate.getMonth();
   const today = useToday();
   const todayDate = formatLocalDate(today);
+  function handleDashboardTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    const order: DashboardSection[] = ["focus", "habits"];
+    const currentIndex = order.indexOf(event.currentTarget.dataset.section as DashboardSection);
+    const nextIndex = event.key === "ArrowRight" ? (currentIndex + 1) % order.length
+      : event.key === "ArrowLeft" ? (currentIndex + order.length - 1) % order.length
+      : event.key === "Home" ? 0
+      : event.key === "End" ? order.length - 1
+      : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextSection = order[nextIndex];
+    dashboardTabRefs.current[nextSection]?.focus();
+    setDashboardSection(nextSection);
+  }
   useScrollReveal(page, dashboardSection, welcome.stage);
   const reloadMonth = useCallback(async () => {
     const firstDate = `${String(monthYear).padStart(4, "0")}-${String(monthIndex + 1).padStart(2, "0")}-01`;
@@ -920,10 +935,10 @@ export default function App() {
         ) : page === "dashboard" ? (
           <>
           <div className="dashboard-section-switcher" role="tablist" aria-label="Dashboard sections">
-            <button role="tab" aria-selected={dashboardSection === "focus"} className={dashboardSection === "focus" ? "selected" : ""} onClick={() => setDashboardSection("focus")}>Focus</button>
-            <button role="tab" aria-selected={dashboardSection === "habits"} className={dashboardSection === "habits" ? "selected" : ""} onClick={() => setDashboardSection("habits")}>Habits</button>
+            <button ref={(node) => { dashboardTabRefs.current.focus = node; }} id="dashboard-focus-tab" data-section="focus" role="tab" aria-controls="dashboard-section-panel" aria-selected={dashboardSection === "focus"} tabIndex={dashboardSection === "focus" ? 0 : -1} className={dashboardSection === "focus" ? "selected" : ""} onKeyDown={handleDashboardTabKeyDown} onClick={() => setDashboardSection("focus")}>Focus</button>
+            <button ref={(node) => { dashboardTabRefs.current.habits = node; }} id="dashboard-habits-tab" data-section="habits" role="tab" aria-controls="dashboard-section-panel" aria-selected={dashboardSection === "habits"} tabIndex={dashboardSection === "habits" ? 0 : -1} className={dashboardSection === "habits" ? "selected" : ""} onKeyDown={handleDashboardTabKeyDown} onClick={() => setDashboardSection("habits")}>Habits</button>
           </div>
-          <div className="dashboard-section-view" key={dashboardSection} role="tabpanel">
+          <div id="dashboard-section-panel" className="dashboard-section-view" key={dashboardSection} role="tabpanel" aria-labelledby={dashboardSection === "focus" ? "dashboard-focus-tab" : "dashboard-habits-tab"} tabIndex={0}>
           {dashboardSection === "focus" ? <PlannerPage /> : habits.length === 0 ? (
             <section className="dashboard-welcome" aria-labelledby="dashboard-empty-title">
               <div className="setup-copy">
