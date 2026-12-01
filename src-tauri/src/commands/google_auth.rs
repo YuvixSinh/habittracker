@@ -1,4 +1,4 @@
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -28,6 +28,8 @@ struct OAuthTokens {
     token_type: String,
     #[serde(default)]
     scope: Option<String>,
+    #[serde(default)]
+    needs_reconnect: bool,
     client_id: String,
 }
 
@@ -74,7 +76,8 @@ pub async fn google_calendar_auth_status() -> GoogleAuthStatus {
             GoogleAuthStatus {
                 connected: true,
                 expires_at: Some(tokens.expires_at),
-                needs_reconnect: tokens.refresh_token.is_none() && tokens.expires_at <= now + 30,
+                needs_reconnect: tokens.needs_reconnect
+                    || (tokens.refresh_token.is_none() && tokens.expires_at <= now + 30),
                 notice: None,
             }
         }
@@ -114,13 +117,19 @@ pub async fn google_calendar_connect(client_id: String) -> Result<GoogleAuthStat
 #[tauri::command]
 pub async fn google_calendar_disconnect() -> Result<GoogleAuthStatus, String> {
     let mut notice = None;
-    if let Ok(Some(tokens)) = read_tokens() {
-        if let Some(refresh_token) = tokens.refresh_token.as_deref() {
-            if let Err(error) = revoke_token(refresh_token).await {
+    match read_tokens() {
+        Ok(Some(tokens)) => {
+            if let Err(error) = revoke_token(token_to_revoke(&tokens)).await {
                 notice = Some(format!(
                     "Disconnected on this device, but Google could not confirm token revocation: {error}"
                 ));
             }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            notice = Some(format!(
+                "Disconnected on this device, but Daymark could not check whether Google sign-in was revoked: {error}"
+            ));
         }
     }
     delete_tokens()?;
@@ -140,10 +149,14 @@ pub async fn google_access_token() -> Result<String, String> {
     if tokens.expires_at > unix_now() + 60 {
         return Ok(tokens.access_token);
     }
-    let refresh_token = tokens
-        .refresh_token
-        .clone()
-        .ok_or_else(|| "Google sign-in expired. Reconnect your account.".to_owned())?;
+    let refresh_token = match tokens.refresh_token.clone() {
+        Some(refresh_token) => refresh_token,
+        None => {
+            tokens.needs_reconnect = true;
+            write_tokens(&tokens)?;
+            return Err("Google sign-in expired. Reconnect your account.".into());
+        }
+    };
     let response = http_client()?
         .post(TOKEN_ENDPOINT)
         .form(&[
@@ -156,10 +169,14 @@ pub async fn google_access_token() -> Result<String, String> {
         .map_err(|error| format!("Could not refresh Google sign-in: {error}"))?;
     if !response.status().is_success() {
         let body = response.text().await.unwrap_or_default();
-        return Err(format_google_error(
-            &body,
-            "Could not refresh Google sign-in",
-        ));
+        let error_code = google_error_code(&body);
+        let error = parse_google_error(&body);
+        if error_code.as_deref() == Some("invalid_grant") {
+            tokens.needs_reconnect = true;
+            write_tokens(&tokens)?;
+            return Err("Google sign-in expired or was revoked. Reconnect your account.".into());
+        }
+        return Err(error.unwrap_or_else(|| "Could not refresh Google sign-in".into()));
     }
     let refreshed: TokenResponse = response
         .json()
@@ -171,6 +188,7 @@ pub async fn google_access_token() -> Result<String, String> {
     if refreshed.scope.is_some() {
         tokens.scope = refreshed.scope;
     }
+    tokens.needs_reconnect = false;
     write_tokens(&tokens)?;
     Ok(tokens.access_token)
 }
@@ -221,10 +239,7 @@ fn begin_oauth(client_id: &str) -> Result<PendingOAuth, String> {
         .append_pair("code_challenge", &challenge)
         .append_pair("code_challenge_method", "S256");
     open_system_browser(authorization_url.as_str())?;
-    let (code, callback_state) = wait_for_callback(&listener, CALLBACK_TIMEOUT)?;
-    if !state_matches(&state, &callback_state) {
-        return Err("Google sign-in state did not match. Try connecting again.".into());
-    }
+    let code = wait_for_callback(&listener, CALLBACK_TIMEOUT, &state)?;
     Ok(PendingOAuth {
         code,
         redirect_uri,
@@ -235,7 +250,8 @@ fn begin_oauth(client_id: &str) -> Result<PendingOAuth, String> {
 fn wait_for_callback(
     listener: &TcpListener,
     timeout: Duration,
-) -> Result<(String, String), String> {
+    expected_state: &str,
+) -> Result<String, String> {
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match listener.accept() {
@@ -269,27 +285,28 @@ fn wait_for_callback(
                 }
                 let query: std::collections::HashMap<String, String> =
                     callback_url.query_pairs().into_owned().collect();
-                let page = "<!doctype html><meta charset=utf-8><title>Daymark sign-in</title><p>You can return to Daymark now.</p>";
+                let outcome = callback_outcome(&query, expected_state);
+                let (status, page) = match &outcome {
+                    Ok(None) => (
+                        "400 Bad Request",
+                        "<!doctype html><meta charset=utf-8><title>Daymark sign-in</title><p>Invalid sign-in callback. Return to Daymark.</p>",
+                    ),
+                    _ => (
+                        "200 OK",
+                        "<!doctype html><meta charset=utf-8><title>Daymark sign-in</title><p>You can return to Daymark now.</p>",
+                    ),
+                };
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
                     page.len(),
                     page
                 );
                 let _ = stream.write_all(response.as_bytes());
-                if let Some(error) = query.get("error") {
-                    return Err(if error == "access_denied" {
-                        "Google sign-in was cancelled.".into()
-                    } else {
-                        format!("Google sign-in failed: {error}")
-                    });
+                match outcome {
+                    Ok(Some(code)) => return Ok(code),
+                    Ok(None) => continue,
+                    Err(error) => return Err(error),
                 }
-                let code = query
-                    .get("code")
-                    .filter(|value| !value.is_empty())
-                    .cloned()
-                    .ok_or_else(|| "Google did not return an authorization code.".to_owned())?;
-                let state = query.get("state").cloned().unwrap_or_default();
-                return Ok((code, state));
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if std::time::Instant::now() >= deadline {
@@ -332,11 +349,16 @@ async fn exchange_code(pending: PendingOAuth, client_id: String) -> Result<OAuth
         expires_at: unix_now().saturating_add(token.expires_in),
         token_type: token.token_type,
         scope: token.scope,
+        needs_reconnect: false,
         client_id,
     })
 }
 
 fn format_google_error(body: &str, fallback: &str) -> String {
+    parse_google_error(body).unwrap_or_else(|| fallback.to_owned())
+}
+
+fn parse_google_error(body: &str) -> Option<String> {
     serde_json::from_str::<OAuthError>(body)
         .map(|error| {
             error
@@ -344,7 +366,43 @@ fn format_google_error(body: &str, fallback: &str) -> String {
                 .filter(|description| !description.trim().is_empty())
                 .unwrap_or(error.error)
         })
-        .unwrap_or_else(|_| fallback.to_owned())
+        .ok()
+}
+
+fn google_error_code(body: &str) -> Option<String> {
+    serde_json::from_str::<OAuthError>(body)
+        .ok()
+        .map(|error| error.error)
+}
+
+fn token_to_revoke(tokens: &OAuthTokens) -> &str {
+    tokens
+        .refresh_token
+        .as_deref()
+        .unwrap_or(tokens.access_token.as_str())
+}
+
+fn callback_outcome(
+    query: &std::collections::HashMap<String, String>,
+    expected_state: &str,
+) -> Result<Option<String>, String> {
+    let received_state = query.get("state").map(String::as_str).unwrap_or_default();
+    if !state_matches(expected_state, received_state) {
+        return Ok(None);
+    }
+    if let Some(error) = query.get("error") {
+        return Err(if error == "access_denied" {
+            "Google sign-in was cancelled.".into()
+        } else {
+            format!("Google sign-in failed: {error}")
+        });
+    }
+    query
+        .get("code")
+        .filter(|value| !value.is_empty())
+        .cloned()
+        .map(Some)
+        .ok_or_else(|| "Google did not return an authorization code.".to_owned())
 }
 
 async fn revoke_token(token: &str) -> Result<(), String> {
@@ -411,7 +469,7 @@ fn open_system_browser(_url: &str) -> Result<(), String> {
 fn read_tokens() -> Result<Option<OAuthTokens>, String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::Security::Credentials::{
-        CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
+        CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
     };
     let target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
@@ -453,8 +511,8 @@ fn read_tokens() -> Result<Option<OAuthTokens>, String> {
 fn write_tokens(tokens: &OAuthTokens) -> Result<(), String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::Security::Credentials::{
-        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW,
-        CredWriteW,
+        CredWriteW, CREDENTIALW, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE,
+        CRED_TYPE_GENERIC,
     };
     let mut target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
@@ -497,7 +555,7 @@ fn write_tokens(_tokens: &OAuthTokens) -> Result<(), String> {
 #[cfg(windows)]
 fn delete_tokens() -> Result<(), String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
-    use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
+    use windows_sys::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
     let target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
         .chain(Some(0))
@@ -528,13 +586,11 @@ mod tests {
         assert!((43..=128).contains(&verifier.len()));
         assert_eq!(challenge.len(), 43);
         assert!(!challenge.contains('='));
-        assert!(
-            challenge
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric()
-                    || character == '-'
-                    || character == '_')
-        );
+        assert!(challenge
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric()
+                || character == '-'
+                || character == '_'));
     }
 
     #[test]
@@ -549,6 +605,54 @@ mod tests {
         assert!(state_matches("fresh-random-state", "fresh-random-state"));
         assert!(!state_matches("fresh-random-state", "other-state"));
         assert!(!state_matches("", ""));
+    }
+
+    #[test]
+    fn wrong_state_callback_is_ignored_before_code_is_accepted() {
+        let query = std::collections::HashMap::from([
+            ("code".into(), "untrusted-code".into()),
+            ("state".into(), "wrong-state".into()),
+        ]);
+        assert_eq!(callback_outcome(&query, "expected-state").unwrap(), None);
+
+        let query = std::collections::HashMap::from([
+            ("code".into(), "google-code".into()),
+            ("state".into(), "expected-state".into()),
+        ]);
+        assert_eq!(
+            callback_outcome(&query, "expected-state").unwrap(),
+            Some("google-code".into())
+        );
+    }
+
+    #[test]
+    fn reconnect_marker_is_backward_compatible_and_persistable() {
+        let legacy: OAuthTokens =
+            serde_json::from_str(r#"{"accessToken":"a","expiresAt":1,"clientId":"id"}"#).unwrap();
+        assert!(!legacy.needs_reconnect);
+        let reconnect: OAuthTokens = serde_json::from_str(
+            r#"{"accessToken":"a","expiresAt":1,"clientId":"id","needsReconnect":true}"#,
+        )
+        .unwrap();
+        assert!(reconnect.needs_reconnect);
+    }
+
+    #[test]
+    fn disconnect_uses_refresh_token_or_falls_back_to_access_token() {
+        let mut tokens: OAuthTokens = serde_json::from_str(
+            r#"{"accessToken":"access","refreshToken":"refresh","expiresAt":1,"clientId":"id"}"#,
+        )
+        .unwrap();
+        assert_eq!(token_to_revoke(&tokens), "refresh");
+        tokens.refresh_token = None;
+        assert_eq!(token_to_revoke(&tokens), "access");
+    }
+
+    #[test]
+    fn invalid_grant_code_is_available_even_with_a_description() {
+        let body = r#"{"error":"invalid_grant","error_description":"Token revoked"}"#;
+        assert_eq!(google_error_code(body).as_deref(), Some("invalid_grant"));
+        assert_eq!(parse_google_error(body).as_deref(), Some("Token revoked"));
     }
 
     #[test]
