@@ -4297,7 +4297,8 @@ button:not(:disabled):active {
 .study-timeline { position: relative; min-height: 1152px; margin: 12px 0 22px; padding-left: 58px; }
 .study-hour { position: relative; display: grid; grid-template-columns: 54px 1fr; height: 48px; align-items: start; color: var(--ink-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .study-hour > i { display: block; height: 1px; margin-top: 6px; background: color-mix(in srgb,var(--border) 82%,transparent); }
-.study-block { position: absolute; z-index: 1; left: 116px; right: 12px; display: flex; align-items: center; gap: 10px; min-height: 26px; overflow: hidden; padding: 5px 10px; border: 1px solid color-mix(in srgb,var(--accent) 46%,var(--border)); border-left: 3px solid var(--accent); border-radius: 6px; background: color-mix(in srgb,var(--accent) 14%,var(--surface-raised)); color: var(--ink); text-align: left; cursor: pointer; box-shadow: 0 3px 10px #0003; }
+.study-block { position: absolute; z-index: 1; left: 116px; right: 12px; display: flex; align-items: center; gap: 10px; min-height: 4px; overflow: hidden; padding: 3px 8px; border: 1px solid color-mix(in srgb,var(--accent) 46%,var(--border)); border-left: 3px solid var(--accent); border-radius: 6px; background: color-mix(in srgb,var(--accent) 14%,var(--surface-raised)); color: var(--ink); text-align: left; cursor: pointer; box-shadow: 0 3px 10px #0003; }
+.study-block.is-short { min-height: 4px; padding: 0; border-radius: 3px; }
 .study-block:hover { z-index: 2; transform: scale(1.015); background: color-mix(in srgb,var(--accent) 22%,var(--surface-raised)); }
 .study-block strong { flex: 0 0 auto; color: var(--accent); font-size: 11px; font-variant-numeric: tabular-nums; }
 .study-block span { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

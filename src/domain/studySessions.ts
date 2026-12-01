@@ -75,6 +75,15 @@ export function studySessionSliceForDate(session: StudySession, date: string) {
   };
 }
 
+/** A clock-positioned block must use the 24-hour timeline scale, with only a small hit target floor. */
+export function studyBlockHeightPercent(startedAt: string, endedAt: string, topPercent: number, minPercent = 0.36) {
+  const start = Date.parse(startedAt);
+  const end = Date.parse(endedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+  const rawPercent = (end - start) / 864_000;
+  return Math.min(Math.max(0, 100 - topPercent), Math.max(minPercent, rawPercent));
+}
+
 export function loadStudySessions(): StudySession[] {
   try {
     const saved = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");

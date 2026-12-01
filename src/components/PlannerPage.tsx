@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { todosApi } from "../api/todos";
 import { formatLocalDate } from "../domain/dates";
-import { formatClockTime, formatDuration, loadStudySessions, STUDY_SESSIONS_EVENT, studySessionSliceForDate, type StudySession } from "../domain/studySessions";
+import { formatClockTime, formatDuration, loadStudySessions, STUDY_SESSIONS_EVENT, studyBlockHeightPercent, studySessionSliceForDate, type StudySession } from "../domain/studySessions";
 import type { TodoItem } from "../types/models";
 import { FocusPage } from "./FocusPage";
 
@@ -20,11 +20,12 @@ function DayTimeline({ date, sessions, onSelect, compact = false }: { date: stri
       const top = Math.min(99, hourMinute(new Date(slice.startedAt)) / 1440 * 100);
       // The calendar is a clock, so block length follows the wall-clock start/end
       // span. Focused seconds can be shorter when the user pauses mid-session.
-      const blockSeconds = Math.max(60, (Date.parse(slice.endedAt) - Date.parse(slice.startedAt)) / 1000);
-      const height = Math.max(compact ? 4 : 2.2, Math.min(100 - top, blockSeconds / 864 * 100));
+      const blockSeconds = Math.max(0, (Date.parse(slice.endedAt) - Date.parse(slice.startedAt)) / 1000);
+      const height = studyBlockHeightPercent(slice.startedAt, slice.endedAt, top);
+      const shortBlock = blockSeconds < 30 * 60;
       const color = session.subjectColor ?? "#a69b82";
-      return <button key={session.id} className="study-block" style={{ top: `${top}%`, height: `${height}%`, borderColor: color, borderLeftColor: color, backgroundColor: `color-mix(in srgb, ${color} 18%, var(--surface-raised))` }} onClick={() => onSelect(session)} aria-label={`${session.subjectName ?? session.taskTitle ?? "General study"}, ${formatClockTime(slice.startedAt)} to ${formatClockTime(slice.endedAt)}, ${formatDuration(slice.durationSeconds)}`}>
-        <strong>{formatClockTime(slice.startedAt)}–{formatClockTime(slice.endedAt)}</strong><span>{session.subjectName ?? session.taskTitle ?? "General study"}</span>{!compact && <small>{formatDuration(slice.durationSeconds)}</small>}
+      return <button key={session.id} className={`study-block${shortBlock ? " is-short" : ""}`} style={{ top: `${top}%`, height: `${height}%`, borderColor: color, borderLeftColor: color, backgroundColor: `color-mix(in srgb, ${color} 18%, var(--surface-raised))` }} onClick={() => onSelect(session)} aria-label={`${session.subjectName ?? session.taskTitle ?? "General study"}, ${formatClockTime(slice.startedAt)} to ${formatClockTime(slice.endedAt)}, ${formatDuration(slice.durationSeconds)}`} title={`${session.subjectName ?? session.taskTitle ?? "General study"} · ${formatClockTime(slice.startedAt)}–${formatClockTime(slice.endedAt)} · ${formatDuration(slice.durationSeconds)}`}>
+        {!shortBlock && <><strong>{formatClockTime(slice.startedAt)}–{formatClockTime(slice.endedAt)}</strong><span>{session.subjectName ?? session.taskTitle ?? "General study"}</span>{!compact && <small>{formatDuration(slice.durationSeconds)}</small>}</>}
       </button>;
     })}
   </div>;
