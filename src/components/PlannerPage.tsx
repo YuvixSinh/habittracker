@@ -22,7 +22,8 @@ function eventIsOnDate(event: CalendarEvent, date: string) {
 }
 
 function DayTimeline({ date, sessions, onSelect, compact = false }: { date: string; sessions: StudySession[]; onSelect: (session: StudySession) => void; compact?: boolean }) {
-  return <div className={`study-timeline ${compact ? "compact" : ""}`} aria-label={`Study timeline for ${date}`}>
+  return <div className={`study-timeline-box ${compact ? "compact" : ""}`} role="region" aria-label={`24-hour study timeline for ${date}`} tabIndex={0}>
+    <div className={`study-timeline ${compact ? "compact" : ""}`}>
     {Array.from({ length: 24 }, (_, hour) => <div className="study-hour" key={hour}><span>{String(hour).padStart(2, "0")}:00</span><i /></div>)}
     {sessions.map((session) => {
       const slice = studySessionSliceForDate(session, date);
@@ -38,6 +39,7 @@ function DayTimeline({ date, sessions, onSelect, compact = false }: { date: stri
         {!shortBlock && <><strong>{formatClockTime(slice.startedAt)}–{formatClockTime(slice.endedAt)}</strong><span>{session.subjectName ?? session.taskTitle ?? "General study"}</span>{!compact && <small>{formatDuration(slice.durationSeconds)}</small>}</>}
       </button>;
     })}
+    </div>
   </div>;
 }
 

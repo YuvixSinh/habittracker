@@ -1837,10 +1837,6 @@ button {
     padding 240ms var(--motion-ease);
   animation: page-view-in 220ms ease-out both;
 }
-.main-content:has(.mood-panel),
-.main-content:has(.habit-panel) {
-  max-width: 1260px;
-}
 .topbar {
   align-items: center;
   margin-bottom: 22px;
@@ -4294,7 +4290,9 @@ button:not(:disabled):active {
 .planner-calendar-toolbar .planner-month-nav { margin: 10px 0; }
 .planner-calendar-toolbar .planner-view-switch { flex-shrink: 0; }
 .planner-view-switch button { text-transform: capitalize; }
-.study-timeline { position: relative; min-height: 1152px; margin: 12px 0 22px; padding-left: 58px; }
+.study-timeline-box { height: clamp(240px, 52vh, 460px); margin: 12px 0 22px; overflow: auto; overscroll-behavior: contain; border: 1px solid color-mix(in srgb,var(--border) 82%,transparent); border-radius: 11px; background: color-mix(in srgb,var(--surface) 62%,transparent); scrollbar-gutter: stable; scrollbar-width: thin; }
+.study-timeline-box:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.study-timeline { position: relative; min-height: 1152px; margin: 0; padding-left: 58px; }
 .study-hour { position: relative; display: grid; grid-template-columns: 54px 1fr; height: 48px; align-items: start; color: var(--ink-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .study-hour > i { display: block; height: 1px; margin-top: 6px; background: color-mix(in srgb,var(--border) 82%,transparent); }
 .study-block { position: absolute; z-index: 1; left: 116px; right: 12px; display: flex; align-items: center; gap: 10px; min-height: 4px; overflow: hidden; padding: 3px 8px; border: 1px solid color-mix(in srgb,var(--accent) 46%,var(--border)); border-left: 3px solid var(--accent); border-radius: 6px; background: color-mix(in srgb,var(--accent) 14%,var(--surface-raised)); color: var(--ink); text-align: left; cursor: pointer; box-shadow: 0 3px 10px #0003; }
@@ -4459,4 +4457,48 @@ button:not(:disabled):active {
   .planner-check input::before,
   .main-content[data-page="today"] .todo-item input[type="checkbox"]::before,
   .main-content[data-page="today"] .todo-item .todo-delete { transition: none !important; }
+}
+
+/* Keep every app page in the same centered content lane. The shared page
+   container covers both dashboard tabs and the standalone pages. */
+.main-content {
+  width: min(1260px, 100%);
+  max-width: 1260px;
+  min-width: 0;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 2.5vw, 34px);
+}
+
+@media (max-width: 620px) {
+  .main-content {
+    padding-inline: 16px;
+  }
+}
+
+/* Shared button motion uses the independent translate property so existing
+   per-button transforms (icons, calendar tiles, and selected states) remain
+   intact and do not affect layout. */
+button:not(:disabled) {
+  transition-property: color, background-color, border-color, box-shadow, transform, translate !important;
+  translate: 0 0;
+}
+
+button:not(:disabled):hover {
+  translate: 0 -1px;
+}
+
+button:not(:disabled):active {
+  translate: 0 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled) {
+    transition-duration: 0.01ms !important;
+    translate: none;
+  }
+
+  button:not(:disabled):hover,
+  button:not(:disabled):active {
+    translate: none;
+  }
 }
