@@ -4535,8 +4535,8 @@ button:not(:disabled):active {
    this motion independent from the existing transform-based hover and entry effects. */
 .main-content .scroll-reveal {
   opacity: 0;
-  translate: 0 11px;
-  transition: opacity 360ms var(--motion-ease), translate 360ms var(--motion-ease);
+  translate: 0 18px;
+  transition: opacity 760ms var(--motion-ease), translate 760ms var(--motion-ease);
   animation: none !important;
 }
 

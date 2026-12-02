@@ -16,21 +16,19 @@ export function useScrollReveal(page: string, dashboardSection: string, welcomeS
     if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     if (!("IntersectionObserver" in window) || !("MutationObserver" in window)) return;
 
-    const revealedTargets = new Set<Element>();
+    const observedTargets = new Set<Element>();
     const intersectionObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          entry.target.classList.add("is-revealed");
-          intersectionObserver.unobserve(entry.target);
+          entry.target.classList.toggle("is-revealed", entry.isIntersecting);
         }
       },
       { rootMargin: "0px 0px -44px 0px", threshold: 0 },
     );
 
     const observeTarget = (element: Element) => {
-      if (revealedTargets.has(element)) return;
-      revealedTargets.add(element);
+      if (observedTargets.has(element)) return;
+      observedTargets.add(element);
       element.classList.add("scroll-reveal");
       intersectionObserver.observe(element);
     };
@@ -53,7 +51,7 @@ export function useScrollReveal(page: string, dashboardSection: string, welcomeS
     return () => {
       mutationObserver.disconnect();
       intersectionObserver.disconnect();
-      for (const target of revealedTargets) {
+      for (const target of observedTargets) {
         target.classList.remove("scroll-reveal", "is-revealed");
       }
     };
