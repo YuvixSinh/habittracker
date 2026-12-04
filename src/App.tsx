@@ -229,7 +229,7 @@ export default function App() {
     dashboardTabRefs.current[nextSection]?.focus();
     setDashboardSection(nextSection);
   }
-  useScrollReveal(page, dashboardSection, welcome.stage);
+  useScrollReveal();
   const reloadMonth = useCallback(async () => {
     const firstDate = `${String(monthYear).padStart(4, "0")}-${String(monthIndex + 1).padStart(2, "0")}-01`;
     const monthDates = getMonthDates(monthYear, monthIndex);

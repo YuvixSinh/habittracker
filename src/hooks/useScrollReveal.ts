@@ -10,7 +10,7 @@ const REVEAL_TARGETS = [
 ].join(",");
 
 /** Reveal major content blocks as they enter the viewport, including later mounts. */
-export function useScrollReveal(page: string, dashboardSection: string, welcomeStage: string) {
+export function useScrollReveal() {
   useEffect(() => {
     const root = document.querySelector<HTMLElement>("main.main-content");
     if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -20,6 +20,7 @@ export function useScrollReveal(page: string, dashboardSection: string, welcomeS
     const intersectionObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
+          if (!observedTargets.has(entry.target)) continue;
           entry.target.classList.toggle("is-revealed", entry.isIntersecting);
         }
       },
@@ -39,10 +40,25 @@ export function useScrollReveal(page: string, dashboardSection: string, welcomeS
       node.querySelectorAll(REVEAL_TARGETS).forEach(observeTarget);
     };
 
+    const forgetWithin = (node: Node) => {
+      if (!(node instanceof Element)) return;
+      const targets: Element[] = [];
+      if (node.matches(REVEAL_TARGETS)) targets.push(node);
+      node.querySelectorAll(REVEAL_TARGETS).forEach((target) => {
+        targets.push(target);
+      });
+      for (const target of targets) {
+        intersectionObserver.unobserve(target);
+        target.classList.remove("scroll-reveal", "is-revealed");
+        observedTargets.delete(target);
+      }
+    };
+
     observeWithin(root);
 
     const mutationObserver = new MutationObserver((records) => {
       for (const record of records) {
+        record.removedNodes.forEach(forgetWithin);
         record.addedNodes.forEach(observeWithin);
       }
     });
@@ -55,5 +71,5 @@ export function useScrollReveal(page: string, dashboardSection: string, welcomeS
         target.classList.remove("scroll-reveal", "is-revealed");
       }
     };
-  }, [page, dashboardSection, welcomeStage]);
+  }, []);
 }
