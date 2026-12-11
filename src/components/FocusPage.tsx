@@ -68,6 +68,84 @@ type StudyStateLoad = {
   recoveryReason: string | null;
 };
 
+function hasMalformedSessionMetadata(value: unknown): boolean {
+  if (!Array.isArray(value)) return true;
+  return value.some((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
+    const session = raw as Record<string, unknown>;
+    if (
+      (Object.hasOwn(session, "id") &&
+        (typeof session.id !== "string" || session.id.trim().length === 0)) ||
+      (Object.hasOwn(session, "startedAt") &&
+        (typeof session.startedAt !== "string" || parseIsoTimestamp(session.startedAt) === null))
+    ) {
+      return true;
+    }
+    for (const key of ["taskId", "taskTitle", "subjectId", "subjectName"] as const) {
+      const field = session[key];
+      if (
+        Object.hasOwn(session, key) &&
+        field !== null &&
+        (typeof field !== "string" || !field.trim())
+      ) {
+        return true;
+      }
+    }
+    if (
+      (typeof session.taskTitle === "string" && session.taskTitle.length > 160) ||
+      (typeof session.subjectName === "string" && session.subjectName.length > 36)
+    ) {
+      return true;
+    }
+    if (
+      Object.hasOwn(session, "notes") &&
+      session.notes !== null &&
+      typeof session.notes !== "string"
+    ) {
+      return true;
+    }
+    if (
+      Object.hasOwn(session, "subjectColor") &&
+      session.subjectColor !== null &&
+      (typeof session.subjectColor !== "string" || !/^#[\da-f]{6}$/i.test(session.subjectColor))
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function hasMalformedStudySubjects(value: unknown): boolean {
+  if (!Array.isArray(value)) return true;
+  return value.some((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
+    const subject = raw as Record<string, unknown>;
+    return (
+      typeof subject.id !== "string" ||
+      subject.id.trim().length === 0 ||
+      typeof subject.name !== "string" ||
+      subject.name.trim().length === 0 ||
+      subject.name !== subject.name.trim() ||
+      subject.name.length > 36 ||
+      typeof subject.color !== "string" ||
+      !/^#[\da-f]{6}$/i.test(subject.color)
+    );
+  });
+}
+
+function hasMalformedActiveTaskSnapshot(value: unknown): boolean {
+  if (value === null) return false;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return true;
+  const snapshot = value as Record<string, unknown>;
+  return (
+    typeof snapshot.id !== "string" ||
+    snapshot.id.trim().length === 0 ||
+    typeof snapshot.title !== "string" ||
+    snapshot.title.trim().length === 0 ||
+    snapshot.title.length > 160
+  );
+}
+
 function loadState(): StudyStateLoad {
   let raw: string | null = null;
   try {
@@ -94,9 +172,11 @@ function loadState(): StudyStateLoad {
     if (
       (Object.hasOwn(stored, "sessions") &&
         (!Array.isArray(stored.sessions) ||
+          hasMalformedSessionMetadata(stored.sessions) ||
           normalizeStudySessions(stored.sessions).length !== stored.sessions.length)) ||
       (Object.hasOwn(stored, "subjects") &&
         (!Array.isArray(stored.subjects) ||
+          hasMalformedStudySubjects(stored.subjects) ||
           normalizeStudySubjects(stored.subjects).length !== stored.subjects.length)) ||
       (Object.hasOwn(stored, "pendingSession") &&
         stored.pendingSession !== null &&
@@ -109,7 +189,32 @@ function loadState(): StudyStateLoad {
       (Object.hasOwn(stored, "activeSegmentStartedAt") &&
         stored.activeSegmentStartedAt !== null &&
         (typeof stored.activeSegmentStartedAt !== "string" ||
-          parseIsoTimestamp(stored.activeSegmentStartedAt) === null))
+          parseIsoTimestamp(stored.activeSegmentStartedAt) === null)) ||
+      (Object.hasOwn(stored, "endsAt") &&
+        stored.endsAt !== null &&
+        (typeof stored.endsAt !== "number" ||
+          !Number.isFinite(stored.endsAt) ||
+          Math.abs(stored.endsAt) > 8.64e15)) ||
+      (Object.hasOwn(stored, "remainingMs") &&
+        stored.remainingMs !== null &&
+        (typeof stored.remainingMs !== "number" ||
+          !Number.isFinite(stored.remainingMs) ||
+          stored.remainingMs < 0)) ||
+      (Object.hasOwn(stored, "sessionNotes") &&
+        stored.sessionNotes !== null &&
+        (typeof stored.sessionNotes !== "string" || stored.sessionNotes.length > 1000)) ||
+      (Object.hasOwn(stored, "activeTaskSnapshot") &&
+        hasMalformedActiveTaskSnapshot(stored.activeTaskSnapshot)) ||
+      (Object.hasOwn(stored, "taskId") &&
+        stored.taskId !== null &&
+        typeof stored.taskId !== "string") ||
+      (Object.hasOwn(stored, "subjectId") &&
+        stored.subjectId !== null &&
+        stored.subjectId !== "" &&
+        (typeof stored.subjectId !== "string" ||
+          !normalizeStudySubjects(stored.subjects).some(
+            (subject) => subject.id === stored.subjectId,
+          )))
     ) {
       return {
         state: DEFAULT_STATE,
@@ -366,6 +471,9 @@ export function FocusPage({
         ? "failed"
         : "pending",
   );
+  const [recoveryClipboardStatus, setRecoveryClipboardStatus] = useState<
+    "idle" | "copied" | "failed"
+  >("idle");
   const [storageWarning, setStorageWarning] = useState(false);
   const [now, setNow] = useState(Date.now());
   const pendingSession = saved.pendingSession;
@@ -646,6 +754,19 @@ export function FocusPage({
     }
   }
 
+  async function copyRecoveryData() {
+    if (studyLoad.recoveryRaw === null || recoveryCopyStatus !== "saved") return;
+    try {
+      if (typeof navigator.clipboard?.writeText !== "function") {
+        throw new Error("Clipboard access is unavailable.");
+      }
+      await navigator.clipboard.writeText(studyLoad.recoveryRaw);
+      setRecoveryClipboardStatus("copied");
+    } catch {
+      setRecoveryClipboardStatus("failed");
+    }
+  }
+
   function continueWithNewStudyHistory() {
     setSaved(DEFAULT_STATE);
     setStorageWarning(false);
@@ -674,6 +795,42 @@ export function FocusPage({
           <p className="focus-recovery-status" role="status">
             {recoveryMessage}
           </p>
+          {recoveryCopyStatus === "saved" && studyLoad.recoveryRaw !== null && (
+            <>
+              <p className="focus-recovery-privacy">
+                The recovery data may include private study notes and task details. Only copy it to
+                a place you trust.
+              </p>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void copyRecoveryData()}
+              >
+                Copy recovery data
+              </button>
+              {recoveryClipboardStatus === "copied" && (
+                <p className="focus-recovery-status" role="status">
+                  Recovery data copied to your clipboard. The local recovery copy is still saved.
+                </p>
+              )}
+              {recoveryClipboardStatus === "failed" && (
+                <div className="focus-recovery-manual-copy">
+                  <p className="focus-recovery-status" role="status">
+                    Couldn’t copy the recovery data. The local recovery copy is still saved.
+                  </p>
+                  <label htmlFor="focus-recovery-json">Copy it manually</label>
+                  <p>Click the box, then press Ctrl+A followed by Ctrl+C.</p>
+                  <textarea
+                    id="focus-recovery-json"
+                    aria-label="Recovery JSON"
+                    rows={5}
+                    readOnly
+                    value={studyLoad.recoveryRaw}
+                  />
+                </div>
+              )}
+            </>
+          )}
           <div className="focus-recovery-actions">
             {studyLoad.recoveryRaw !== null && recoveryCopyStatus === "failed" && (
               <button type="button" className="secondary-button" onClick={retryRecoveryCopy}>

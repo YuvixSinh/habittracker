@@ -576,13 +576,18 @@ export function PlannerPage() {
         `Synced ${result.imported} Google event${result.imported === 1 ? "" : "s"}${result.sent ? ` and sent ${result.sent} from Daymark` : ""}${result.removed ? ` · removed ${result.removed}` : ""}.`,
       );
     } catch (cause) {
-      setError(
+      const syncError =
         typeof cause === "string"
           ? cause
           : cause instanceof Error
             ? cause.message
-            : "Could not sync Google Calendar.",
-      );
+            : "Could not sync Google Calendar.";
+      try {
+        await loadCalendarEvents();
+      } catch {
+        // Keep the sync failure visible if the best-effort refresh also fails.
+      }
+      setError(syncError);
     } finally {
       setSyncBusy(false);
     }

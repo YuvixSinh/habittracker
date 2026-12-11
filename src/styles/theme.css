@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 @theme {
-  --color-canvas: #0c1116;
-  --color-surface: #111820;
-  --color-surface-raised: #19232d;
-  --color-ink: #f1f5f8;
-  --color-ink-muted: #b5c0ca;
-  --color-accent: #8da5d1;
-  --color-border: #293643;
+  --color-canvas: #000000;
+  --color-surface: #0b0b0b;
+  --color-surface-raised: #141414;
+  --color-ink: #f4f4f4;
+  --color-ink-muted: #b8b8b8;
+  --color-accent: #d0d0d0;
+  --color-border: #303030;
 }
 
 :root {
@@ -16,20 +16,20 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   font-optical-sizing: auto;
-  --canvas: #0c1116;
-  --surface: #111820;
-  --surface-raised: #19232d;
-  --surface-hover: #202c37;
-  --ink: #f1f5f8;
-  --ink-muted: #b5c0ca;
-  --ink-subtle: #98a6b2;
-  --accent: #8da5d1;
-  --accent-ink: #111820;
+  --canvas: #000000;
+  --surface: #0b0b0b;
+  --surface-raised: #141414;
+  --surface-hover: #1e1e1e;
+  --ink: #f4f4f4;
+  --ink-muted: #b8b8b8;
+  --ink-subtle: #909090;
+  --accent: #d0d0d0;
+  --accent-ink: #101010;
   --success: #8bb7a3;
   --danger: #db9185;
-  --border: #293643;
-  --border-strong: #415363;
-  --focus: #c1d2f1;
+  --border: #303030;
+  --border-strong: #4a4a4a;
+  --focus: #e0e0e0;
   --radius-control: 9px;
   --radius-panel: 16px;
   --shadow-panel: 0 14px 36px color-mix(in srgb, #000 20%, transparent);

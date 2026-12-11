@@ -44,6 +44,8 @@ function installMockBridge() {
     moods: [] as Array<Record<string, unknown>>,
     todos: [] as Array<Record<string, unknown>>,
     calendarEvents: [] as Array<Record<string, unknown>>,
+    calendarEventsListFailure: null as string | null,
+    calendarSyncFailure: null as string | null,
     captures: [] as Array<Record<string, unknown>>,
     journal: null as { id: string; date: string; content: string } | null,
   };
@@ -133,6 +135,7 @@ function installMockBridge() {
         state.todos = state.todos.filter((item) => item.id !== args?.id);
         return undefined;
       case "calendar_events_list":
+        if (state.calendarEventsListFailure) throw new Error(state.calendarEventsListFailure);
         return state.calendarEvents.filter(
           (event) =>
             String(event.startDate) < String(args?.endDate) &&
@@ -160,6 +163,24 @@ function installMockBridge() {
         return { event, synced: true, syncError: null };
       }
       case "calendar_events_sync":
+        if (state.calendarSyncFailure) {
+          const date = localDateOffset(0);
+          state.calendarEvents.push({
+            id: "google-imported-1",
+            title: "Imported from Google",
+            details: null,
+            location: null,
+            startAt: new Date(`${date}T13:00:00`).toISOString(),
+            endAt: new Date(`${date}T14:00:00`).toISOString(),
+            allDay: false,
+            startDate: date,
+            endDate: date,
+            googleEventId: "google-imported-1",
+            source: "google",
+            synced: true,
+          });
+          throw new Error(state.calendarSyncFailure);
+        }
         return {
           imported: 1,
           sent: 0,
@@ -350,6 +371,37 @@ describe("new rendered Daymark flows", () => {
     expect(invokeMock.mock.calls.some(([command]) => command === "calendar_events_sync")).toBe(
       true,
     );
+  });
+
+  it("reloads imported events after a partial sync failure and keeps the sync error visible", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    await act(async () => {});
+    mockState.calendarSyncFailure = "Google event push failed after import";
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+
+    expect(screen.getByText("Imported from Google")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Google event push failed after import",
+    );
+  });
+
+  it("keeps the sync error visible if the post-failure calendar refresh also fails", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    await act(async () => {});
+    mockState.calendarSyncFailure = "Google event push failed after import";
+    mockState.calendarEventsListFailure = "Calendar refresh failed";
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Google event push failed after import",
+    );
+    expect(screen.getByRole("alert").textContent).not.toContain("Calendar refresh failed");
   });
 
   it("rejects a calendar event whose end is not after its start", async () => {

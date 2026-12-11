@@ -3801,7 +3801,10 @@ footer,
 }
 .planner-title-row {
   align-items: flex-start;
-  margin-bottom: 18px;
+  margin-bottom: 12px;
+}
+.planner-title-row .eyebrow {
+  margin-bottom: 4px;
 }
 .planner-title-row h2,
 .focus-panel h2,
@@ -3810,22 +3813,22 @@ footer,
 }
 .planner-title-row p:not(.eyebrow),
 .focus-intro {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: var(--ink-muted);
 }
 .planner-view-switch,
 .focus-modes {
   display: flex;
-  gap: 4px;
+  gap: 3px;
   padding: 3px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
 }
 .planner-view-switch button,
 .focus-modes button {
   border: 0;
-  border-radius: 6px;
-  padding: 7px 11px;
+  border-radius: 7px;
+  padding: 0 12px;
   background: transparent;
   color: var(--ink-muted);
   cursor: pointer;
@@ -3952,8 +3955,11 @@ footer,
 .focus-panel > .focus-intro {
   justify-self: stretch;
 }
+.focus-panel > .eyebrow {
+  margin: 0;
+}
 .focus-modes {
-  margin-top: 8px;
+  margin-top: 0;
 }
 .focus-clock {
   position: relative;
@@ -4388,18 +4394,18 @@ button:not(:disabled):active {
 }
 .dashboard-section-switcher {
   display: inline-flex;
-  gap: 4px;
+  gap: 3px;
   margin: 4px 0 18px;
-  padding: 4px;
+  padding: 3px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
 .dashboard-section-switcher button {
-  min-height: 38px;
-  padding: 8px 15px;
+  min-height: 36px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--ink-muted);
   cursor: pointer;
@@ -4415,6 +4421,9 @@ button:not(:disabled):active {
 .dashboard-section-switcher button.selected {
   background: var(--surface-raised);
   color: var(--ink);
+}
+.dashboard-section-view > .planner-study-layout > .planner-panel {
+  padding-top: 2px;
 }
 .dashboard-section-view,
 .planner-study-layout {
@@ -4621,12 +4630,45 @@ button:not(:disabled):active {
 }
 .focus-recovery-panel h2,
 .focus-recovery-alert,
+.focus-recovery-privacy,
 .focus-recovery-status {
   margin: 0;
 }
-.focus-recovery-status {
+.focus-recovery-status,
+.focus-recovery-privacy {
   color: var(--ink-muted);
   font-size: 13px;
+}
+.focus-recovery-manual-copy {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 720px);
+}
+.focus-recovery-manual-copy label {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+.focus-recovery-manual-copy > p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.focus-recovery-manual-copy textarea {
+  width: 100%;
+  max-height: 180px;
+  resize: vertical;
+  overflow: auto;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font:
+    12px / 1.45 ui-monospace,
+    "Cascadia Code",
+    Consolas,
+    monospace;
 }
 .focus-recovery-actions {
   display: flex;
@@ -4638,8 +4680,32 @@ button:not(:disabled):active {
   justify-content: center;
 }
 .focus-modes button {
-  min-height: 34px;
-  font-size: 12px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.summary-view-switch,
+.planner-view-switch,
+.focus-modes,
+.dashboard-section-switcher {
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+}
+.summary-view-switch button,
+.planner-view-switch button,
+.focus-modes button,
+.dashboard-section-switcher button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .focus-clock {
   width: min(230px, 62vw);

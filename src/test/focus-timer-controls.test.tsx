@@ -15,6 +15,18 @@ import {
 
 const stored = new Map<string, string>();
 const onSessionsChange = vi.fn();
+const validStoredSession = {
+  id: "valid-session",
+  startedAt: "2026-12-01T09:00:00.000Z",
+  endedAt: "2026-12-01T09:01:00.000Z",
+  durationSeconds: 60,
+  taskId: null,
+  taskTitle: null,
+  notes: "Review notes",
+  subjectId: null,
+  subjectName: null,
+  subjectColor: null,
+};
 const findRecoveryCopy = (raw: string) =>
   [...stored.entries()].find(
     ([key, value]) => key.startsWith(`${STUDY_RECOVERY_STORAGE_KEY}.`) && value === raw,
@@ -235,8 +247,77 @@ describe("study timer controls and preferences", () => {
       JSON.stringify({ sessions: [], subjects: [{ id: "broken-subject" }] }),
     ],
     [
+      "truncated subject name",
+      JSON.stringify({ subjects: [{ id: "subject-1", name: "B".repeat(37), color: "#aabbcc" }] }),
+    ],
+    [
+      "invalid subject colour",
+      JSON.stringify({ subjects: [{ id: "subject-1", name: "Biology", color: "yellow" }] }),
+    ],
+    [
       "malformed closed session segments",
       JSON.stringify({ closedSegments: [{ startedAt: "broken", endedAt: "broken" }] }),
+    ],
+    [
+      "non-string session notes",
+      JSON.stringify({ sessions: [{ ...validStoredSession, notes: 42 }] }),
+    ],
+    ["non-string session ID", JSON.stringify({ sessions: [{ ...validStoredSession, id: 42 }] })],
+    ["invalid task ID", JSON.stringify({ sessions: [{ ...validStoredSession, taskId: 42 }] })],
+    ["invalid task name", JSON.stringify({ sessions: [{ ...validStoredSession, taskTitle: 42 }] })],
+    [
+      "invalid subject ID",
+      JSON.stringify({ sessions: [{ ...validStoredSession, subjectId: 42 }] }),
+    ],
+    [
+      "invalid task name length",
+      JSON.stringify({ sessions: [{ ...validStoredSession, taskTitle: "T".repeat(161) }] }),
+    ],
+    [
+      "invalid subject name length",
+      JSON.stringify({ sessions: [{ ...validStoredSession, subjectName: "S".repeat(37) }] }),
+    ],
+    [
+      "invalid subject name",
+      JSON.stringify({ sessions: [{ ...validStoredSession, subjectName: 42 }] }),
+    ],
+    [
+      "invalid subject colour",
+      JSON.stringify({ sessions: [{ ...validStoredSession, subjectColor: "yellow" }] }),
+    ],
+    [
+      "invalid present session start",
+      JSON.stringify({ sessions: [{ ...validStoredSession, startedAt: "not-a-date" }] }),
+    ],
+    ["invalid timer notes draft", JSON.stringify({ sessionNotes: 42 })],
+    ["truncated timer notes draft", JSON.stringify({ sessionNotes: "x".repeat(1001) })],
+    ["invalid timer end", JSON.stringify({ endsAt: "soon" })],
+    ["negative timer remaining", JSON.stringify({ remainingMs: -1 })],
+    [
+      "truncated active task snapshot",
+      JSON.stringify({ activeTaskSnapshot: { id: "task-1", title: "x".repeat(161) } }),
+    ],
+    [
+      "invalid active task snapshot ID",
+      JSON.stringify({ activeTaskSnapshot: { id: 42, title: "Review biology" } }),
+    ],
+    [
+      "invalid selected subject ID",
+      JSON.stringify({
+        subjectId: 42,
+        subjects: [{ id: "biology", name: "Biology", color: "#aabbcc" }],
+      }),
+    ],
+    [
+      "malformed session active segments",
+      JSON.stringify({
+        sessions: [
+          {
+            ...validStoredSession,
+            activeSegments: [{ startedAt: "not-a-date", endedAt: "not-a-date" }],
+          },
+        ],
+      }),
     ],
   ])("preserves %s on mount and keeps a recovery copy after starting fresh", (_issue, raw) => {
     stored.set(STUDY_STORAGE_KEY, raw);
@@ -246,12 +327,51 @@ describe("study timer controls and preferences", () => {
     expect(screen.getByRole("alert").textContent).toContain("Timer saving is paused");
     expect(stored.get(STUDY_STORAGE_KEY)).toBe(raw);
     expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
+    expect(onSessionsChange).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Start new study history" }));
 
     expect(screen.queryByRole("alert")).toBeNull();
     expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([]);
     expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
+  });
+
+  it("allows missing and null legacy session metadata without recovery", () => {
+    stored.set(
+      STUDY_STORAGE_KEY,
+      JSON.stringify({
+        sessions: [
+          {
+            endedAt: "2026-12-01T09:01:00.000Z",
+            durationMinutes: 1,
+            taskId: null,
+            taskTitle: null,
+            notes: null,
+            subjectId: null,
+            subjectName: null,
+            subjectColor: null,
+          },
+        ],
+        subjects: [],
+        sessionNotes: null,
+        endsAt: null,
+        remainingMs: null,
+        activeTaskSnapshot: null,
+      }),
+    );
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(/1 sessions$/)).toBeTruthy();
+    expect(onSessionsChange).toHaveBeenCalledWith([
+      expect.objectContaining({
+        durationSeconds: 60,
+        notes: "",
+        taskId: null,
+        subjectId: null,
+      }),
+    ]);
   });
 
   it("keeps an earlier recovery copy when a later corrupt value is found", () => {
@@ -354,6 +474,67 @@ describe("study timer controls and preferences", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start new study history" }));
     expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([]);
     expect(findRecoveryCopy(original)?.[1]).toBe(original);
+  });
+
+  it("copies exact recovery data only on request and retains the local copy", async () => {
+    const original = JSON.stringify({
+      sessions: [{ ...validStoredSession, notes: 42 }],
+    });
+    stored.set(STUDY_STORAGE_KEY, original);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const navigatorWithClipboard = Object.create(globalThis.navigator);
+    Object.defineProperty(navigatorWithClipboard, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.stubGlobal("navigator", navigatorWithClipboard);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    expect(writeText).not.toHaveBeenCalled();
+    expect(screen.getByText(/private study notes and task details/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy recovery data" }));
+
+    expect(
+      await screen.findByText(
+        "Recovery data copied to your clipboard. The local recovery copy is still saved.",
+      ),
+    ).toBeTruthy();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith(original);
+    expect(findRecoveryCopy(original)?.[1]).toBe(original);
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+  });
+
+  it("shows a manual recovery-data fallback only after clipboard copy fails", async () => {
+    const original = JSON.stringify({ sessions: [{ ...validStoredSession, notes: 42 }] });
+    stored.set(STUDY_STORAGE_KEY, original);
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard permission denied"));
+    const navigatorWithClipboard = Object.create(globalThis.navigator);
+    Object.defineProperty(navigatorWithClipboard, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.stubGlobal("navigator", navigatorWithClipboard);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+    expect(screen.queryByRole("textbox", { name: "Recovery JSON" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Copy recovery data" }));
+
+    expect(
+      await screen.findByText(
+        "Couldn’t copy the recovery data. The local recovery copy is still saved.",
+      ),
+    ).toBeTruthy();
+    const recoveryJson = (await screen.findByRole("textbox", {
+      name: "Recovery JSON",
+    })) as HTMLTextAreaElement;
+    expect(recoveryJson.readOnly).toBe(true);
+    expect(recoveryJson.value).toBe(original);
+    expect(screen.getByText("Click the box, then press Ctrl+A followed by Ctrl+C.")).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(original);
+    expect(findRecoveryCopy(original)?.[1]).toBe(original);
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
   });
 
   it("keeps the linked task on a running session when Planner changes the visible date range", async () => {
@@ -539,9 +720,10 @@ describe("study timer controls and preferences", () => {
     ]);
   });
 
-  it("treats missing or nonnumeric persisted timer deadlines as stopped", () => {
+  it("loads a missing legacy deadline but preserves a nonnumeric stored deadline for recovery", () => {
     for (const endsAt of [undefined, "not-a-number"]) {
       stored.clear();
+      onSessionsChange.mockClear();
       stored.set(
         STUDY_STORAGE_KEY,
         JSON.stringify({
@@ -555,9 +737,19 @@ describe("study timer controls and preferences", () => {
       );
       const view = render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
 
-      expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
-      expect(screen.getByRole("button", { name: /Start stopwatch/ })).toBeTruthy();
-      expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").endsAt).toBeNull();
+      if (endsAt === undefined) {
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+        expect(screen.getByRole("button", { name: /Start stopwatch/ })).toBeTruthy();
+        expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").endsAt).toBeNull();
+      } else {
+        expect(screen.getByRole("alert").textContent).toContain("Timer saving is paused");
+        expect(stored.get(STUDY_STORAGE_KEY)).toContain("not-a-number");
+        expect(findRecoveryCopy(stored.get(STUDY_STORAGE_KEY) ?? "")?.[1]).toBe(
+          stored.get(STUDY_STORAGE_KEY),
+        );
+        expect(onSessionsChange).not.toHaveBeenCalled();
+      }
       view.unmount();
     }
   });
