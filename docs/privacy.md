@@ -12,7 +12,7 @@ Google OAuth credentials are stored in the current Windows user's Credential Man
 
 ## Optional Google Calendar event sync
 
-Google Calendar is optional and sync is user-initiated. Daymark uses OAuth with PKCE in the system browser and a dedicated calendar marked for Daymark. It imports events from that calendar and sends Daymark-created events to it. Event titles, dates/times, optional details, and optional locations are transmitted to Google when the user connects and syncs.
+Google Calendar is optional. Daymark uses OAuth with PKCE in the system browser and a dedicated calendar marked for Daymark. The Sync action imports events from that calendar and sends pending Daymark-created events. Creating a Planner event while connected also triggers an immediate sync, which sends its title, dates/times, optional details, and optional location to Google and may import Google-side changes. Later imports and refreshes require the user's Sync action.
 
 The app reads the calendar-list metadata needed to locate the dedicated calendar; it does not import event data from other calendars. Only calendar events are synced. Habits, mood and energy check-ins, journal entries, daily captures, tasks, study sessions, and the weekly study target are not sent to Google. Activity/mood comparisons are calculated from local check-ins and are not transmitted. Disconnecting or reconnecting clears imported Google events and sync state while keeping Daymark-created local events on the device.
 

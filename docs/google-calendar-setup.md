@@ -27,7 +27,7 @@ Tokens are stored in Windows Credential Manager. They are not placed in the Daym
 
 1. Open **Settings → Google Calendar** and connect the account.
 2. Open the Planner and select **Sync Google Calendar**. The first sync creates or finds the dedicated marked Daymark calendar and imports its events.
-3. Use **Add event** in the Planner to create a local event with a title and start/end times; location and details are optional. When connected, Daymark sends it to the dedicated Google Calendar. If a request is unavailable or fails, the event stays saved locally and can be sent on a later manual sync.
+3. Use **Add event** in the Planner to create a local event with a title and start/end times; location and details are optional. When connected, creating it triggers an immediate sync that sends it to the dedicated Google Calendar and may import Google-side changes. If a request is unavailable or fails, the event stays saved locally and can be sent on a later manual sync.
 4. Sync again to import Google-side changes/removals and send pending Daymark-created events. Repeated syncs use an incremental sync token and stable event IDs to avoid duplicate creation.
 
 All-day events use their Google start date and exclusive end date. Recurring calendar occurrences are expanded by the Calendar API when listed.

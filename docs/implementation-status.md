@@ -12,7 +12,7 @@ The product direction is a local-first daily workspace covering habit tracking, 
 
 ## Verification record
 
-Local verification on 2026-12-11 for code checkpoint `e135cf20ea959704d6c4e3c058e94553c47828e9`:
+Local source-code verification on 2026-12-11 for commit `e135cf20ea959704d6c4e3c058e94553c47828e9` (the app source is unchanged in the later `6f380374cc3c5d3d61f736d4c91f8cbad1e77966` release-hardening commit):
 
 - `npm audit`: passed with no reported vulnerabilities.
 - `npm run check`: passed; TypeScript passed. Biome reported 122 existing warnings, mainly in the large stylesheet.
@@ -21,7 +21,7 @@ Local verification on 2026-12-11 for code checkpoint `e135cf20ea959704d6c4e3c058
 - `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`, `cargo check --locked`, and `cargo clippy --locked --all-targets -- -D warnings`: passed.
 - `cargo test --locked --manifest-path src-tauri/Cargo.toml`: 67 unit and 3 integration tests passed.
 - `cargo audit --file src-tauri/Cargo.lock --no-fetch`: zero vulnerabilities. It reports three warnings: `chrono` is unmaintained with no fixed release, `proc-macro-error` is unmaintained, and `glib` has an unsoundness advisory. Only `chrono` is in the x64 Windows normal runtime graph; the other two are outside that graph.
-- Tauri JSON/schema validation passed, and the generated NSIS script includes `THIRD-PARTY-NOTICES.md` in the install directory. Full NSIS packaging could not be confirmed locally because `makensis.exe` failed with “Illegal System DLL Relocation.”
+- Tauri JSON/schema validation passed, and the generated NSIS script includes `THIRD-PARTY-NOTICES.md` in the install directory. Building release-hardening commit `6f380374cc3c5d3d61f736d4c91f8cbad1e77966` with `npm run tauri build -- --bundles nsis` produced `Daymark_0.1.0_x64-setup.exe` (5,426,589 bytes; SHA-256 `211D7A4004AD4D98E091092F9B415EA16CD6B213E24C29EDB87EFD97C7273552`) and `daymark.exe` (9,727,488 bytes; SHA-256 `DF3DEF20055F4825AC7CB5BE638B2E7BC8390B56AA4A26742C5133BA44CF1F27`). Both artifacts are unsigned.
 - The local browser could not reach the development server and the packaged executable did not open a visible window, so visual launch, clean-account installation, and live Google OAuth remain unverified.
 
 This is a development verification record, not a release sign-off. Test counts are tied to a commit and must not be copied forward. Before a release, record the exact commit SHA and results for:
