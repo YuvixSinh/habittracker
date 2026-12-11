@@ -23,6 +23,8 @@ The feature set on `main` is changing during the v2 rebuild. Verify the exact co
 
 There is no published installer yet. When a Windows release is available, testers will be able to download the installer from the repository's GitHub Releases page; they will not need Node.js, Rust, or Visual Studio Build Tools. Until then, use the development setup below.
 
+The current Windows release workflow creates an **unsigned draft installer**. Keep it as a draft until the artifact is signed, verified on a clean Windows account, and all release checklist items are complete. The NSIS installer embeds Tauri's small [WebView2 bootstrapper](https://v2.tauri.app/distribute/windows-installer/); if WebView2 is missing, the bootstrapper still needs internet access to fetch the runtime. WebView2 is normally present on Windows 11 and on Windows 10 1803 or later with the November 2022 update ([supported OS details](https://learn.microsoft.com/microsoft-edge/webview2/)). Windows 10 Home/Pro reached end of Microsoft support on October 14, 2025 ([lifecycle](https://learn.microsoft.com/en-us/lifecycle/products/windows-10-home-and-pro)), so the intended general release target is Windows 11 unless a supported Windows 10 edition is explicitly tested. The icon's authorship and redistribution rights are still being confirmed; the repository MIT license does not resolve that asset question.
+
 ## Development setup
 
 For a Windows development build, install Node.js 22 or newer, Rust with the stable MSVC toolchain, Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK, and Git.
@@ -79,4 +81,5 @@ See [release readiness](docs/release-checklist.md) for the full Windows, accessi
 - [Release checklist](docs/release-checklist.md)
 - [User flows](docs/ux-flows.md)
 - [Google Calendar setup](docs/google-calendar-setup.md)
+- [Third-party notices draft](THIRD-PARTY-NOTICES.md) (JavaScript and x64 Windows Rust runtime inventory; installer review still incomplete)
 - [MIT license](LICENSE)

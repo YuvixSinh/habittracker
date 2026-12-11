@@ -4,16 +4,18 @@ Treat a release as ready only when the full checklist has passed on the exact co
 
 ## Product and support
 
-- [ ] Confirm the product name, version, publisher, supported Windows versions, and release notes.
+- [ ] Confirm the product name, version, publisher, supported Windows versions, and release notes. The default target is Windows 11; only claim Windows 10 support for editions still covered by Microsoft's [support/ESU policy](https://learn.microsoft.com/en-us/lifecycle/products/windows-10-home-and-pro) and tested on a clean device.
 - [ ] Publish a privacy notice that matches the shipped data flows and Google scopes.
 - [ ] Publish a support contact and clear installation, backup, and data-removal guidance.
 - [ ] Confirm the repository license and any third-party asset/dependency notices are suitable for the distribution plan.
+- [ ] Complete third-party notices for all distributed components, then include the complete notice file in the installed app or alongside every distributed installer. `THIRD-PARTY-NOTICES.md` currently inventories production JavaScript packages and the x64 Windows Rust runtime graph; the WebView2 bootstrapper/runtime and NSIS toolchain remain under review, as do the app icon's redistribution rights. Do not treat the current inventory as complete notice coverage for the final installer.
 - [ ] Confirm and document the creator/rightsholder and redistribution permission for the Daymark icon artwork; retain any required attribution.
 - [ ] Verify every advertised feature is present and working in the release build; label optional or unavailable integrations accurately.
 
 ## Verification
 
 - [ ] Record the release branch and exact commit SHA.
+- [ ] Confirm that the tag points to a commit on `main`; the Windows release workflow enforces this for tag builds.
 - [ ] Run `npm test`, `npm run check`, and `npm run build`.
 - [ ] Run `cargo fmt --check --manifest-path src-tauri/Cargo.toml`, `cargo test --manifest-path src-tauri/Cargo.toml`, and `cargo check --manifest-path src-tauri/Cargo.toml`.
 - [ ] Run the release tests in CI or a clean Windows developer environment; include the localhost mock-server permission needed by Rust sync tests.
@@ -28,6 +30,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 ## Windows packaging and signing
 
 - [ ] Build the NSIS installer with `npm run tauri build` on Windows.
+- [ ] Keep the GitHub Actions release draft unpublished until it is signed and the rest of this checklist is complete; the current workflow intentionally produces unsigned artifacts.
 - [ ] Sign the installer and executable with the release publisher's code-signing certificate; verify the signature and SmartScreen publisher identity.
 - [ ] Test install, launch, uninstall, and reinstall. Confirm where data is kept and whether uninstall preserves or removes it.
 - [ ] Record the artifact name, size, SHA-256 checksum, and signature status.
@@ -46,4 +49,5 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Share the signed installer and release notes, not the repository database, `node_modules`, Rust target files, or personal backups.
 - [ ] State the exact app version and build hash, the supported Windows versions, and whether Google connection is configured.
 - [ ] Testers should not need Node.js, Rust, Git, or Visual Studio Build Tools.
-- [ ] Confirm the WebView2 runtime requirement and how an offline or missing-runtime installation behaves.
+- [ ] Confirm the WebView2 runtime requirement and how an offline or missing-runtime installation behaves. WebView2 is normally included with Windows 11 and Windows 10 version 1803 or later with the November 2022 update ([Microsoft supported OS details](https://learn.microsoft.com/microsoft-edge/webview2/)).
+- [ ] The NSIS installer embeds the small WebView2 bootstrapper (`embedBootstrapper`, about 1.8 MB extra); a missing runtime still requires internet access to download. Verify this on a clean machine. Choose the roughly 127 MB offline installer only if offline setup is a release requirement.

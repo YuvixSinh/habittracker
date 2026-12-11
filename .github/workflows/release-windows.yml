@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check release tag matches the app version
         shell: pwsh
         run: |
@@ -36,6 +37,14 @@ jobs:
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF_NAME -ne 'main') {
             throw "Manual releases must be dispatched from main, not '$env:GITHUB_REF_NAME'."
           }
+      - name: Require tagged releases to come from main
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          git fetch origin refs/heads/main:refs/remotes/origin/main --no-tags
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch main to validate the release tag." }
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Release tags must point to a commit contained in main." }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
@@ -47,8 +56,20 @@ jobs:
         with:
           workspaces: src-tauri -> src-tauri/target
       - run: npm ci
+      - name: Audit JavaScript dependencies
+        run: npm audit
       - run: npm run check
       - run: npm test
+      - name: Install pinned cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit Rust dependencies
+        run: cargo audit --file src-tauri/Cargo.lock
+      - run: cargo fmt --all -- --check
+        working-directory: src-tauri
+      - run: cargo test
+        working-directory: src-tauri
+      - run: cargo check
+        working-directory: src-tauri
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -56,7 +77,8 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: Daymark v__VERSION__
-          releaseBody: Windows installer for Daymark. Review the release checklist and verify OAuth configuration before publishing.
+          releaseBody: >-
+            UNSIGNED TEST BUILD. Do not publish until the Windows installer is code-signed, installed and tested on a clean account, and the release checklist and complete third-party notices are finished. Google Calendar sync is unavailable unless this build was configured with the public OAuth client ID.
           releaseDraft: true
           prerelease: false
           args: --bundles nsis

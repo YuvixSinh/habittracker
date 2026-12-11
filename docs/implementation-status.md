@@ -12,14 +12,17 @@ The product direction is a local-first daily workspace covering habit tracking, 
 
 ## Verification record
 
-Local verification on 2026-12-11 for v2 baseline commit `3b7d22ded5f24c8ea8a5173d7db5dc73fede1adc`:
+Local verification on 2026-12-11 for code checkpoint `e135cf20ea959704d6c4e3c058e94553c47828e9`:
 
-- `npm run check`: passed; TypeScript passed. Biome reports existing style warnings in the large legacy stylesheet, primarily selector-order and `!important` warnings.
-- `npm test`: 74 tests passed across 11 files.
-- `npm run build`: passed.
-- `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check` and `cargo check --manifest-path src-tauri/Cargo.toml`: passed.
-- `cargo test --manifest-path src-tauri/Cargo.toml`: 51 unit and 3 integration tests passed with localhost access enabled for the mock Calendar server.
-- The optimized Windows executable built and launched. NSIS installer bundling did not complete because the build environment could not resolve GitHub to download the NSIS toolchain.
+- `npm audit`: passed with no reported vulnerabilities.
+- `npm run check`: passed; TypeScript passed. Biome reported 122 existing warnings, mainly in the large stylesheet.
+- `npm test`: 148 tests passed across 21 files.
+- `npm run build`: passed; Vite transformed 1,626 modules.
+- `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`, `cargo check --locked`, and `cargo clippy --locked --all-targets -- -D warnings`: passed.
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml`: 67 unit and 3 integration tests passed.
+- `cargo audit --file src-tauri/Cargo.lock --no-fetch`: zero vulnerabilities. It reports three warnings: `chrono` is unmaintained with no fixed release, `proc-macro-error` is unmaintained, and `glib` has an unsoundness advisory. Only `chrono` is in the x64 Windows normal runtime graph; the other two are outside that graph.
+- Tauri JSON/schema validation passed, and the generated NSIS script includes `THIRD-PARTY-NOTICES.md` in the install directory. Full NSIS packaging could not be confirmed locally because `makensis.exe` failed with “Illegal System DLL Relocation.”
+- The local browser could not reach the development server and the packaged executable did not open a visible window, so visual launch, clean-account installation, and live Google OAuth remain unverified.
 
 This is a development verification record, not a release sign-off. Test counts are tied to a commit and must not be copied forward. Before a release, record the exact commit SHA and results for:
 
@@ -31,9 +34,9 @@ This is a development verification record, not a release sign-off. Test counts a
 
 This record must be repeated or confirmed on the exact v2 commit intended for distribution. The visual, clean-account install, and live Google OAuth checks remain outstanding.
 
-## Latest checkpoint verification
+## Previous checkpoint verification (not current HEAD)
 
-Checkpoint commit `8716c42fd1a630c59c88e4a602158cfefbc8e26d` on `main` (2026-12-11):
+Checkpoint commit `8716c42fd1a630c59c88e4a602158cfefbc8e26d` on `main` (2026-12-11), an ancestor of the current `main` head:
 
 - GitHub Actions run [48860254174](https://github.com/YuvixSinh/habittracker/actions/runs/48860254174): passed.
 - `npm run check`: passed; TypeScript passed. Biome reported 121 warnings, mainly stylesheet specificity and reduced-motion `!important` rules.
@@ -43,7 +46,7 @@ Checkpoint commit `8716c42fd1a630c59c88e4a602158cfefbc8e26d` on `main` (2026-12-
 - `cargo test`: 61 unit and 3 integration tests passed with local mock-server access enabled.
 - `npm run tauri build -- --bundles nsis`: produced the x64 installer `Daymark_0.1.0_x64-setup.exe` (3,465,310 bytes; SHA-256 `CDE18447643B7FFC6EAF5F3550AD7B24A21AB723A3FF776692632BD432F63002`). The installer and executable are unsigned. The package was built but not installed or launched on a clean account.
 
-This checkpoint does not resolve the outstanding release blockers below. The third-party dependency notice is still under review, and no live Google OAuth validation or code-signing setup is complete.
+These results describe only that checkpoint, not the current `main` head. This checkpoint does not resolve the outstanding release blockers below. The third-party dependency notice is still under review, and no live Google OAuth validation or code-signing setup is complete.
 
 ## Release blockers to resolve
 
@@ -52,3 +55,4 @@ This checkpoint does not resolve the outstanding release blockers below. The thi
 3. Configure Windows code signing and verify the publisher/install/update/uninstall flow before general sale.
 4. Review the public privacy notice, support contact, license, pricing, and release terms for the intended sales channel.
 5. Run the full checklist in [release-checklist.md](release-checklist.md), record the release commit and artifact hash, and keep a tested recovery copy of `v1`.
+6. Complete and ship third-party notices for all distributed components, and confirm the Daymark icon authorship and redistribution rights. The current notice file inventories production JavaScript packages and the x64 Windows Rust runtime graph, but does not yet cover the WebView2 bootstrapper/runtime or NSIS packaging components.
