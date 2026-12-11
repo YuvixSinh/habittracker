@@ -57,22 +57,30 @@ export function normalizeStudySegments(
 
 export function normalizeStudySubjects(value: unknown): StudySubject[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((raw): StudySubject[] => {
+  const usedIds = new Set<string>();
+  return value.flatMap((raw, index): StudySubject[] => {
     if (!raw || typeof raw !== "object") return [];
     const subject = raw as Partial<StudySubject>;
-    if (
-      typeof subject.id !== "string" ||
-      typeof subject.name !== "string" ||
-      typeof subject.color !== "string"
-    )
-      return [];
+    if (typeof subject.name !== "string" || typeof subject.color !== "string") return [];
     if (!/^#[\da-f]{6}$/i.test(subject.color) || !subject.name.trim()) return [];
-    return [{ id: subject.id, name: subject.name.trim().slice(0, 36), color: subject.color }];
+    const baseId =
+      typeof subject.id === "string" && subject.id.trim()
+        ? subject.id
+        : `recovered-subject-${index + 1}`;
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      id = `${baseId}-${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(id);
+    return [{ id, name: subject.name.trim().slice(0, 36), color: subject.color }];
   });
 }
 
 export function normalizeStudySessions(value: unknown): StudySession[] {
   if (!Array.isArray(value)) return [];
+  const usedIds = new Set<string>();
   return value.flatMap((raw): StudySession[] => {
     if (!raw || typeof raw !== "object" || typeof (raw as LegacySession).endedAt !== "string")
       return [];
@@ -123,17 +131,30 @@ export function normalizeStudySessions(value: unknown): StudySession[] {
       // Historical timers rounded at most one second differently at completion.
       if (Math.abs(durationSeconds - activeSeconds) > 1) return [];
     }
+    const idBase =
+      typeof session.id === "string" && session.id.trim()
+        ? session.id
+        : `${endedAt}-${durationSeconds}`;
+    let id = idBase;
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      id = `${idBase}-${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(id);
+    const normalizeOptionalText = (value: unknown, maxLength: number) =>
+      typeof value === "string" && value.trim() ? value.slice(0, maxLength) : null;
     return [
       {
-        id: typeof session.id === "string" ? session.id : `${endedAt}-${durationSeconds}`,
+        id,
         startedAt: normalizedStartedAt,
         endedAt,
         durationSeconds,
-        taskId: typeof session.taskId === "string" ? session.taskId : null,
-        taskTitle: typeof session.taskTitle === "string" ? session.taskTitle : null,
-        notes: typeof session.notes === "string" ? session.notes : "",
-        subjectId: typeof session.subjectId === "string" ? session.subjectId : null,
-        subjectName: typeof session.subjectName === "string" ? session.subjectName : null,
+        taskId: normalizeOptionalText(session.taskId, 160),
+        taskTitle: normalizeOptionalText(session.taskTitle, 160),
+        notes: typeof session.notes === "string" ? session.notes.slice(0, 1000) : "",
+        subjectId: normalizeOptionalText(session.subjectId, 160),
+        subjectName: normalizeOptionalText(session.subjectName, 36),
         subjectColor:
           typeof session.subjectColor === "string" && /^#[\da-f]{6}$/i.test(session.subjectColor)
             ? session.subjectColor

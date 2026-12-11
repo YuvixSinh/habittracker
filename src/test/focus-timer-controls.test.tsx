@@ -240,7 +240,6 @@ describe("study timer controls and preferences", () => {
   });
 
   it.each([
-    ["unreadable JSON", "{unfinished"],
     ["malformed session rows", JSON.stringify({ sessions: [{ id: "broken-session" }] })],
     [
       "malformed subject rows",
@@ -319,15 +318,106 @@ describe("study timer controls and preferences", () => {
         ],
       }),
     ],
-  ])("preserves %s on mount and keeps a recovery copy after starting fresh", (_issue, raw) => {
+  ])("repairs %s after saving an exact local recovery copy", async (_issue, raw) => {
     stored.set(STUDY_STORAGE_KEY, raw);
 
     render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
 
+    expect(
+      await screen.findByText(
+        "Daymark restored the study data it could read. The untouched original is saved on this device.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(stored.get(STUDY_STORAGE_KEY)).not.toBe(raw);
+    expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
+    expect(onSessionsChange).toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Study timer" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy original study data" })).toBeTruthy();
+  });
+
+  it("retains readable sessions beside a malformed row and preserves the exact source", async () => {
+    const raw = JSON.stringify({
+      sessions: [
+        { ...validStoredSession, notes: 42 },
+        { id: "unreadable-session", endedAt: "not-a-date", durationSeconds: 60 },
+      ],
+    });
+    stored.set(STUDY_STORAGE_KEY, raw);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    await screen.findByText(
+      "Daymark restored the study data it could read. The untouched original is saved on this device.",
+    );
+    const repairedState = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
+    expect(repairedState.sessions).toHaveLength(1);
+    expect(repairedState.sessions[0]).toMatchObject({ id: "valid-session", notes: "" });
+    expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
+    expect(onSessionsChange).toHaveBeenLastCalledWith(repairedState.sessions);
+  });
+
+  it.each([
+    ["malformed pending metadata", { pendingSession: { ...validStoredSession, taskTitle: 42 } }],
+    [
+      "a pending session that collides with a saved session",
+      {
+        sessions: [validStoredSession],
+        pendingSession: validStoredSession,
+      },
+    ],
+  ])("preserves the original before repairing %s", async (_issue, data) => {
+    const raw = JSON.stringify(data);
+    stored.set(STUDY_STORAGE_KEY, raw);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    await screen.findByText(
+      "Daymark restored the study data it could read. The untouched original is saved on this device.",
+    );
+    expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
+    expect(stored.get(STUDY_STORAGE_KEY)).not.toBe(raw);
+  });
+
+  it("does not repair parseable data until its raw recovery copy is safely saved", async () => {
+    const raw = JSON.stringify({ sessions: [{ ...validStoredSession, notes: 42 }] });
+    stored.set(STUDY_STORAGE_KEY, raw);
+    let recoveryWriteFails = true;
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (recoveryWriteFails && key.startsWith(`${STUDY_RECOVERY_STORAGE_KEY}.`)) {
+          throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+        }
+        stored.set(key, value);
+      },
+    });
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
     expect(screen.getByRole("alert").textContent).toContain("Timer saving is paused");
     expect(stored.get(STUDY_STORAGE_KEY)).toBe(raw);
-    expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
     expect(onSessionsChange).not.toHaveBeenCalled();
+
+    recoveryWriteFails = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry and repair study history" }));
+    await screen.findByText(
+      "Daymark restored the study data it could read. The untouched original is saved on this device.",
+    );
+
+    expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions[0].notes).toBe("");
+    expect(onSessionsChange).toHaveBeenCalled();
+  });
+
+  it("keeps unreadable JSON untouched until the user chooses to start fresh", () => {
+    const raw = "{unfinished";
+    stored.set(STUDY_STORAGE_KEY, raw);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    expect(screen.getByRole("alert").textContent).toContain("not valid JSON");
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(raw);
+    expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
 
     fireEvent.click(screen.getByRole("button", { name: "Start new study history" }));
 
@@ -388,7 +478,7 @@ describe("study timer controls and preferences", () => {
     expect(findRecoveryCopy(currentCorruptValue)?.[1]).toBe(currentCorruptValue);
   });
 
-  it("reports storage read failures without writing over the primary value before explicit reset", () => {
+  it("keeps storage read failures blocked until the original can be backed up", () => {
     const original = "{unreadable but retained by the device}";
     stored.set(STUDY_STORAGE_KEY, original);
     const setItem = vi.fn((key: string, value: string) => stored.set(key, value));
@@ -411,11 +501,10 @@ describe("study timer controls and preferences", () => {
     );
     expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
     expect(setItem).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Start new study history" }));
-
-    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([]);
-    expect(setItem).toHaveBeenCalledWith(STUDY_STORAGE_KEY, expect.any(String));
+    expect(
+      (screen.getByRole("button", { name: "Start new study history" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
 
   it("does not overwrite recovery history when checking for a free recovery key fails", () => {
@@ -493,17 +582,18 @@ describe("study timer controls and preferences", () => {
 
     expect(writeText).not.toHaveBeenCalled();
     expect(screen.getByText(/private study notes and task details/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Copy recovery data" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy original study data" }));
 
     expect(
       await screen.findByText(
-        "Recovery data copied to your clipboard. The local recovery copy is still saved.",
+        "Original study data copied to your clipboard. The local recovery copy is still saved.",
       ),
     ).toBeTruthy();
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText).toHaveBeenCalledWith(original);
     expect(findRecoveryCopy(original)?.[1]).toBe(original);
-    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    expect(stored.get(STUDY_STORAGE_KEY)).not.toBe(original);
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions[0].notes).toBe("");
   });
 
   it("shows a manual recovery-data fallback only after clipboard copy fails", async () => {
@@ -519,11 +609,11 @@ describe("study timer controls and preferences", () => {
 
     render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
     expect(screen.queryByRole("textbox", { name: "Recovery JSON" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Copy recovery data" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy original study data" }));
 
     expect(
       await screen.findByText(
-        "Couldn’t copy the recovery data. The local recovery copy is still saved.",
+        "Couldn’t copy the original data. The local recovery copy is still saved.",
       ),
     ).toBeTruthy();
     const recoveryJson = (await screen.findByRole("textbox", {
@@ -534,7 +624,8 @@ describe("study timer controls and preferences", () => {
     expect(screen.getByText("Click the box, then press Ctrl+A followed by Ctrl+C.")).toBeTruthy();
     expect(writeText).toHaveBeenCalledWith(original);
     expect(findRecoveryCopy(original)?.[1]).toBe(original);
-    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    expect(stored.get(STUDY_STORAGE_KEY)).not.toBe(original);
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions[0].notes).toBe("");
   });
 
   it("keeps the linked task on a running session when Planner changes the visible date range", async () => {
@@ -720,21 +811,19 @@ describe("study timer controls and preferences", () => {
     ]);
   });
 
-  it("loads a missing legacy deadline but preserves a nonnumeric stored deadline for recovery", () => {
+  it("loads a missing legacy deadline and repairs a nonnumeric stored deadline", async () => {
     for (const endsAt of [undefined, "not-a-number"]) {
       stored.clear();
       onSessionsChange.mockClear();
-      stored.set(
-        STUDY_STORAGE_KEY,
-        JSON.stringify({
-          style: "stopwatch",
-          mode: "focus",
-          remainingMs: 0,
-          ...(endsAt === undefined ? {} : { endsAt }),
-          startedAt: "2026-12-01T10:00:00.000Z",
-          sessions: [],
-        }),
-      );
+      const original = JSON.stringify({
+        style: "stopwatch",
+        mode: "focus",
+        remainingMs: 0,
+        ...(endsAt === undefined ? {} : { endsAt }),
+        startedAt: "2026-12-01T10:00:00.000Z",
+        sessions: [],
+      });
+      stored.set(STUDY_STORAGE_KEY, original);
       const view = render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
 
       if (endsAt === undefined) {
@@ -743,12 +832,15 @@ describe("study timer controls and preferences", () => {
         expect(screen.getByRole("button", { name: /Start stopwatch/ })).toBeTruthy();
         expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").endsAt).toBeNull();
       } else {
-        expect(screen.getByRole("alert").textContent).toContain("Timer saving is paused");
-        expect(stored.get(STUDY_STORAGE_KEY)).toContain("not-a-number");
-        expect(findRecoveryCopy(stored.get(STUDY_STORAGE_KEY) ?? "")?.[1]).toBe(
-          stored.get(STUDY_STORAGE_KEY),
-        );
-        expect(onSessionsChange).not.toHaveBeenCalled();
+        expect(
+          await screen.findByText(
+            "Daymark restored the study data it could read. The untouched original is saved on this device.",
+          ),
+        ).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").endsAt).toBeNull();
+        expect(findRecoveryCopy(original)?.[1]).toBe(original);
+        expect(onSessionsChange).toHaveBeenCalledWith([]);
       }
       view.unmount();
     }

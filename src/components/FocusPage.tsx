@@ -66,18 +66,29 @@ type StudyStateLoad = {
   state: SavedState;
   recoveryRaw: string | null;
   recoveryReason: string | null;
+  canRestore: boolean;
 };
 
 function hasMalformedSessionMetadata(value: unknown): boolean {
   if (!Array.isArray(value)) return true;
+  const sessionIds = new Set<string>();
   return value.some((raw) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
     const session = raw as Record<string, unknown>;
+    if (Object.hasOwn(session, "id")) {
+      if (
+        typeof session.id !== "string" ||
+        session.id.trim().length === 0 ||
+        session.id !== session.id.trim() ||
+        sessionIds.has(session.id)
+      ) {
+        return true;
+      }
+      sessionIds.add(session.id);
+    }
     if (
-      (Object.hasOwn(session, "id") &&
-        (typeof session.id !== "string" || session.id.trim().length === 0)) ||
-      (Object.hasOwn(session, "startedAt") &&
-        (typeof session.startedAt !== "string" || parseIsoTimestamp(session.startedAt) === null))
+      Object.hasOwn(session, "startedAt") &&
+      (typeof session.startedAt !== "string" || parseIsoTimestamp(session.startedAt) === null)
     ) {
       return true;
     }
@@ -86,7 +97,7 @@ function hasMalformedSessionMetadata(value: unknown): boolean {
       if (
         Object.hasOwn(session, key) &&
         field !== null &&
-        (typeof field !== "string" || !field.trim())
+        (typeof field !== "string" || !field.trim() || field !== field.trim())
       ) {
         return true;
       }
@@ -100,7 +111,7 @@ function hasMalformedSessionMetadata(value: unknown): boolean {
     if (
       Object.hasOwn(session, "notes") &&
       session.notes !== null &&
-      typeof session.notes !== "string"
+      (typeof session.notes !== "string" || session.notes.length > 1000)
     ) {
       return true;
     }
@@ -117,12 +128,20 @@ function hasMalformedSessionMetadata(value: unknown): boolean {
 
 function hasMalformedStudySubjects(value: unknown): boolean {
   if (!Array.isArray(value)) return true;
+  const subjectIds = new Set<string>();
   return value.some((raw) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
     const subject = raw as Record<string, unknown>;
-    return (
+    if (
       typeof subject.id !== "string" ||
       subject.id.trim().length === 0 ||
+      subject.id !== subject.id.trim() ||
+      subjectIds.has(subject.id)
+    ) {
+      return true;
+    }
+    subjectIds.add(subject.id);
+    return (
       typeof subject.name !== "string" ||
       subject.name.trim().length === 0 ||
       subject.name !== subject.name.trim() ||
@@ -150,7 +169,8 @@ function loadState(): StudyStateLoad {
   let raw: string | null = null;
   try {
     raw = globalThis.localStorage.getItem(STUDY_STORAGE_KEY);
-    if (raw === null) return { state: DEFAULT_STATE, recoveryRaw: null, recoveryReason: null };
+    if (raw === null)
+      return { state: DEFAULT_STATE, recoveryRaw: null, recoveryReason: null, canRestore: false };
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -159,6 +179,7 @@ function loadState(): StudyStateLoad {
         state: DEFAULT_STATE,
         recoveryRaw: raw,
         recoveryReason: "The saved study history is not valid JSON.",
+        canRestore: false,
       };
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -166,10 +187,18 @@ function loadState(): StudyStateLoad {
         state: DEFAULT_STATE,
         recoveryRaw: raw,
         recoveryReason: "The saved study history has an invalid format.",
+        canRestore: false,
       };
     }
     const stored = parsed as Record<string, unknown>;
-    if (
+    const normalizedSessionsForRecovery = normalizeStudySessions(stored.sessions);
+    const normalizedPendingForRecovery = normalizePendingSession(stored.pendingSession);
+    const pendingSessionCollidesWithSavedSession =
+      normalizedPendingForRecovery !== null &&
+      normalizedSessionsForRecovery.some(
+        (session) => session.id === normalizedPendingForRecovery.id,
+      );
+    const hasMalformedSavedData =
       (Object.hasOwn(stored, "sessions") &&
         (!Array.isArray(stored.sessions) ||
           hasMalformedSessionMetadata(stored.sessions) ||
@@ -180,7 +209,9 @@ function loadState(): StudyStateLoad {
           normalizeStudySubjects(stored.subjects).length !== stored.subjects.length)) ||
       (Object.hasOwn(stored, "pendingSession") &&
         stored.pendingSession !== null &&
-        normalizePendingSession(stored.pendingSession) === null) ||
+        (normalizedPendingForRecovery === null ||
+          hasMalformedSessionMetadata([stored.pendingSession]) ||
+          pendingSessionCollidesWithSavedSession)) ||
       (Object.hasOwn(stored, "closedSegments") &&
         normalizeStudySegments(stored.closedSegments) === null) ||
       (Object.hasOwn(stored, "startedAt") &&
@@ -214,14 +245,7 @@ function loadState(): StudyStateLoad {
         (typeof stored.subjectId !== "string" ||
           !normalizeStudySubjects(stored.subjects).some(
             (subject) => subject.id === stored.subjectId,
-          )))
-    ) {
-      return {
-        state: DEFAULT_STATE,
-        recoveryRaw: raw,
-        recoveryReason: "The saved study history contains an invalid session or subject.",
-      };
-    }
+          )));
     const legacyTimer = stored.mode !== undefined || stored.remainingMs !== undefined;
     const style: TimerStyle =
       stored.style === "pomodoro" || stored.style === "stopwatch"
@@ -241,19 +265,19 @@ function loadState(): StudyStateLoad {
         ? Math.max(0, stored.remainingMs)
         : DEFAULT_STATE.remainingMs;
     const subjects = normalizeStudySubjects(stored.subjects);
-    const sessions = normalizeStudySessions(stored.sessions);
-    const pendingSession = normalizePendingSession(stored.pendingSession);
+    const sessions = normalizedSessionsForRecovery;
+    const pendingSession = normalizedPendingForRecovery;
     const activeTaskSnapshot =
-      stored.activeTaskSnapshot &&
-      typeof stored.activeTaskSnapshot === "object" &&
-      typeof (stored.activeTaskSnapshot as { id?: unknown }).id === "string" &&
-      typeof (stored.activeTaskSnapshot as { title?: unknown }).title === "string"
+      stored.activeTaskSnapshot && !hasMalformedActiveTaskSnapshot(stored.activeTaskSnapshot)
         ? {
             id: (stored.activeTaskSnapshot as { id: string }).id,
             title: (stored.activeTaskSnapshot as { title: string }).title.slice(0, 160),
           }
         : null;
-    const startedAt = typeof stored.startedAt === "string" ? stored.startedAt : null;
+    const startedAt =
+      typeof stored.startedAt === "string" && parseIsoTimestamp(stored.startedAt) !== null
+        ? stored.startedAt
+        : null;
     const parsedSessionStart = parseIsoTimestamp(startedAt);
     const explicitSegmentStart =
       typeof stored.activeSegmentStartedAt === "string" &&
@@ -319,6 +343,7 @@ function loadState(): StudyStateLoad {
         closedSegments,
         activeSegmentStartedAt,
         segmentTrackingAvailable,
+        taskId: typeof stored.taskId === "string" ? stored.taskId : "",
         subjectId: subjects.some((subject) => subject.id === stored.subjectId)
           ? (stored.subjectId as string)
           : "",
@@ -332,14 +357,18 @@ function loadState(): StudyStateLoad {
             ? stored.sessionNotes.slice(0, 1000)
             : "",
       },
-      recoveryRaw: null,
-      recoveryReason: null,
+      recoveryRaw: hasMalformedSavedData ? raw : null,
+      recoveryReason: hasMalformedSavedData
+        ? "Some saved study data needed repair. Daymark recovered the parts it could."
+        : null,
+      canRestore: true,
     };
   } catch {
     return {
       state: DEFAULT_STATE,
       recoveryRaw: raw,
       recoveryReason: "Daymark could not access the saved study history.",
+      canRestore: false,
     };
   }
 }
@@ -464,6 +493,7 @@ export function FocusPage({
       : state;
   });
   const [storageRecovery, setStorageRecovery] = useState(studyLoad.recoveryReason !== null);
+  const [recoveredHistoryNotice, setRecoveredHistoryNotice] = useState(false);
   const [recoveryCopyStatus, setRecoveryCopyStatus] = useState<"pending" | "saved" | "failed">(
     studyLoad.recoveryReason === null
       ? "saved"
@@ -492,6 +522,10 @@ export function FocusPage({
     try {
       saveStudyRecoveryCopy(studyLoad.recoveryRaw);
       setRecoveryCopyStatus("saved");
+      if (studyLoad.canRestore) {
+        setRecoveredHistoryNotice(true);
+        setStorageRecovery(false);
+      }
     } catch {
       setRecoveryCopyStatus("failed");
     }
@@ -749,6 +783,10 @@ export function FocusPage({
     try {
       saveStudyRecoveryCopy(studyLoad.recoveryRaw);
       setRecoveryCopyStatus("saved");
+      if (studyLoad.canRestore) {
+        setRecoveredHistoryNotice(true);
+        setStorageRecovery(false);
+      }
     } catch {
       setRecoveryCopyStatus("failed");
     }
@@ -773,6 +811,42 @@ export function FocusPage({
     setStorageRecovery(false);
   }
 
+  function recoveryDataControls(buttonLabel: string) {
+    if (recoveryCopyStatus !== "saved" || studyLoad.recoveryRaw === null) return null;
+    return (
+      <>
+        <p className="focus-recovery-privacy">
+          The original data may include private study notes and task details. Only copy it to a
+          place you trust.
+        </p>
+        <button type="button" className="secondary-button" onClick={() => void copyRecoveryData()}>
+          {buttonLabel}
+        </button>
+        {recoveryClipboardStatus === "copied" && (
+          <p className="focus-recovery-status" role="status">
+            Original study data copied to your clipboard. The local recovery copy is still saved.
+          </p>
+        )}
+        {recoveryClipboardStatus === "failed" && (
+          <div className="focus-recovery-manual-copy">
+            <p className="focus-recovery-status" role="status">
+              Couldn’t copy the original data. The local recovery copy is still saved.
+            </p>
+            <label htmlFor="focus-recovery-json">Copy it manually</label>
+            <p>Click the box, then press Ctrl+A followed by Ctrl+C.</p>
+            <textarea
+              id="focus-recovery-json"
+              aria-label="Recovery JSON"
+              rows={5}
+              readOnly
+              value={studyLoad.recoveryRaw}
+            />
+          </div>
+        )}
+      </>
+    );
+  }
+
   if (storageRecovery) {
     const recoveryMessage =
       recoveryCopyStatus === "saved"
@@ -789,57 +863,35 @@ export function FocusPage({
           <p className="eyebrow">STUDY HISTORY NEEDS ATTENTION</p>
           <h2 id="focus-recovery-title">Saved study history couldn’t be read</h2>
           <p role="alert" className="focus-recovery-alert">
-            {studyLoad.recoveryReason} Timer saving is paused so the original data will not be
-            overwritten. Starting new study history will replace it.
+            {studyLoad.recoveryReason} Timer saving is paused until a recovery copy is saved. The
+            original record will be kept on this device before Daymark repairs the readable data.
           </p>
           <p className="focus-recovery-status" role="status">
             {recoveryMessage}
           </p>
-          {recoveryCopyStatus === "saved" && studyLoad.recoveryRaw !== null && (
-            <>
-              <p className="focus-recovery-privacy">
-                The recovery data may include private study notes and task details. Only copy it to
-                a place you trust.
-              </p>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => void copyRecoveryData()}
-              >
-                Copy recovery data
-              </button>
-              {recoveryClipboardStatus === "copied" && (
-                <p className="focus-recovery-status" role="status">
-                  Recovery data copied to your clipboard. The local recovery copy is still saved.
-                </p>
-              )}
-              {recoveryClipboardStatus === "failed" && (
-                <div className="focus-recovery-manual-copy">
-                  <p className="focus-recovery-status" role="status">
-                    Couldn’t copy the recovery data. The local recovery copy is still saved.
-                  </p>
-                  <label htmlFor="focus-recovery-json">Copy it manually</label>
-                  <p>Click the box, then press Ctrl+A followed by Ctrl+C.</p>
-                  <textarea
-                    id="focus-recovery-json"
-                    aria-label="Recovery JSON"
-                    rows={5}
-                    readOnly
-                    value={studyLoad.recoveryRaw}
-                  />
-                </div>
-              )}
-            </>
-          )}
+          {recoveryDataControls("Copy recovery data")}
           <div className="focus-recovery-actions">
-            {studyLoad.recoveryRaw !== null && recoveryCopyStatus === "failed" && (
-              <button type="button" className="secondary-button" onClick={retryRecoveryCopy}>
-                Retry recovery copy
+            {studyLoad.canRestore ? (
+              <button type="button" className="primary-button" onClick={retryRecoveryCopy}>
+                Retry and repair study history
               </button>
+            ) : (
+              <>
+                {studyLoad.recoveryRaw !== null && recoveryCopyStatus === "failed" && (
+                  <button type="button" className="secondary-button" onClick={retryRecoveryCopy}>
+                    Retry recovery copy
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={continueWithNewStudyHistory}
+                  disabled={studyLoad.recoveryRaw === null || recoveryCopyStatus !== "saved"}
+                >
+                  Start new study history
+                </button>
+              </>
             )}
-            <button type="button" className="primary-button" onClick={continueWithNewStudyHistory}>
-              Start new study history
-            </button>
           </div>
         </section>
       </div>
@@ -848,6 +900,28 @@ export function FocusPage({
 
   return (
     <div className="focus-page">
+      {recoveredHistoryNotice && studyLoad.recoveryReason !== null && (
+        <section className="panel focus-recovery-notice" aria-labelledby="focus-recovered-title">
+          <div>
+            <p className="eyebrow">STUDY HISTORY RECOVERED</p>
+            <h2 id="focus-recovered-title">Focus is ready</h2>
+            <p className="focus-recovery-status" role="status">
+              Daymark restored the study data it could read. The untouched original is saved on this
+              device.
+            </p>
+          </div>
+          <div className="focus-recovery-notice-actions">
+            {recoveryDataControls("Copy original study data")}
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setRecoveredHistoryNotice(false)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </section>
+      )}
       <section className="panel focus-panel" aria-label="Study timer">
         <p className="eyebrow">YOUR STUDY TIME</p>
         <h2>

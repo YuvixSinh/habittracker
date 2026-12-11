@@ -4628,6 +4628,29 @@ button:not(:disabled):active {
   max-width: 720px;
   padding: 22px;
 }
+.focus-recovery-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 320px);
+  align-items: center;
+  gap: 18px;
+  padding: 16px 18px;
+}
+.focus-recovery-notice > div:first-child {
+  display: grid;
+  gap: 5px;
+}
+.focus-recovery-notice h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.focus-recovery-notice .eyebrow {
+  margin: 0;
+}
+.focus-recovery-notice-actions {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
 .focus-recovery-panel h2,
 .focus-recovery-alert,
 .focus-recovery-privacy,
@@ -4674,6 +4697,11 @@ button:not(:disabled):active {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+@media (max-width: 720px) {
+  .focus-recovery-notice {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .focus-modes {
   flex-wrap: wrap;

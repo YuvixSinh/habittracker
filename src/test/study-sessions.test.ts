@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   normalizeStudySessions,
+  normalizeStudySubjects,
   studyBlockHeightPercent,
   studySessionBlocksForDate,
   studySessionSliceForDate,
@@ -34,6 +35,49 @@ describe("study session normalization", () => {
     ]);
 
     expect(session.startedAt).toBe(startedAt);
+  });
+
+  it("repairs malformed session metadata without discarding a valid session", () => {
+    const endedAt = "2026-12-01T10:30:00.000Z";
+    const [session] = normalizeStudySessions([
+      {
+        id: " ",
+        startedAt: "not a timestamp",
+        endedAt,
+        durationSeconds: 60,
+        taskId: " ",
+        taskTitle: "T".repeat(161),
+        notes: 42,
+        subjectId: " ",
+        subjectName: " ",
+        subjectColor: "yellow",
+      },
+    ]);
+
+    expect(session).toMatchObject({
+      id: `${endedAt}-60`,
+      startedAt: "2026-12-01T10:29:00.000Z",
+      endedAt,
+      durationSeconds: 60,
+      taskId: null,
+      taskTitle: "T".repeat(160),
+      notes: "",
+      subjectId: null,
+      subjectName: null,
+      subjectColor: null,
+    });
+  });
+
+  it("assigns usable unique IDs to subjects with blank or duplicate IDs", () => {
+    expect(
+      normalizeStudySubjects([
+        { id: " ", name: "Biology", color: "#aabbcc" },
+        { id: " ", name: "Chemistry", color: "#ddeeff" },
+      ]),
+    ).toEqual([
+      { id: "recovered-subject-1", name: "Biology", color: "#aabbcc" },
+      { id: "recovered-subject-2", name: "Chemistry", color: "#ddeeff" },
+    ]);
   });
 
   it("rejects malformed, negative, non-finite, and unrepresentable durations", () => {
