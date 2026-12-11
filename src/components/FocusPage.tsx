@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { parseIsoTimestamp } from "../domain/dates";
 import {
   loadFocusTimerPreferences,
   playTimerEndSound,
@@ -7,11 +8,13 @@ import {
 } from "../domain/focusTimerPreferences";
 import {
   formatDuration,
+  normalizeStudySegments,
   normalizeStudySessions,
   normalizeStudySubjects,
   publishStudySessions,
   STUDY_STORAGE_KEY,
   type StudySession,
+  type StudySessionSegment,
   type StudySubject,
 } from "../domain/studySessions";
 import type { TodoItem } from "../types/models";
@@ -25,6 +28,9 @@ type SavedState = {
   remainingMs: number;
   endsAt: number | null;
   startedAt: string | null;
+  closedSegments: StudySessionSegment[];
+  activeSegmentStartedAt: string | null;
+  segmentTrackingAvailable: boolean;
   taskId: string;
   subjectId: string;
   subjects: StudySubject[];
@@ -38,6 +44,9 @@ const DEFAULT_STATE: SavedState = {
   remainingMs: 0,
   endsAt: null,
   startedAt: null,
+  closedSegments: [],
+  activeSegmentStartedAt: null,
+  segmentTrackingAvailable: true,
   taskId: "",
   subjectId: "",
   subjects: [],
@@ -56,21 +65,91 @@ function loadState(): SavedState {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_STATE;
     const stored = parsed as Record<string, unknown>;
     const legacyTimer = stored.mode !== undefined || stored.remainingMs !== undefined;
+    const style: TimerStyle =
+      stored.style === "pomodoro" || stored.style === "stopwatch"
+        ? stored.style
+        : legacyTimer
+          ? "pomodoro"
+          : "stopwatch";
+    const mode = stored.mode === "focus" || stored.mode === "break" ? stored.mode : "focus";
+    const endsAt =
+      typeof stored.endsAt === "number" &&
+      Number.isFinite(stored.endsAt) &&
+      Math.abs(stored.endsAt) <= 8.64e15
+        ? stored.endsAt
+        : null;
+    const remainingMs =
+      typeof stored.remainingMs === "number" && Number.isFinite(stored.remainingMs)
+        ? Math.max(0, stored.remainingMs)
+        : DEFAULT_STATE.remainingMs;
     const subjects = normalizeStudySubjects(stored.subjects);
     const sessions = normalizeStudySessions(stored.sessions);
     const pendingSession = normalizePendingSession(stored.pendingSession);
+    const startedAt = typeof stored.startedAt === "string" ? stored.startedAt : null;
+    const parsedSessionStart = parseIsoTimestamp(startedAt);
+    const explicitSegmentStart =
+      typeof stored.activeSegmentStartedAt === "string" &&
+      parseIsoTimestamp(stored.activeSegmentStartedAt) !== null
+        ? stored.activeSegmentStartedAt
+        : null;
+    const derivedSegmentStartMs =
+      endsAt === null || mode !== "focus"
+        ? null
+        : style === "stopwatch"
+          ? endsAt + remainingMs
+          : endsAt - remainingMs;
+    const derivedSegmentStart =
+      derivedSegmentStartMs !== null &&
+      Number.isFinite(derivedSegmentStartMs) &&
+      Math.abs(derivedSegmentStartMs) <= 8.64e15 &&
+      (parsedSessionStart === null || derivedSegmentStartMs >= parsedSessionStart)
+        ? new Date(derivedSegmentStartMs).toISOString()
+        : null;
+    const activeSegmentStartedAt = explicitSegmentStart ?? derivedSegmentStart;
+    const hasClosedSegments = Object.hasOwn(stored, "closedSegments");
+    const normalizedClosedSegments = hasClosedSegments
+      ? normalizeStudySegments(
+          stored.closedSegments,
+          parsedSessionStart ?? undefined,
+          activeSegmentStartedAt
+            ? (parseIsoTimestamp(activeSegmentStartedAt) ?? undefined)
+            : undefined,
+        )
+      : [];
+    const closedSegments = normalizedClosedSegments ?? [];
+    const closedSegmentsAreValid = normalizedClosedSegments !== null;
+    const hasSegmentMetadata = hasClosedSegments || Object.hasOwn(stored, "activeSegmentStartedAt");
+    const noPriorPauseCanBeProven =
+      parsedSessionStart !== null &&
+      activeSegmentStartedAt !== null &&
+      parseIsoTimestamp(activeSegmentStartedAt) === parsedSessionStart &&
+      closedSegments.length === 0;
+    const segmentTrackingAvailable =
+      stored.segmentTrackingAvailable === false
+        ? false
+        : closedSegmentsAreValid &&
+          (typeof stored.segmentTrackingAvailable === "boolean"
+            ? stored.segmentTrackingAvailable
+            : hasClosedSegments
+              ? activeSegmentStartedAt !== null || endsAt === null
+              : hasSegmentMetadata
+                ? noPriorPauseCanBeProven
+                : endsAt === null
+                  ? startedAt === null
+                  : mode === "focus" && noPriorPauseCanBeProven);
     const hasSavedPendingSession =
       pendingSession !== null && sessions.some((session) => session.id === pendingSession.id);
     return {
       ...DEFAULT_STATE,
       ...stored,
-      style:
-        stored.style === "pomodoro" || stored.style === "stopwatch"
-          ? stored.style
-          : legacyTimer
-            ? "pomodoro"
-            : "stopwatch",
-      startedAt: typeof stored.startedAt === "string" ? stored.startedAt : null,
+      style,
+      mode,
+      endsAt,
+      remainingMs,
+      startedAt,
+      closedSegments,
+      activeSegmentStartedAt,
+      segmentTrackingAvailable,
       subjectId: subjects.some((subject) => subject.id === stored.subjectId)
         ? (stored.subjectId as string)
         : "",
@@ -95,6 +174,75 @@ function normalizePendingSession(value: unknown): PendingSession | null {
   if (!normalized || normalized.durationSeconds < 1) return null;
   const { notes: _notes, ...pendingSession } = normalized;
   return pendingSession;
+}
+
+function closeActiveSegment(
+  segments: StudySessionSegment[],
+  startedAt: string | null,
+  endedAt: string,
+): StudySessionSegment[] {
+  if (!startedAt) return segments;
+  const start = parseIsoTimestamp(startedAt);
+  const end = parseIsoTimestamp(endedAt);
+  if (start === null || end === null || end <= start) return segments;
+  return [...segments, { startedAt, endedAt }];
+}
+
+function pendingSessionFromSegments(
+  segments: StudySessionSegment[],
+  task: TodoItem | null,
+  subject: StudySubject | null,
+): PendingSession | null {
+  const validSegments = normalizeStudySegments(segments);
+  if (!validSegments?.length) return null;
+  const durationSeconds = Math.floor(
+    validSegments.reduce(
+      (total, segment) =>
+        total + (parseIsoTimestamp(segment.endedAt)! - parseIsoTimestamp(segment.startedAt)!),
+      0,
+    ) / 1000,
+  );
+  if (durationSeconds < 1) return null;
+  return {
+    id: crypto.randomUUID(),
+    startedAt: validSegments[0].startedAt,
+    endedAt: validSegments[validSegments.length - 1].endedAt,
+    durationSeconds,
+    taskId: task?.id ?? null,
+    taskTitle: task?.title ?? null,
+    subjectId: subject?.id ?? null,
+    subjectName: subject?.name ?? null,
+    subjectColor: subject?.color ?? null,
+    activeSegments: validSegments,
+  };
+}
+
+function pendingLegacySession(
+  durationSeconds: number,
+  startedAt: string | null,
+  endedAt: string,
+  task: TodoItem | null,
+  subject: StudySubject | null,
+): PendingSession | null {
+  if (!Number.isSafeInteger(durationSeconds) || durationSeconds < 1) return null;
+  const end = parseIsoTimestamp(endedAt);
+  if (end === null) return null;
+  const parsedStart = parseIsoTimestamp(startedAt);
+  const normalizedStart =
+    parsedStart !== null && parsedStart <= end
+      ? (startedAt as string)
+      : new Date(end - durationSeconds * 1000).toISOString();
+  return {
+    id: crypto.randomUUID(),
+    startedAt: normalizedStart,
+    endedAt,
+    durationSeconds,
+    taskId: task?.id ?? null,
+    taskTitle: task?.title ?? null,
+    subjectId: subject?.id ?? null,
+    subjectName: subject?.name ?? null,
+    subjectColor: subject?.color ?? null,
+  };
 }
 
 export function FocusPage({
@@ -169,23 +317,28 @@ export function FocusPage({
     playTimerEndSound(timerPreferences.endSound);
     const completedFocusSession =
       saved.mode === "focus"
-        ? {
-            id: crypto.randomUUID(),
-            startedAt: saved.startedAt ?? new Date(configuredEndAt - total).toISOString(),
-            endedAt,
-            durationSeconds: Math.round(total / 1000),
-            taskId: saved.taskId || null,
-            taskTitle: tasks.find((item) => item.id === saved.taskId)?.title ?? null,
-            subjectId: subject?.id ?? null,
-            subjectName: subject?.name ?? null,
-            subjectColor: subject?.color ?? null,
-          }
+        ? saved.segmentTrackingAvailable
+          ? pendingSessionFromSegments(
+              closeActiveSegment(saved.closedSegments, saved.activeSegmentStartedAt, endedAt),
+              tasks.find((item) => item.id === saved.taskId) ?? null,
+              subject,
+            )
+          : pendingLegacySession(
+              Math.round(total / 1000),
+              saved.startedAt,
+              endedAt,
+              tasks.find((item) => item.id === saved.taskId) ?? null,
+              subject,
+            )
         : null;
     setSaved((current) => {
       return {
         ...current,
         endsAt: null,
         startedAt: null,
+        closedSegments: [],
+        activeSegmentStartedAt: null,
+        segmentTrackingAvailable: true,
         remainingMs: timerPreferencesValueFor(current.mode, timerPreferences) * 60_000,
         pendingSession: completedFocusSession ?? current.pendingSession,
         sessionNotes: completedFocusSession ? "" : current.sessionNotes,
@@ -198,9 +351,10 @@ export function FocusPage({
     saved.mode,
     saved.startedAt,
     saved.taskId,
-    subject?.id,
-    subject?.name,
-    subject?.color,
+    saved.closedSegments,
+    saved.activeSegmentStartedAt,
+    saved.segmentTrackingAvailable,
+    subject,
     tasks,
     timerPreferences,
     total,
@@ -209,13 +363,16 @@ export function FocusPage({
 
   function start() {
     if (saved.style === "pomodoro") unlockTimerAudio();
+    const startTime = new Date().toISOString();
+    const startTimeMs = parseIsoTimestamp(startTime) ?? Date.now();
     setSaved((state) => ({
       ...state,
       endsAt:
         state.style === "stopwatch"
-          ? Date.now() - state.remainingMs
-          : Date.now() + state.remainingMs,
-      startedAt: state.startedAt ?? new Date().toISOString(),
+          ? startTimeMs - state.remainingMs
+          : startTimeMs + state.remainingMs,
+      startedAt: state.mode === "focus" ? (state.startedAt ?? startTime) : null,
+      activeSegmentStartedAt: state.mode === "focus" ? startTime : null,
     }));
   }
   function addSubject(event: React.FormEvent) {
@@ -236,9 +393,15 @@ export function FocusPage({
     setSubjectFormOpen(false);
   }
   function pause() {
+    const pausedAt = new Date().toISOString();
     setSaved((state) => ({
       ...state,
       endsAt: null,
+      closedSegments:
+        state.mode === "focus"
+          ? closeActiveSegment(state.closedSegments, state.activeSegmentStartedAt, pausedAt)
+          : state.closedSegments,
+      activeSegmentStartedAt: null,
       remainingMs:
         state.style === "stopwatch"
           ? Math.max(0, Date.now() - (state.endsAt ?? Date.now()))
@@ -250,6 +413,9 @@ export function FocusPage({
       ...state,
       endsAt: null,
       startedAt: null,
+      closedSegments: [],
+      activeSegmentStartedAt: null,
+      segmentTrackingAvailable: true,
       remainingMs:
         state.style === "stopwatch"
           ? 0
@@ -263,6 +429,9 @@ export function FocusPage({
       mode: "focus",
       endsAt: null,
       startedAt: null,
+      closedSegments: [],
+      activeSegmentStartedAt: null,
+      segmentTrackingAvailable: true,
       remainingMs: style === "stopwatch" ? 0 : timerPreferences.focusMinutes * 60_000,
     }));
   }
@@ -286,29 +455,29 @@ export function FocusPage({
       reset();
       return;
     }
+    const endedAt = new Date().toISOString();
     const durationSeconds = Math.floor(
-      (saved.style === "pomodoro" ? total - elapsed : elapsed) / 1000,
+      (saved.style === "stopwatch" ? elapsed : total - elapsed) / 1000,
     );
-    if (durationSeconds < 1) {
+    const completedSession = saved.segmentTrackingAvailable
+      ? pendingSessionFromSegments(
+          closeActiveSegment(saved.closedSegments, saved.activeSegmentStartedAt, endedAt),
+          task,
+          subject,
+        )
+      : pendingLegacySession(durationSeconds, saved.startedAt, endedAt, task, subject);
+    if (!completedSession) {
       reset();
       return;
     }
-    const endedAt = new Date().toISOString();
-    const completedSession: PendingSession = {
-      id: crypto.randomUUID(),
-      startedAt: saved.startedAt ?? new Date(Date.now() - durationSeconds * 1000).toISOString(),
-      endedAt,
-      durationSeconds,
-      taskId: task?.id ?? null,
-      taskTitle: task?.title ?? null,
-      subjectId: subject?.id ?? null,
-      subjectName: subject?.name ?? null,
-      subjectColor: subject?.color ?? null,
-    };
     const finishAt = Date.now();
     setSaved((state) => ({
       ...state,
       endsAt: null,
+      startedAt: null,
+      closedSegments: [],
+      activeSegmentStartedAt: null,
+      segmentTrackingAvailable: true,
       remainingMs:
         state.style === "stopwatch"
           ? Math.max(0, finishAt - (state.endsAt ?? finishAt))
@@ -324,6 +493,9 @@ export function FocusPage({
       ...state,
       endsAt: null,
       startedAt: null,
+      closedSegments: [],
+      activeSegmentStartedAt: null,
+      segmentTrackingAvailable: true,
       remainingMs:
         state.style === "stopwatch"
           ? 0
@@ -373,6 +545,9 @@ export function FocusPage({
                   ...state,
                   mode: "focus",
                   startedAt: null,
+                  closedSegments: [],
+                  activeSegmentStartedAt: null,
+                  segmentTrackingAvailable: true,
                   remainingMs: timerPreferences.focusMinutes * 60_000,
                 }))
               }
@@ -387,6 +562,9 @@ export function FocusPage({
                   ...state,
                   mode: "break",
                   startedAt: null,
+                  closedSegments: [],
+                  activeSegmentStartedAt: null,
+                  segmentTrackingAvailable: true,
                   remainingMs: timerPreferences.breakMinutes * 60_000,
                 }))
               }

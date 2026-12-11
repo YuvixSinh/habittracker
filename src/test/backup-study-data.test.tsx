@@ -55,7 +55,7 @@ const currentSession: StudySession = {
 const backupSession: StudySession = {
   id: "backup-session",
   startedAt: "2026-12-02T10:00:00.000Z",
-  endedAt: "2026-12-02T10:30:00.000Z",
+  endedAt: "2026-12-02T10:35:00.000Z",
   durationSeconds: 1800,
   taskId: null,
   taskTitle: null,
@@ -63,6 +63,10 @@ const backupSession: StudySession = {
   subjectId: backupSubject.id,
   subjectName: backupSubject.name,
   subjectColor: backupSubject.color,
+  activeSegments: [
+    { startedAt: "2026-12-02T10:00:00.000Z", endedAt: "2026-12-02T10:15:00.000Z" },
+    { startedAt: "2026-12-02T10:20:00.000Z", endedAt: "2026-12-02T10:35:00.000Z" },
+  ],
 };
 const backupStudyData = { sessions: [backupSession], subjects: [backupSubject] };
 const summary = {

@@ -16,6 +16,8 @@ import {
 import { moodAverages } from "../domain/mood";
 import type { MoodEntry } from "../types/models";
 import { ActivityMoodInsight } from "./ActivityMoodInsight";
+import ChartValueTooltip from "./ChartValueTooltip";
+import { nearestChartHitTarget } from "./chartHitTesting";
 
 type Props = {
   month: Date;
@@ -472,6 +474,7 @@ function MonthlyMoodChart({
   onSelectDate: (date: string) => void;
 }) {
   const [activeDate, setActiveDate] = useState<string | null>(null);
+  const [pinnedDate, setPinnedDate] = useState<string | null>(null);
   const width = 760;
   const height = 190;
   const left = 34;
@@ -505,7 +508,6 @@ function MonthlyMoodChart({
   const activeX = activeDay ? xFor(activeDay.date) : 0;
   const activeY = activeDay && activeValues.length > 0 ? Math.min(...activeValues.map(yFor)) : 0;
   const tooltipWidth = 174;
-  const tooltipX = Math.max(left, Math.min(activeX - tooltipWidth / 2, right - tooltipWidth));
   const tooltipY = activeY > top + 48 ? activeY - 42 : activeY + 12;
 
   if (days.length === 0)
@@ -524,102 +526,142 @@ function MonthlyMoodChart({
           <i className="monthly-overlap-key" /> Same score
         </span>
       </div>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        role="group"
-        aria-label="Daily average mood and energy for this month"
-      >
-        {[1, 5, 10].map((value) => (
-          <g key={value}>
-            <line
-              x1={left}
-              x2={right}
-              y1={yFor(value)}
-              y2={yFor(value)}
-              className="chart-grid-line"
-            />
-            <text x={left - 8} y={yFor(value) + 4} textAnchor="end" className="chart-axis-label">
-              {value}
-            </text>
-          </g>
-        ))}
-        {points("mood") && (
-          <polyline
-            points={points("mood")}
-            className={`monthly-mood-line ${activeDay?.mood !== null && activeDay?.mood !== undefined ? "is-active" : ""}`}
-          />
-        )}
-        {points("energy") && (
-          <polyline
-            points={points("energy")}
-            className={`monthly-energy-line ${activeDay?.energy !== null && activeDay?.energy !== undefined ? "is-active" : ""}`}
-          />
-        )}
-        {days.map((day) => {
-          const mood = day.mood ?? 0;
-          const energy = day.energy ?? 0;
-          const same = day.mood !== null && day.energy !== null && Math.abs(mood - energy) < 0.001;
-          return (
-            <g
-              key={day.date}
-              className={`monthly-mood-day ${activeDate === day.date ? "is-active" : ""}`}
-              onClick={() => onSelectDate(day.date)}
-              onMouseEnter={() => setActiveDate(day.date)}
-              onMouseLeave={() => setActiveDate(null)}
-              onFocus={() => setActiveDate(day.date)}
-              onBlur={() => setActiveDate(null)}
-              role="button"
-              tabIndex={0}
-              aria-label={`${day.date}: mood ${day.mood?.toFixed(1) ?? "—"}, energy ${day.energy?.toFixed(1) ?? "—"}`}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onSelectDate(day.date);
-                }
-              }}
-            >
-              <title>{`${day.date}: mood ${day.mood?.toFixed(1) ?? "—"}, energy ${day.energy?.toFixed(1) ?? "—"}`}</title>
-              {day.mood !== null && (
-                <circle
-                  cx={xFor(day.date)}
-                  cy={yFor(mood)}
-                  r={same ? 6 : 4}
-                  className={same ? "monthly-mood-overlap" : "monthly-mood-point"}
-                />
-              )}
-              {day.energy !== null && !same && (
-                <rect
-                  x={xFor(day.date) - 3.5}
-                  y={yFor(energy) - 3.5}
-                  width="7"
-                  height="7"
-                  rx="2"
-                  className="monthly-energy-point"
-                />
-              )}
-              {Number(day.date.slice(-2)) % 5 === 1 ||
-              Number(day.date.slice(-2)) === daysInMonth ? (
-                <text
-                  x={xFor(day.date)}
-                  y={height - 8}
-                  textAnchor="middle"
-                  className="chart-axis-label"
-                >
-                  {Number(day.date.slice(-2))}
-                </text>
-              ) : null}
+      <div className="chart-plot monthly-mood-plot">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          role="group"
+          aria-label="Daily average mood and energy for this month"
+        >
+          {[1, 5, 10].map((value) => (
+            <g key={value}>
+              <line
+                x1={left}
+                x2={right}
+                y1={yFor(value)}
+                y2={yFor(value)}
+                className="chart-grid-line"
+              />
+              <text x={left - 8} y={yFor(value) + 4} textAnchor="end" className="chart-axis-label">
+                {value}
+              </text>
             </g>
-          );
-        })}
+          ))}
+          {points("mood") && (
+            <polyline
+              points={points("mood")}
+              className={`monthly-mood-line ${activeDay?.mood !== null && activeDay?.mood !== undefined ? "is-active" : ""}`}
+            />
+          )}
+          {points("energy") && (
+            <polyline
+              points={points("energy")}
+              className={`monthly-energy-line ${activeDay?.energy !== null && activeDay?.energy !== undefined ? "is-active" : ""}`}
+            />
+          )}
+          {days.map((day) => {
+            const mood = day.mood ?? 0;
+            const energy = day.energy ?? 0;
+            const same =
+              day.mood !== null && day.energy !== null && Math.abs(mood - energy) < 0.001;
+            return (
+              <g
+                key={day.date}
+                className={`monthly-mood-day ${activeDate === day.date ? "is-active" : ""}`}
+                onClick={(event) => {
+                  const hitTarget = nearestChartHitTarget(
+                    event.currentTarget.ownerSVGElement,
+                    event,
+                  );
+                  const date = hitTarget?.dataset.chartDate ?? day.date;
+                  setActiveDate(date);
+                  setPinnedDate(date);
+                  onSelectDate(date);
+                }}
+                onMouseEnter={() => setActiveDate(day.date)}
+                onMouseLeave={() => setActiveDate(pinnedDate)}
+                onFocus={() => setActiveDate(day.date)}
+                onBlur={() => setActiveDate(pinnedDate)}
+                role="button"
+                tabIndex={0}
+                aria-label={`${day.date}: mood ${day.mood?.toFixed(1) ?? "—"}, energy ${day.energy?.toFixed(1) ?? "—"}`}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setActiveDate(day.date);
+                    setPinnedDate(day.date);
+                    onSelectDate(day.date);
+                  }
+                }}
+              >
+                <title>{`${day.date}: mood ${day.mood?.toFixed(1) ?? "—"}, energy ${day.energy?.toFixed(1) ?? "—"}`}</title>
+                {day.mood !== null && (
+                  <circle
+                    cx={xFor(day.date)}
+                    cy={yFor(mood)}
+                    r="4"
+                    className="chart-hit-target"
+                    data-chart-date={day.date}
+                    data-chart-x={xFor(day.date)}
+                    data-chart-y={yFor(mood)}
+                    focusable="false"
+                  />
+                )}
+                {day.energy !== null && !same && (
+                  <circle
+                    cx={xFor(day.date)}
+                    cy={yFor(energy)}
+                    r="4"
+                    className="chart-hit-target"
+                    data-chart-date={day.date}
+                    data-chart-x={xFor(day.date)}
+                    data-chart-y={yFor(energy)}
+                    focusable="false"
+                  />
+                )}
+                {day.mood !== null && (
+                  <circle
+                    cx={xFor(day.date)}
+                    cy={yFor(mood)}
+                    r={same ? 6 : 4}
+                    className={same ? "monthly-mood-overlap" : "monthly-mood-point"}
+                  />
+                )}
+                {day.energy !== null && !same && (
+                  <rect
+                    x={xFor(day.date) - 3.5}
+                    y={yFor(energy) - 3.5}
+                    width="7"
+                    height="7"
+                    rx="2"
+                    className="monthly-energy-point"
+                  />
+                )}
+                {Number(day.date.slice(-2)) % 5 === 1 ||
+                Number(day.date.slice(-2)) === daysInMonth ? (
+                  <text
+                    x={xFor(day.date)}
+                    y={height - 8}
+                    textAnchor="middle"
+                    className="chart-axis-label"
+                  >
+                    {Number(day.date.slice(-2))}
+                  </text>
+                ) : null}
+              </g>
+            );
+          })}
+        </svg>
         {activeDay && activeValues.length > 0 && (
-          <g className="chart-value-tooltip" pointerEvents="none">
-            <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height="28" rx="7" />
-            <text x={tooltipX + tooltipWidth / 2} y={tooltipY + 18} textAnchor="middle">
-              {`${activeDay.date.slice(-2)} · Mood ${activeDay.mood?.toFixed(1) ?? "—"} · Energy ${activeDay.energy?.toFixed(1) ?? "—"}`}
-            </text>
-          </g>
+          <ChartValueTooltip
+            centerPercent={(activeX / width) * 100}
+            topPercent={(tooltipY / height) * 100}
+            width={tooltipWidth}
+            lines={[
+              `${activeDay.date.slice(-2)} · Mood ${activeDay.mood?.toFixed(1) ?? "—"} · Energy ${activeDay.energy?.toFixed(1) ?? "—"}`,
+            ]}
+          />
         )}
-      </svg>
+      </div>
     </div>
   );
 }
@@ -641,6 +683,7 @@ function HabitProgressChart({
     x: number;
     y: number;
   } | null>(null);
+  const [pinnedPoint, setPinnedPoint] = useState<typeof activePoint>(null);
   const width = 760;
   const height = Math.max(190, habits.length * 30 + 54);
   const left = 42;
@@ -656,127 +699,153 @@ function HabitProgressChart({
       {dates.length === 0 ? (
         <p className="summary-empty">No elapsed days to chart yet.</p>
       ) : (
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          role="group"
-          aria-label={`Daily completion graph for ${habits.length} habits across ${dates.length} elapsed days`}
-        >
-          {[0, 50, 100].map((value) => (
-            <g key={value}>
-              <line
-                x1={left}
-                x2={right}
-                y1={yFor(value)}
-                y2={yFor(value)}
-                className="chart-grid-line"
-              />
-              <text x={left - 8} y={yFor(value) + 4} textAnchor="end" className="chart-axis-label">
-                {value}%
-              </text>
-            </g>
-          ))}
-          {dates.map((date, index) =>
-            index % 5 === 0 || index === dates.length - 1 ? (
-              <text
-                key={date}
-                x={xFor(index)}
-                y={height - 8}
-                textAnchor="middle"
-                className="chart-axis-label"
-              >
-                {Number(date.slice(-2))}
-              </text>
-            ) : null,
-          )}
-          {habits.map((habit) => {
-            const points = dates.map((date, index) => {
-              const entry = entries.find((item) => item.habitId === habit.id && item.date === date);
-              if (!entry || (habit.target !== null && entry.value === null)) return null;
-              const value = getHabitDailyProgress(habit, entry);
-              return { date, value, x: xFor(index), y: yFor(value) };
-            });
-            let path = "";
-            points.forEach((point, index) => {
-              if (point) path += `${points[index - 1] ? "L" : "M"}${point.x},${point.y} `;
-            });
-            const validPoints = points.filter(
-              (point): point is NonNullable<typeof point> => point !== null,
-            );
-            if (!path) return null;
-            return (
-              <g key={habit.id}>
-                <path
-                  d={path}
-                  className={`habit-series-line ${activePoint?.habitId === habit.id ? "is-active" : ""}`}
-                  style={{ color: habit.color, stroke: habit.color }}
+        <div className="chart-plot habit-series-plot">
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            role="group"
+            aria-label={`Daily completion graph for ${habits.length} habits across ${dates.length} elapsed days`}
+          >
+            {[0, 50, 100].map((value) => (
+              <g key={value}>
+                <line
+                  x1={left}
+                  x2={right}
+                  y1={yFor(value)}
+                  y2={yFor(value)}
+                  className="chart-grid-line"
+                />
+                <text
+                  x={left - 8}
+                  y={yFor(value) + 4}
+                  textAnchor="end"
+                  className="chart-axis-label"
                 >
-                  <title>{habit.name}</title>
-                </path>
-                {validPoints.map((point) => {
-                  const activatePoint = () =>
-                    setActivePoint({
+                  {value}%
+                </text>
+              </g>
+            ))}
+            {dates.map((date, index) =>
+              index % 5 === 0 || index === dates.length - 1 ? (
+                <text
+                  key={date}
+                  x={xFor(index)}
+                  y={height - 8}
+                  textAnchor="middle"
+                  className="chart-axis-label"
+                >
+                  {Number(date.slice(-2))}
+                </text>
+              ) : null,
+            )}
+            {habits.map((habit) => {
+              const points = dates.map((date, index) => {
+                const entry = entries.find(
+                  (item) => item.habitId === habit.id && item.date === date,
+                );
+                if (!entry || (habit.target !== null && entry.value === null)) return null;
+                const value = getHabitDailyProgress(habit, entry);
+                return { date, value, x: xFor(index), y: yFor(value) };
+              });
+              let path = "";
+              points.forEach((point, index) => {
+                if (point) path += `${points[index - 1] ? "L" : "M"}${point.x},${point.y} `;
+              });
+              const validPoints = points.filter(
+                (point): point is NonNullable<typeof point> => point !== null,
+              );
+              if (!path) return null;
+              return (
+                <g key={habit.id}>
+                  <path
+                    d={path}
+                    className={`habit-series-line ${activePoint?.habitId === habit.id ? "is-active" : ""}`}
+                    style={{ color: habit.color, stroke: habit.color }}
+                  >
+                    <title>{habit.name}</title>
+                  </path>
+                  {validPoints.map((point) => {
+                    const pointData = {
                       habitId: habit.id,
                       habitName: habit.name,
                       date: point.date,
                       value: point.value,
                       x: point.x,
                       y: point.y,
-                    });
-                  return (
-                    <circle
-                      key={point.date}
-                      cx={point.x}
-                      cy={point.y}
-                      r="4"
-                      className={`habit-series-point ${activePoint?.habitId === habit.id && activePoint.date === point.date ? "is-active" : ""}`}
-                      style={{ fill: habit.color }}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`${habit.name}: ${point.value}% on ${point.date}`}
-                      onMouseEnter={activatePoint}
-                      onMouseLeave={() => setActivePoint(null)}
-                      onClick={activatePoint}
-                      onFocus={activatePoint}
-                      onBlur={() => setActivePoint(null)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          activatePoint();
-                        }
-                      }}
-                    />
-                  );
-                })}
-              </g>
-            );
-          })}
+                    };
+                    const activatePoint = () => setActivePoint(pointData);
+                    const pinPoint = (event: React.MouseEvent<SVGCircleElement>) => {
+                      const hitTarget = nearestChartHitTarget(
+                        event.currentTarget.ownerSVGElement,
+                        event,
+                      );
+                      const selectedPoint = hitTarget?.dataset.chartHabitId
+                        ? {
+                            habitId: hitTarget.dataset.chartHabitId,
+                            habitName: hitTarget.dataset.chartHabitName ?? habit.name,
+                            date: hitTarget.dataset.chartDate ?? point.date,
+                            value: Number(hitTarget.dataset.chartValue ?? point.value),
+                            x: Number(hitTarget.dataset.chartX ?? point.x),
+                            y: Number(hitTarget.dataset.chartY ?? point.y),
+                          }
+                        : pointData;
+                      setPinnedPoint(selectedPoint);
+                      setActivePoint(selectedPoint);
+                    };
+                    return (
+                      <g key={point.date}>
+                        <circle
+                          cx={point.x}
+                          cy={point.y}
+                          r="4"
+                          className="chart-hit-target"
+                          data-chart-habit-id={habit.id}
+                          data-chart-habit-name={habit.name}
+                          data-chart-date={point.date}
+                          data-chart-value={point.value}
+                          data-chart-x={point.x}
+                          data-chart-y={point.y}
+                        />
+                        <circle
+                          cx={point.x}
+                          cy={point.y}
+                          r="4"
+                          className={`habit-series-point ${activePoint?.habitId === habit.id && activePoint.date === point.date ? "is-active" : ""}`}
+                          style={{ fill: habit.color }}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`${habit.name}: ${point.value}% on ${point.date}`}
+                          onMouseEnter={activatePoint}
+                          onMouseLeave={() => setActivePoint(pinnedPoint)}
+                          onClick={pinPoint}
+                          onFocus={activatePoint}
+                          onBlur={() => setActivePoint(pinnedPoint)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              setPinnedPoint(pointData);
+                              setActivePoint(pointData);
+                            }
+                          }}
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })}
+          </svg>
           {activePoint && (
-            <g className="chart-value-tooltip" pointerEvents="none">
-              <rect
-                x={Math.max(8, Math.min(activePoint.x - 88, width - 184))}
-                y={Math.max(6, activePoint.y - 44)}
-                width="176"
-                height="34"
-                rx="7"
-              />
-              <text
-                x={Math.max(8, Math.min(activePoint.x - 88, width - 184)) + 88}
-                y={Math.max(6, activePoint.y - 44) + 14}
-                textAnchor="middle"
-              >
-                {`${activePoint.habitName.slice(0, 20)} · ${activePoint.value}%`}
-              </text>
-              <text
-                className="chart-value-tooltip-subtitle"
-                x={Math.max(8, Math.min(activePoint.x - 88, width - 184)) + 88}
-                y={Math.max(6, activePoint.y - 44) + 27}
-                textAnchor="middle"
-              >
-                {activePoint.date}
-              </text>
-            </g>
+            <ChartValueTooltip
+              centerPercent={(activePoint.x / width) * 100}
+              topPercent={(Math.max(6, activePoint.y - 44) / height) * 100}
+              width={176}
+              lines={[
+                `${activePoint.habitName.slice(0, 20)} · ${activePoint.value}%`,
+                activePoint.date,
+              ]}
+            />
           )}
-        </svg>
+        </div>
       )}
       <ul className="habit-series-legend" aria-label="Habit graph legend">
         {habits.map((habit) => (
@@ -810,6 +879,7 @@ function DailyTrend({
   const chartScrollRef = scrollRef;
   const [chartWidth, setChartWidth] = useState(1000);
   const [activeDate, setActiveDate] = useState<string | null>(null);
+  const [pinnedDate, setPinnedDate] = useState<string | null>(null);
   const points = days
     .map((day, index) => (day.percentage === null ? null : { day, index }))
     .filter((point): point is { day: (typeof days)[number]; index: number } => point !== null);
@@ -849,7 +919,6 @@ function DailyTrend({
   const activeX = activePoint ? xFor(activePoint.index) : 0;
   const activeY = activePoint ? yFor(activePoint.day.percentage ?? 0) : 0;
   const tooltipWidth = 156;
-  const tooltipX = Math.max(left, Math.min(activeX - tooltipWidth / 2, right - tooltipWidth));
   const tooltipY = activeY > top + 50 ? activeY - 46 : activeY + 12;
 
   return (
@@ -876,97 +945,120 @@ function DailyTrend({
               matrix.scrollLeft = event.currentTarget.scrollLeft;
           }}
         >
-          <svg
-            className="trend-chart"
-            viewBox={`0 0 ${width} ${height}`}
-            role="group"
-            aria-label={`Daily habit completion trend. Average ${average} percent across ${trackedDates} tracked days.`}
-          >
-            {[0, 50, 100].map((value) => (
-              <g key={value}>
-                <line
-                  x1={left}
-                  x2={right}
-                  y1={yFor(value)}
-                  y2={yFor(value)}
-                  className="chart-grid-line"
+          <div className="chart-plot trend-chart-plot" style={{ width: `${width}px` }}>
+            <svg
+              className="trend-chart"
+              viewBox={`0 0 ${width} ${height}`}
+              role="group"
+              aria-label={`Daily habit completion trend. Average ${average} percent across ${trackedDates} tracked days.`}
+            >
+              {[0, 50, 100].map((value) => (
+                <g key={value}>
+                  <line
+                    x1={left}
+                    x2={right}
+                    y1={yFor(value)}
+                    y2={yFor(value)}
+                    className="chart-grid-line"
+                  />
+                  <text
+                    x={left - 9}
+                    y={yFor(value) + 4}
+                    textAnchor="end"
+                    className="chart-axis-label"
+                  >
+                    {value}%
+                  </text>
+                </g>
+              ))}
+              {days.map((day, index) =>
+                index % 5 === 0 || index === days.length - 1 ? (
+                  <text
+                    key={day.date}
+                    x={xFor(index)}
+                    y={height - 7}
+                    textAnchor="middle"
+                    className="chart-axis-label"
+                  >
+                    {Number(day.date.slice(-2))}
+                  </text>
+                ) : null,
+              )}
+              {points.length > 1 && (
+                <polygon key={`area:${area}`} points={area} className="trend-area" />
+              )}
+              {points.length > 1 && (
+                <polyline
+                  key={`line:${polyline}`}
+                  points={polyline}
+                  pathLength="1"
+                  className={`trend-line ${activePoint ? "is-active" : ""}`}
                 />
-                <text
-                  x={left - 9}
-                  y={yFor(value) + 4}
-                  textAnchor="end"
-                  className="chart-axis-label"
-                >
-                  {value}%
-                </text>
-              </g>
-            ))}
-            {days.map((day, index) =>
-              index % 5 === 0 || index === days.length - 1 ? (
-                <text
-                  key={day.date}
-                  x={xFor(index)}
-                  y={height - 7}
-                  textAnchor="middle"
-                  className="chart-axis-label"
-                >
-                  {Number(day.date.slice(-2))}
-                </text>
-              ) : null,
-            )}
-            {points.length > 1 && (
-              <polygon key={`area:${area}`} points={area} className="trend-area" />
-            )}
-            {points.length > 1 && (
-              <polyline
-                key={`line:${polyline}`}
-                points={polyline}
-                pathLength="1"
-                className={`trend-line ${activePoint ? "is-active" : ""}`}
+              )}
+              {points.map(({ day, index }) => {
+                const pointX = xFor(index);
+                const pointY = yFor(day.percentage ?? 0);
+                const pinDate = (event: React.MouseEvent<SVGCircleElement>) => {
+                  const hitTarget = nearestChartHitTarget(
+                    event.currentTarget.ownerSVGElement,
+                    event,
+                  );
+                  const date = hitTarget?.dataset.chartDate ?? day.date;
+                  setActiveDate(date);
+                  setPinnedDate(date);
+                  onSelectDate(date);
+                };
+                return (
+                  <g key={day.date}>
+                    <circle
+                      cx={pointX}
+                      cy={pointY}
+                      r="5"
+                      className="chart-hit-target"
+                      data-chart-date={day.date}
+                      data-chart-x={pointX}
+                      data-chart-y={pointY}
+                    />
+                    <circle
+                      className={`trend-point ${activeDate === day.date ? "is-active" : ""}`}
+                      cx={pointX}
+                      cy={pointY}
+                      r="5"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${formatDate(day.date)}: ${day.percentage}% complete, ${day.completed} of ${day.total} habits`}
+                      onMouseEnter={() => setActiveDate(day.date)}
+                      onMouseLeave={() => setActiveDate(pinnedDate)}
+                      onFocus={() => setActiveDate(day.date)}
+                      onBlur={() => setActiveDate(pinnedDate)}
+                      onClick={pinDate}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setActiveDate(day.date);
+                          setPinnedDate(day.date);
+                          onSelectDate(day.date);
+                        }
+                      }}
+                    >
+                      <title>{`${formatDate(day.date)} · ${day.percentage}% · ${day.completed} of ${day.total} habits`}</title>
+                    </circle>
+                  </g>
+                );
+              })}
+            </svg>
+            {activePoint && (
+              <ChartValueTooltip
+                centerPercent={(activeX / width) * 100}
+                topPercent={(tooltipY / height) * 100}
+                width={tooltipWidth}
+                lines={[
+                  `${formatDate(activePoint.day.date)} · ${activePoint.day.percentage}%`,
+                  `${activePoint.day.completed} of ${activePoint.day.total} habits`,
+                ]}
               />
             )}
-            {points.map(({ day, index }) => (
-              <circle
-                key={day.date}
-                className={`trend-point ${activeDate === day.date ? "is-active" : ""}`}
-                cx={xFor(index)}
-                cy={yFor(day.percentage ?? 0)}
-                r="5"
-                role="button"
-                tabIndex={0}
-                aria-label={`${formatDate(day.date)}: ${day.percentage}% complete, ${day.completed} of ${day.total} habits`}
-                onMouseEnter={() => setActiveDate(day.date)}
-                onMouseLeave={() => setActiveDate(null)}
-                onFocus={() => setActiveDate(day.date)}
-                onBlur={() => setActiveDate(null)}
-                onClick={() => onSelectDate(day.date)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    onSelectDate(day.date);
-                  }
-                }}
-              >
-                <title>{`${formatDate(day.date)} · ${day.percentage}% · ${day.completed} of ${day.total} habits`}</title>
-              </circle>
-            ))}
-            {activePoint && (
-              <g className="chart-value-tooltip" pointerEvents="none">
-                <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height="34" rx="7" />
-                <text x={tooltipX + tooltipWidth / 2} y={tooltipY + 14} textAnchor="middle">
-                  {`${formatDate(activePoint.day.date)} · ${activePoint.day.percentage}%`}
-                </text>
-                <text
-                  className="chart-value-tooltip-subtitle"
-                  x={tooltipX + tooltipWidth / 2}
-                  y={tooltipY + 27}
-                  textAnchor="middle"
-                >
-                  {`${activePoint.day.completed} of ${activePoint.day.total} habits`}
-                </text>
-              </g>
-            )}
-          </svg>
+          </div>
         </div>
       )}
       <div className="trend-summary" aria-live="polite">

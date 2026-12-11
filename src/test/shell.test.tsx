@@ -5,6 +5,7 @@ import App from "../App";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("Daymark shell", () => {
@@ -27,6 +28,28 @@ describe("Daymark shell", () => {
     expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("skips the welcome hold when reduced motion is enabled", () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    render(<App />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), {
+      target: { value: "Alex" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
   });
 
   it("opens on the Focus dashboard with a collapsed, expandable sidebar", () => {

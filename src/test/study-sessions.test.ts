@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   normalizeStudySessions,
   studyBlockHeightPercent,
+  studySessionBlocksForDate,
   studySessionSliceForDate,
 } from "../domain/studySessions";
 
@@ -82,6 +83,30 @@ describe("study session normalization", () => {
     expect(studySessionSliceForDate(repaired[0], "2026-12-01")?.durationSeconds).toBe(900);
   });
 
+  it("rejects impossible calendar, clock, and timezone-offset fields before parsing", () => {
+    const invalidEndTimestamps = [
+      "2026-02-30T10:00:00Z",
+      "2026-02-29T10:00:00Z",
+      "2026-12-01T24:00:00Z",
+      "2026-12-01T10:60:00Z",
+      "2026-12-01T10:00:00+24:00",
+      "2026-12-01T10:00:00+00:60",
+    ];
+
+    for (const endedAt of invalidEndTimestamps) {
+      expect(normalizeStudySessions([{ endedAt, durationSeconds: 60 }])).toEqual([]);
+    }
+
+    const [repairedStart] = normalizeStudySessions([
+      {
+        startedAt: "2026-02-30T10:00:00Z",
+        endedAt: "2026-12-01T10:30:00Z",
+        durationSeconds: 900,
+      },
+    ]);
+    expect(repairedStart.startedAt).toBe("2026-12-01T10:15:00.000Z");
+  });
+
   it("rejects focused duration that exceeds the valid session's wall-clock span", () => {
     expect(
       normalizeStudySessions([
@@ -92,6 +117,100 @@ describe("study session normalization", () => {
         },
       ]),
     ).toEqual([]);
+  });
+
+  it("attributes paused overnight time only to the active intervals", () => {
+    const [session] = normalizeStudySessions([
+      {
+        id: "paused-overnight",
+        startedAt: "2026-12-01T23:50:00.000Z",
+        endedAt: "2026-12-02T00:20:00.000Z",
+        durationSeconds: 900,
+        activeSegments: [
+          { startedAt: "2026-12-01T23:50:00.000Z", endedAt: "2026-12-01T23:55:00.000Z" },
+          { startedAt: "2026-12-02T00:10:00.000Z", endedAt: "2026-12-02T00:20:00.000Z" },
+        ],
+      },
+    ]);
+
+    expect(session.activeSegments).toHaveLength(2);
+    expect(studySessionSliceForDate(session, "2026-12-01")?.durationSeconds).toBe(300);
+    expect(studySessionSliceForDate(session, "2026-12-02")?.durationSeconds).toBe(600);
+  });
+
+  it("keeps daily total time summed while exposing separate same-day clock blocks", () => {
+    const [session] = normalizeStudySessions([
+      {
+        id: "paused-same-day",
+        startedAt: "2026-12-01T10:00:00.000Z",
+        endedAt: "2026-12-01T11:00:00.000Z",
+        durationSeconds: 1200,
+        activeSegments: [
+          { startedAt: "2026-12-01T10:00:00.000Z", endedAt: "2026-12-01T10:10:00.000Z" },
+          { startedAt: "2026-12-01T10:50:00.000Z", endedAt: "2026-12-01T11:00:00.000Z" },
+        ],
+      },
+    ]);
+
+    expect(studySessionSliceForDate(session, "2026-12-01")?.durationSeconds).toBe(1200);
+    expect(
+      studySessionBlocksForDate(session, "2026-12-01").map((block) => block.durationSeconds),
+    ).toEqual([600, 600]);
+  });
+
+  it("keeps the proportional split for legacy sessions without active intervals", () => {
+    const [session] = normalizeStudySessions([
+      {
+        id: "legacy-overnight",
+        startedAt: "2026-12-01T23:50:00.000Z",
+        endedAt: "2026-12-02T00:10:00.000Z",
+        durationSeconds: 1200,
+      },
+    ]);
+
+    expect(session).not.toHaveProperty("activeSegments");
+    expect(studySessionSliceForDate(session, "2026-12-01")?.durationSeconds).toBe(600);
+    expect(studySessionSliceForDate(session, "2026-12-02")?.durationSeconds).toBe(600);
+    expect(studySessionBlocksForDate(session, "2026-12-01")).toHaveLength(1);
+  });
+
+  it("rejects corrupt, overlapping, unordered, or out-of-bounds active intervals", () => {
+    const envelope = {
+      startedAt: "2026-12-01T23:00:00.000Z",
+      endedAt: "2026-12-02T01:00:00.000Z",
+      durationSeconds: 600,
+    };
+    const corruptIntervals = [
+      [{ startedAt: "bad", endedAt: "2026-12-01T23:10:00.000Z" }],
+      [{ startedAt: "2026-12-01T23:10:00.000Z", endedAt: "2026-12-01T23:10:00.000Z" }],
+      [
+        { startedAt: "2026-12-01T23:30:00.000Z", endedAt: "2026-12-01T23:40:00.000Z" },
+        { startedAt: "2026-12-01T23:20:00.000Z", endedAt: "2026-12-01T23:25:00.000Z" },
+      ],
+      [
+        { startedAt: "2026-12-01T23:30:00.000Z", endedAt: "2026-12-01T23:40:00.000Z" },
+        { startedAt: "2026-12-01T23:39:00.000Z", endedAt: "2026-12-01T23:45:00.000Z" },
+      ],
+      [{ startedAt: "2026-12-02T00:00:00.000Z", endedAt: "2026-12-02T01:01:00.000Z" }],
+    ];
+
+    for (const activeSegments of corruptIntervals) {
+      expect(normalizeStudySessions([{ ...envelope, activeSegments }])).toEqual([]);
+    }
+    expect(normalizeStudySessions([{ ...envelope, activeSegments: null }])).toEqual([]);
+  });
+
+  it("allows at most one second of active-time rounding and rejects larger mismatches", () => {
+    const base = {
+      startedAt: "2026-12-01T10:00:00.000Z",
+      endedAt: "2026-12-01T10:10:00.500Z",
+      activeSegments: [
+        { startedAt: "2026-12-01T10:00:00.000Z", endedAt: "2026-12-01T10:10:00.500Z" },
+      ],
+    };
+
+    expect(normalizeStudySessions([{ ...base, durationSeconds: 601 }])).toHaveLength(1);
+    expect(normalizeStudySessions([{ ...base, durationSeconds: 602 }])).toEqual([]);
   });
 });
 

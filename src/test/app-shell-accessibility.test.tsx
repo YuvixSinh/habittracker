@@ -71,5 +71,8 @@ describe("Daymark shell accessibility", () => {
     fireEvent.keyDown(point, { key: "Enter" });
 
     expect(screen.getByText("09:00 · Mood 7 · Energy 6")).toBeTruthy();
+    fireEvent.click(point);
+    fireEvent.mouseLeave(point);
+    expect(screen.getByText("09:00 · Mood 7 · Energy 6")).toBeTruthy();
   });
 });

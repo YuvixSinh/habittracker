@@ -121,6 +121,57 @@ describe("Planner task postponing", () => {
   );
 });
 
+describe("Planner active study blocks", () => {
+  it("renders separate 10-minute blocks for separated active intervals and opens the shared session", () => {
+    const date = localToday();
+    const firstStart = new Date(`${date}T10:00:00`);
+    const firstEnd = new Date(`${date}T10:10:00`);
+    const secondStart = new Date(`${date}T10:50:00`);
+    const secondEnd = new Date(`${date}T11:00:00`);
+    localStorage.setItem(
+      STUDY_STORAGE_KEY,
+      JSON.stringify({
+        subjects: [],
+        sessions: [
+          {
+            id: "paused-study",
+            startedAt: firstStart.toISOString(),
+            endedAt: secondEnd.toISOString(),
+            durationSeconds: 1200,
+            taskId: null,
+            taskTitle: null,
+            notes: "Reviewed the lecture notes",
+            activeSegments: [
+              { startedAt: firstStart.toISOString(), endedAt: firstEnd.toISOString() },
+              { startedAt: secondStart.toISOString(), endedAt: secondEnd.toISOString() },
+            ],
+          },
+        ],
+      }),
+    );
+
+    render(<PlannerPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Day" }));
+    const timeline = screen.getByRole("region", {
+      name: `24-hour study timeline for ${date}`,
+    });
+    const blocks = timeline.querySelectorAll<HTMLButtonElement>(".study-block");
+
+    expect(blocks).toHaveLength(2);
+    expect(Array.from(blocks, (block) => block.getAttribute("aria-label"))).toEqual([
+      expect.stringContaining("10:00 to 10:10, 10:00"),
+      expect.stringContaining("10:50 to 11:00, 10:00"),
+    ]);
+    for (const block of blocks) {
+      expect(Number.parseFloat(block.style.height)).toBeCloseTo(0.6944, 3);
+    }
+
+    fireEvent.click(blocks[1]);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByText("Reviewed the lecture notes")).toBeTruthy();
+  });
+});
+
 describe("Planner weekly study target integration", () => {
   it("uses local study history and refreshes the target when study sessions change", async () => {
     const startedAt = new Date();

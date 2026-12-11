@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     fs,
+    fs::OpenOptions,
     io::{Read, Write},
     path::Path,
 };
@@ -548,6 +549,42 @@ fn encode_backup(backup: &BackupEnvelope, max_bytes: u64) -> Result<Vec<u8>, App
     Ok(writer.bytes)
 }
 
+fn write_backup_file_atomically(
+    destination: &Path,
+    write_contents: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), AppError> {
+    let file_name = destination
+        .file_name()
+        .ok_or_else(|| validation_error("Backup destination must include a file name."))?;
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let temporary = parent.join(format!(
+        ".{}.{}.tmp",
+        file_name.to_string_lossy(),
+        Uuid::new_v4()
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| file_error("create temporary backup file", error))?;
+
+    let write_result = write_contents(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temporary);
+        return Err(file_error("write temporary backup file", error));
+    }
+
+    if let Err(error) = fs::rename(&temporary, destination) {
+        let _ = fs::remove_file(&temporary);
+        return Err(file_error("replace backup file", error));
+    }
+    Ok(())
+}
+
 fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
     let mut habits_statement = connection.prepare(
         "SELECT id, name, target, unit, color, created_at, updated_at, starts_on, ends_on, archived_at FROM habits ORDER BY id",
@@ -808,7 +845,7 @@ pub fn export_backup(
     transaction.commit()?;
     let backup_summary = summary(&backup);
     let bytes = encode_backup(&backup, MAX_BACKUP_BYTES)?;
-    fs::write(destination_path, bytes).map_err(|error| file_error("write backup file", error))?;
+    write_backup_file_atomically(Path::new(&destination_path), |file| file.write_all(&bytes))?;
     Ok(backup_summary)
 }
 
@@ -833,10 +870,14 @@ pub async fn import_backup_replace(
 mod tests {
     use rusqlite::Connection;
     use std::{
+        fs,
         future::Future,
+        io::Write,
+        path::PathBuf,
         sync::Mutex,
         task::{Context, Poll, Waker},
     };
+    use uuid::Uuid;
 
     use crate::{
         commands::google_auth::GOOGLE_CALENDAR_OPERATION_LOCK,
@@ -845,10 +886,28 @@ mod tests {
 
     use super::{
         BackupData, BackupEnvelope, create_backup, parse_backup, read_backup_data,
-        replace_backup_data, replace_data, summary,
+        replace_backup_data, replace_data, summary, write_backup_file_atomically,
     };
 
     const STAMP: &str = "2026-11-18T10:00:00Z";
+
+    struct BackupTestDirectory(PathBuf);
+
+    impl BackupTestDirectory {
+        fn new() -> Self {
+            let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target")
+                .join(format!("backup-atomic-test-{}", Uuid::new_v4()));
+            fs::create_dir_all(&directory).unwrap();
+            Self(directory)
+        }
+    }
+
+    impl Drop for BackupTestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn sample_backup() -> BackupEnvelope {
         BackupEnvelope {
@@ -912,6 +971,27 @@ mod tests {
                 study_data: None,
             },
         }
+    }
+
+    #[test]
+    fn failed_backup_write_preserves_existing_file_and_success_replaces_it() {
+        let directory = BackupTestDirectory::new();
+        let destination = directory.0.join("daymark-backup.json");
+        fs::write(&destination, b"previous backup").unwrap();
+
+        let error = write_backup_file_atomically(&destination, |file| {
+            file.write_all(b"partial output")?;
+            Err(std::io::Error::other("simulated write failure"))
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("simulated write failure"));
+        assert_eq!(fs::read(&destination).unwrap(), b"previous backup");
+        assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+
+        write_backup_file_atomically(&destination, |file| file.write_all(b"complete backup"))
+            .unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"complete backup");
+        assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
     }
 
     fn sample_json() -> String {

@@ -23,6 +23,8 @@ import { journalApi, validateJournalContent } from "./api/journal";
 import { type MoodInput, moodApi } from "./api/mood";
 import { TODO_ITEMS_CHANGED_EVENT, todosApi } from "./api/todos";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
+import ChartValueTooltip from "./components/ChartValueTooltip";
+import { nearestChartHitTarget } from "./components/chartHitTesting";
 import { DailyStudySummary } from "./components/DailyStudySummary";
 import { FocusTimerSettings } from "./components/FocusTimerSettings";
 import { GoogleCalendarSettings } from "./components/GoogleCalendarSettings";
@@ -510,6 +512,12 @@ export default function App() {
   }, [theme]);
   useEffect(() => {
     if (welcome.stage !== "greeting") return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setWelcome((current) =>
+        current.stage === "greeting" ? { ...current, stage: "main" } : current,
+      );
+      return;
+    }
     const timer = window.setTimeout(() => {
       setWelcome((current) =>
         current.stage === "greeting" ? { ...current, stage: "main" } : current,
@@ -2015,6 +2023,7 @@ function MoodHoursCard({
 
 function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string }) {
   const [activeHour, setActiveHour] = useState<number | null>(null);
+  const [pinnedHour, setPinnedHour] = useState<number | null>(null);
   if (entries.length === 0) {
     return <p className="mood-chart-empty">Log an hour to see your mood and energy trend.</p>;
   }
@@ -2033,7 +2042,6 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
   const activeX = activeEntry ? xFor(activeEntry.hour) : 0;
   const activeY = activeEntry ? Math.min(yFor(activeEntry.mood), yFor(activeEntry.energy)) : 0;
   const tooltipWidth = 182;
-  const tooltipX = Math.max(left, Math.min(activeX - tooltipWidth / 2, right - tooltipWidth));
   const tooltipY = activeY > top + 46 ? activeY - 40 : activeY + 10;
 
   return (
@@ -2046,116 +2054,148 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
           <i className="mood-series-energy" /> Energy
         </span>
       </div>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        role="group"
-        aria-label={`Mood and energy scores by hour for ${date}`}
-      >
-        {[1, 5, 10].map((score) => (
-          <g key={score}>
-            <line
-              x1={left}
-              x2={right}
-              y1={yFor(score)}
-              y2={yFor(score)}
-              className="chart-grid-line"
-            />
-            <text x={left - 8} y={yFor(score) + 4} textAnchor="end" className="chart-axis-label">
-              {score}
+      <div className="chart-plot mood-chart-plot">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          role="group"
+          aria-label={`Mood and energy scores by hour for ${date}`}
+        >
+          {[1, 5, 10].map((score) => (
+            <g key={score}>
+              <line
+                x1={left}
+                x2={right}
+                y1={yFor(score)}
+                y2={yFor(score)}
+                className="chart-grid-line"
+              />
+              <text x={left - 8} y={yFor(score) + 4} textAnchor="end" className="chart-axis-label">
+                {score}
+              </text>
+            </g>
+          ))}
+          {[0, 6, 12, 18, 23].map((hour) => (
+            <text
+              key={hour}
+              x={xFor(hour)}
+              y={height - 6}
+              textAnchor="middle"
+              className="chart-axis-label"
+            >
+              {String(hour).padStart(2, "0")}
             </text>
-          </g>
-        ))}
-        {[0, 6, 12, 18, 23].map((hour) => (
-          <text
-            key={hour}
-            x={xFor(hour)}
-            y={height - 6}
-            textAnchor="middle"
-            className="chart-axis-label"
-          >
-            {String(hour).padStart(2, "0")}
-          </text>
-        ))}
-        {ordered.length > 1 && (
-          <>
-            <polyline
-              points={points("mood")}
-              className={`mood-series-line mood-series-mood ${activeEntry ? "is-active" : ""}`}
-            />
-            <polyline
-              points={points("energy")}
-              className={`mood-series-line mood-series-energy ${activeEntry ? "is-active" : ""}`}
-            />
-          </>
-        )}
-        {activeEntry && (
-          <line x1={activeX} x2={activeX} y1={top} y2={bottom} className="chart-hover-guide" />
-        )}
-        {ordered.map((entry) => (
-          <g
-            key={`${date}:${entry.hour}`}
-            className={`mood-chart-hour ${activeHour === entry.hour ? "is-active" : ""}`}
-            role="button"
-            tabIndex={0}
-            aria-label={`${String(entry.hour).padStart(2, "0")}:00 · mood ${entry.mood} out of 10 · energy ${entry.energy} out of 10`}
-            onMouseEnter={() => setActiveHour(entry.hour)}
-            onMouseLeave={() => setActiveHour(null)}
-            onClick={() => setActiveHour(entry.hour)}
-            onFocus={() => setActiveHour(entry.hour)}
-            onBlur={() => setActiveHour(null)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                setActiveHour(entry.hour);
-              }
-            }}
-          >
-            {entry.mood === entry.energy ? (
-              <g className="mood-point-overlap">
-                <circle
-                  cx={xFor(entry.hour)}
-                  cy={yFor(entry.mood)}
-                  r="6"
-                  className="mood-point mood-point-overlap-ring"
-                />
-                <rect
-                  x={xFor(entry.hour) - 3}
-                  y={yFor(entry.mood) - 3}
-                  width="6"
-                  height="6"
-                  rx="1"
-                  transform={`rotate(45 ${xFor(entry.hour)} ${yFor(entry.mood)})`}
-                  className="mood-point-overlap-core"
-                />
-                <title>{`Mood and energy: ${entry.mood}/10 at ${String(entry.hour).padStart(2, "0")}:00`}</title>
-              </g>
-            ) : (
-              <>
-                <circle
-                  cx={xFor(entry.hour)}
-                  cy={yFor(entry.mood)}
-                  r="4"
-                  className="mood-point mood-point-mood"
-                />
+          ))}
+          {ordered.length > 1 && (
+            <>
+              <polyline
+                points={points("mood")}
+                className={`mood-series-line mood-series-mood ${activeEntry ? "is-active" : ""}`}
+              />
+              <polyline
+                points={points("energy")}
+                className={`mood-series-line mood-series-energy ${activeEntry ? "is-active" : ""}`}
+              />
+            </>
+          )}
+          {activeEntry && (
+            <line x1={activeX} x2={activeX} y1={top} y2={bottom} className="chart-hover-guide" />
+          )}
+          {ordered.map((entry) => (
+            <g
+              key={`${date}:${entry.hour}`}
+              className={`mood-chart-hour ${activeHour === entry.hour ? "is-active" : ""}`}
+              role="button"
+              tabIndex={0}
+              aria-label={`${String(entry.hour).padStart(2, "0")}:00 · mood ${entry.mood} out of 10 · energy ${entry.energy} out of 10`}
+              onMouseEnter={() => setActiveHour(entry.hour)}
+              onMouseLeave={() => setActiveHour(pinnedHour)}
+              onClick={(event) => {
+                const hitTarget = nearestChartHitTarget(event.currentTarget.ownerSVGElement, event);
+                const hour = Number(hitTarget?.dataset.chartHour ?? entry.hour);
+                setPinnedHour(hour);
+                setActiveHour(hour);
+              }}
+              onFocus={() => setActiveHour(entry.hour)}
+              onBlur={() => setActiveHour(pinnedHour)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setPinnedHour(entry.hour);
+                  setActiveHour(entry.hour);
+                }
+              }}
+            >
+              <circle
+                cx={xFor(entry.hour)}
+                cy={yFor(entry.mood)}
+                r="4"
+                className="chart-hit-target"
+                data-chart-hour={entry.hour}
+                data-chart-x={xFor(entry.hour)}
+                data-chart-y={yFor(entry.mood)}
+                focusable="false"
+              />
+              {entry.energy !== entry.mood && (
                 <circle
                   cx={xFor(entry.hour)}
                   cy={yFor(entry.energy)}
                   r="4"
-                  className="mood-point mood-point-energy"
+                  className="chart-hit-target"
+                  data-chart-hour={entry.hour}
+                  data-chart-x={xFor(entry.hour)}
+                  data-chart-y={yFor(entry.energy)}
+                  focusable="false"
                 />
-              </>
-            )}
-          </g>
-        ))}
+              )}
+              {entry.mood === entry.energy ? (
+                <g className="mood-point-overlap">
+                  <circle
+                    cx={xFor(entry.hour)}
+                    cy={yFor(entry.mood)}
+                    r="6"
+                    className="mood-point mood-point-overlap-ring"
+                  />
+                  <rect
+                    x={xFor(entry.hour) - 3}
+                    y={yFor(entry.mood) - 3}
+                    width="6"
+                    height="6"
+                    rx="1"
+                    transform={`rotate(45 ${xFor(entry.hour)} ${yFor(entry.mood)})`}
+                    className="mood-point-overlap-core"
+                  />
+                  <title>{`Mood and energy: ${entry.mood}/10 at ${String(entry.hour).padStart(2, "0")}:00`}</title>
+                </g>
+              ) : (
+                <>
+                  <circle
+                    cx={xFor(entry.hour)}
+                    cy={yFor(entry.mood)}
+                    r="4"
+                    className="mood-point mood-point-mood"
+                  />
+                  <circle
+                    cx={xFor(entry.hour)}
+                    cy={yFor(entry.energy)}
+                    r="4"
+                    className="mood-point mood-point-energy"
+                  />
+                </>
+              )}
+            </g>
+          ))}
+        </svg>
         {activeEntry && (
-          <g className="chart-value-tooltip" pointerEvents="none">
-            <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height="28" rx="7" />
-            <text x={tooltipX + tooltipWidth / 2} y={tooltipY + 18} textAnchor="middle">
-              {`${String(activeEntry.hour).padStart(2, "0")}:00 · Mood ${activeEntry.mood} · Energy ${activeEntry.energy}`}
-            </text>
-          </g>
+          <ChartValueTooltip
+            centerPercent={(activeX / width) * 100}
+            topPercent={(tooltipY / height) * 100}
+            width={tooltipWidth}
+            lines={[
+              `${String(activeEntry.hour).padStart(2, "0")}:00 · Mood ${activeEntry.mood} · Energy ${activeEntry.energy}`,
+            ]}
+          />
         )}
-      </svg>
+      </div>
     </div>
   );
 }

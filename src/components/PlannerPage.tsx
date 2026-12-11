@@ -22,6 +22,7 @@ import {
   STUDY_SESSIONS_EVENT,
   type StudySession,
   studyBlockHeightPercent,
+  studySessionBlocksForDate,
   studySessionSliceForDate,
 } from "../domain/studySessions";
 import type { CalendarEvent, TodoItem } from "../types/models";
@@ -88,44 +89,40 @@ function DayTimeline({
           </div>
         ))}
         {sessions.map((session) => {
-          const slice = studySessionSliceForDate(session, date);
-          if (!slice) return null;
-          const top = Math.min(99, (hourMinute(new Date(slice.startedAt)) / 1440) * 100);
-          // The calendar is a clock, so block length follows the wall-clock start/end
-          // span. Focused seconds can be shorter when the user pauses mid-session.
-          const blockSeconds = Math.max(
-            0,
-            (Date.parse(slice.endedAt) - Date.parse(slice.startedAt)) / 1000,
-          );
-          const height = studyBlockHeightPercent(slice.startedAt, slice.endedAt, top);
-          const shortBlock = blockSeconds < 30 * 60;
+          const blocks = studySessionBlocksForDate(session, date);
           const color = session.subjectColor ?? "#a69b82";
-          return (
-            <button
-              key={session.id}
-              className={`study-block${shortBlock ? " is-short" : ""}`}
-              style={{
-                top: `${top}%`,
-                height: `${height}%`,
-                borderColor: color,
-                borderLeftColor: color,
-                backgroundColor: `color-mix(in srgb, ${color} 18%, var(--surface-raised))`,
-              }}
-              onClick={() => onSelect(session)}
-              aria-label={`${session.subjectName ?? session.taskTitle ?? "General study"}, ${formatClockTime(slice.startedAt)} to ${formatClockTime(slice.endedAt)}, ${formatDuration(slice.durationSeconds)}`}
-              title={`${session.subjectName ?? session.taskTitle ?? "General study"} · ${formatClockTime(slice.startedAt)}–${formatClockTime(slice.endedAt)} · ${formatDuration(slice.durationSeconds)}`}
-            >
-              {!shortBlock && (
-                <>
-                  <strong>
-                    {formatClockTime(slice.startedAt)}–{formatClockTime(slice.endedAt)}
-                  </strong>
-                  <span>{session.subjectName ?? session.taskTitle ?? "General study"}</span>
-                  {!compact && <small>{formatDuration(slice.durationSeconds)}</small>}
-                </>
-              )}
-            </button>
-          );
+          return blocks.map((block) => {
+            const top = Math.min(99, (hourMinute(new Date(block.startedAt)) / 1440) * 100);
+            const blockSeconds = (Date.parse(block.endedAt) - Date.parse(block.startedAt)) / 1000;
+            const height = studyBlockHeightPercent(block.startedAt, block.endedAt, top);
+            const shortBlock = blockSeconds < 30 * 60;
+            return (
+              <button
+                key={`${session.id}-${block.startedAt}`}
+                className={`study-block${shortBlock ? " is-short" : ""}`}
+                style={{
+                  top: `${top}%`,
+                  height: `${height}%`,
+                  borderColor: color,
+                  borderLeftColor: color,
+                  backgroundColor: `color-mix(in srgb, ${color} 18%, var(--surface-raised))`,
+                }}
+                onClick={() => onSelect(session)}
+                aria-label={`${session.subjectName ?? session.taskTitle ?? "General study"}, ${formatClockTime(block.startedAt)} to ${formatClockTime(block.endedAt)}, ${formatDuration(block.durationSeconds)}`}
+                title={`${session.subjectName ?? session.taskTitle ?? "General study"} · ${formatClockTime(block.startedAt)}–${formatClockTime(block.endedAt)} · ${formatDuration(block.durationSeconds)}`}
+              >
+                {!shortBlock && (
+                  <>
+                    <strong>
+                      {formatClockTime(block.startedAt)}–{formatClockTime(block.endedAt)}
+                    </strong>
+                    <span>{session.subjectName ?? session.taskTitle ?? "General study"}</span>
+                    {!compact && <small>{formatDuration(block.durationSeconds)}</small>}
+                  </>
+                )}
+              </button>
+            );
+          });
         })}
       </div>
     </div>

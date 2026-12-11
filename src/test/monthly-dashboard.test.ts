@@ -58,6 +58,12 @@ describe("monthly calendar dates", () => {
   it("does not reinterpret an invalid date-only value as a timestamp", () => {
     expect(localDateKeyFromStoredDate("2026-02-28")).toBe("2026-02-28");
     expect(localDateKeyFromStoredDate("2026-02-30")).toBeNull();
+    expect(localDateKeyFromStoredDate("2026-02-30T10:00:00Z")).toBeNull();
+    expect(localDateKeyFromStoredDate("2026-12-01T10:00:00+24:00")).toBeNull();
+    const validOffsetTimestamp = "2026-12-01T10:00:00+02:00";
+    expect(localDateKeyFromStoredDate(validOffsetTimestamp)).toBe(
+      formatLocalDate(new Date(validOffsetTimestamp)),
+    );
   });
 });
 
@@ -217,6 +223,10 @@ describe("monthly dashboard numeric editing", () => {
     const point = within(graph).getByRole("button", { name: "Read: 100% on 2026-11-01" });
     fireEvent.keyDown(point, { key: "Enter" });
     expect(screen.getByText("Read · 100%")).toBeTruthy();
+    fireEvent.click(point);
+    fireEvent.mouseLeave(point);
+    expect(screen.getByText("Read · 100%")).toBeTruthy();
+    expect(screen.getByText("2026-11-01")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     expect(screen.getByText("1 of 3 elapsed days")).toBeTruthy();
   });
@@ -267,6 +277,45 @@ describe("monthly dashboard numeric editing", () => {
     fireEvent.keyDown(point, { key: "Enter" });
 
     expect(onSelectDate).toHaveBeenCalledWith("2026-11-03");
+    fireEvent.click(point);
+    fireEvent.mouseLeave(point);
+    expect(screen.getByText("03 · Mood 7.0 · Energy 6.0")).toBeTruthy();
+  });
+
+  it("keeps the daily completion tooltip after a point is clicked", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const onSelectDate = vi.fn();
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 10, 1),
+        today: new Date(2026, 10, 3),
+        habits,
+        entries: [{ habitId: "read", date: "2026-11-01", completed: true, value: null }],
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate,
+        onSave: vi.fn(),
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    const graph = screen.getByRole("group", { name: /Daily habit completion trend/ });
+    const point = within(graph).getByRole("button", { name: /50% complete, 1 of 2 habits/ });
+    fireEvent.click(point);
+    fireEvent.mouseLeave(point);
+
+    expect(onSelectDate).toHaveBeenCalledWith("2026-11-01");
+    expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain("50%");
+    expect(screen.getByText("1 of 2 habits")).toBeTruthy();
   });
 
   it("shows a private descriptive activity and mood comparison when the sample is sufficient", () => {

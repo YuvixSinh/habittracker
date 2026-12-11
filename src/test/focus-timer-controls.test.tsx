@@ -6,7 +6,11 @@ import {
   FOCUS_TIMER_PREFERENCES_KEY,
   normalizeFocusTimerPreferences,
 } from "../domain/focusTimerPreferences";
-import { STUDY_STORAGE_KEY } from "../domain/studySessions";
+import {
+  normalizeStudySessions,
+  STUDY_STORAGE_KEY,
+  studySessionSliceForDate,
+} from "../domain/studySessions";
 
 const stored = new Map<string, string>();
 const onSessionsChange = vi.fn();
@@ -167,5 +171,156 @@ describe("study timer controls and preferences", () => {
     const finishedState = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
     expect(screen.getByRole("textbox", { name: "Study session notes" })).toBeTruthy();
     expect(finishedState.pendingSession.endedAt).toBe(new Date(configuredEndAt).toISOString());
+    expect(finishedState.pendingSession.activeSegments).toEqual([
+      {
+        startedAt: runningState.startedAt,
+        endedAt: new Date(configuredEndAt).toISOString(),
+      },
+    ]);
+  });
+
+  it("reconstructs a legacy running timer's current interval without inventing full-session tracking", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:30:00.000Z"));
+    stored.set(
+      STUDY_STORAGE_KEY,
+      JSON.stringify({
+        style: "stopwatch",
+        mode: "focus",
+        remainingMs: 300_000,
+        endsAt: new Date("2026-12-01T10:20:00.000Z").getTime(),
+        startedAt: "2026-12-01T10:00:00.000Z",
+        sessions: [],
+      }),
+    );
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    const migrated = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
+    expect(migrated.activeSegmentStartedAt).toBe("2026-12-01T10:25:00.000Z");
+    expect(migrated.segmentTrackingAvailable).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+    const pending = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").pendingSession;
+    expect(pending.durationSeconds).toBe(600);
+    expect(pending.startedAt).toBe("2026-12-01T10:00:00.000Z");
+    expect(pending).not.toHaveProperty("activeSegments");
+  });
+
+  it("derives a resumed legacy Pomodoro interval from its deadline and remaining time", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:30:00.000Z"));
+    stored.set(
+      STUDY_STORAGE_KEY,
+      JSON.stringify({
+        style: "pomodoro",
+        mode: "focus",
+        remainingMs: 20 * 60_000,
+        endsAt: new Date("2026-12-01T10:50:00.000Z").getTime(),
+        startedAt: "2026-12-01T10:00:00.000Z",
+        sessions: [],
+      }),
+    );
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    const migrated = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
+    expect(migrated.activeSegmentStartedAt).toBe("2026-12-01T10:30:00.000Z");
+    expect(migrated.segmentTrackingAvailable).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+    const pending = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").pendingSession;
+    expect(pending.durationSeconds).toBe(300);
+    expect(pending).not.toHaveProperty("activeSegments");
+  });
+
+  it("keeps exact segment tracking for an unpaused legacy running timer", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:05:00.000Z"));
+    stored.set(
+      STUDY_STORAGE_KEY,
+      JSON.stringify({
+        style: "stopwatch",
+        mode: "focus",
+        remainingMs: 0,
+        endsAt: new Date("2026-12-01T10:00:00.000Z").getTime(),
+        startedAt: "2026-12-01T10:00:00.000Z",
+        sessions: [],
+      }),
+    );
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    const migrated = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
+    expect(migrated.segmentTrackingAvailable).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+    const pending = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").pendingSession;
+    expect(pending.activeSegments).toEqual([
+      {
+        startedAt: "2026-12-01T10:00:00.000Z",
+        endedAt: "2026-12-01T10:05:00.000Z",
+      },
+    ]);
+  });
+
+  it("treats missing or nonnumeric persisted timer deadlines as stopped", () => {
+    for (const endsAt of [undefined, "not-a-number"]) {
+      stored.clear();
+      stored.set(
+        STUDY_STORAGE_KEY,
+        JSON.stringify({
+          style: "stopwatch",
+          mode: "focus",
+          remainingMs: 0,
+          ...(endsAt === undefined ? {} : { endsAt }),
+          startedAt: "2026-12-01T10:00:00.000Z",
+          sessions: [],
+        }),
+      );
+      const view = render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+      expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+      expect(screen.getByRole("button", { name: /Start stopwatch/ })).toBeTruthy();
+      expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").endsAt).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("keeps pause and resume intervals separate across midnight", () => {
+    vi.useFakeTimers();
+    const localStart = new Date(2026, 11, 1, 23, 59, 50);
+    vi.setSystemTime(localStart);
+    const firstMount = render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Start stopwatch/ }));
+    act(() => vi.advanceTimersByTime(20_000));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").closedSegments).toHaveLength(1);
+    firstMount.unmount();
+    act(() => vi.advanceTimersByTime(30_000));
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /Resume stopwatch/ }));
+    act(() => vi.advanceTimersByTime(40_000));
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+
+    const pending = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").pendingSession;
+    expect(pending.activeSegments).toEqual([
+      {
+        startedAt: localStart.toISOString(),
+        endedAt: new Date(localStart.getTime() + 20_000).toISOString(),
+      },
+      {
+        startedAt: new Date(localStart.getTime() + 50_000).toISOString(),
+        endedAt: new Date(localStart.getTime() + 90_000).toISOString(),
+      },
+    ]);
+    expect(pending.durationSeconds).toBe(60);
+
+    const dayKey = (date: Date) =>
+      `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const nextDay = new Date(
+      localStart.getFullYear(),
+      localStart.getMonth(),
+      localStart.getDate() + 1,
+    );
+    const [normalized] = normalizeStudySessions([pending]);
+    expect(studySessionSliceForDate(normalized, dayKey(localStart))?.durationSeconds).toBe(10);
+    expect(studySessionSliceForDate(normalized, dayKey(nextDay))?.durationSeconds).toBe(50);
   });
 });
