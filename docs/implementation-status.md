@@ -31,6 +31,20 @@ This is a development verification record, not a release sign-off. Test counts a
 
 This record must be repeated or confirmed on the exact v2 commit intended for distribution. The visual, clean-account install, and live Google OAuth checks remain outstanding.
 
+## Latest checkpoint verification
+
+Checkpoint commit `8716c42fd1a630c59c88e4a602158cfefbc8e26d` on `main` (2026-12-11):
+
+- GitHub Actions run [48860254174](https://github.com/YuvixSinh/habittracker/actions/runs/48860254174): passed.
+- `npm run check`: passed; TypeScript passed. Biome reported 121 warnings, mainly stylesheet specificity and reduced-motion `!important` rules.
+- `npm test`: 116 tests passed across 20 files.
+- `npm run build`: passed; Vite transformed 1,624 modules.
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`: passed.
+- `cargo test`: 61 unit and 3 integration tests passed with local mock-server access enabled.
+- `npm run tauri build -- --bundles nsis`: produced the x64 installer `Daymark_0.1.0_x64-setup.exe` (3,465,310 bytes; SHA-256 `CDE18447643B7FFC6EAF5F3550AD7B24A21AB723A3FF776692632BD432F63002`). The installer and executable are unsigned. The package was built but not installed or launched on a clean account.
+
+This checkpoint does not resolve the outstanding release blockers below. The third-party dependency notice is still under review, and no live Google OAuth validation or code-signing setup is complete.
+
 ## Release blockers to resolve
 
 1. Configure a public Google Desktop OAuth client ID if calendar sync will be advertised; complete consent-screen setup and live-test connect, import, event creation, repeated sync, account switching, and disconnect.

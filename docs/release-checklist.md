@@ -8,6 +8,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Publish a privacy notice that matches the shipped data flows and Google scopes.
 - [ ] Publish a support contact and clear installation, backup, and data-removal guidance.
 - [ ] Confirm the repository license and any third-party asset/dependency notices are suitable for the distribution plan.
+- [ ] Confirm and document the creator/rightsholder and redistribution permission for the Daymark icon artwork; retain any required attribution.
 - [ ] Verify every advertised feature is present and working in the release build; label optional or unavailable integrations accurately.
 
 ## Verification
@@ -34,7 +35,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 
 ## Google Calendar, when enabled
 
-- [ ] Configure a public Desktop OAuth client ID and enable the Google Calendar API. Never ship a client secret.
+- [ ] Configure a public Desktop OAuth client ID as the GitHub Actions variable `VITE_GOOGLE_CALENDAR_CLIENT_ID` for the Windows release workflow, and enable the Google Calendar API. Never ship a client secret.
 - [ ] Complete consent-screen setup for the intended audience and publish the privacy notice URL.
 - [ ] Test connect/disconnect, imported timed and all-day events, Daymark-created events, repeated sync without duplicates, edits/removals, token expiry, and account switching with a real test account.
 - [ ] Verify that events are limited to the dedicated Daymark calendar and that tasks, study sessions, weekly target, habits, mood/energy, journal entries, and daily captures remain local.

@@ -2,7 +2,7 @@
 
 Daymark supports manual two-way sync for calendar events only. It imports timed and all-day events from a dedicated Google Calendar named **Daymark**, and sends events created in the Daymark Planner to that calendar. It does not sync tasks, study sessions, habits, mood/energy check-ins, journal entries, daily captures, or the weekly study target, and it does not retrieve event data from the user's other calendars.
 
-Google connection is currently unavailable in builds without a configured public OAuth Desktop client ID. The repository owner has not configured one yet, so live sign-in and remote sync remain untested.
+Google connection is unavailable in builds without a configured public OAuth Desktop client ID. No client ID is checked into this repository. The Windows release workflow accepts the GitHub Actions variable `vars.VITE_GOOGLE_CALENDAR_CLIENT_ID` to provide the public ID at build time. Live sign-in and remote sync remain unverified.
 
 ## Configure Google Cloud
 
@@ -34,4 +34,4 @@ All-day events use their Google start date and exclusive end date. Recurring cal
 
 ## Disconnect or switch accounts
 
-Disconnecting or successfully connecting another account clears the imported Google-event cache and sync token. Daymark-created events remain local and are detached from the old account so they can be sent to the new account. Local tasks and study sessions are not affected. No live account-switch test has been completed because no OAuth client ID is configured.
+Disconnecting or successfully connecting another account clears the imported Google-event cache and sync token. Daymark-created events remain local and are detached from the old account so they can be sent to the new account. Local tasks and study sessions are not affected. No live account-switch test has been completed; live sync remains unverified.
