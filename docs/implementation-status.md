@@ -12,7 +12,7 @@ The product direction is a local-first daily workspace covering habit tracking, 
 
 ## Verification record
 
-Local verification on 2026-12-11 (before the v2 baseline commit):
+Local verification on 2026-12-11 for v2 baseline commit `3b7d22ded5f24c8ea8a5173d7db5dc73fede1adc`:
 
 - `npm run check`: passed; TypeScript passed. Biome reports existing style warnings in the large legacy stylesheet, primarily selector-order and `!important` warnings.
 - `npm test`: 74 tests passed across 11 files.
