@@ -10,7 +10,7 @@ Daymark is a local-first Windows desktop workspace for habits, daily reflection,
 - Daily mood and energy check-ins, activities, notes, averages, and trend charts.
 - Monthly activity and mood comparisons that stay local and only appear with enough data.
 - A journal, plus multiple thoughts, moments, and reminders per day.
-- Date-based task lists and a planner with day, week, and month views.
+- Date-based task lists and a planner with day, week, and month views, including a one-step move of an unfinished daily task to tomorrow.
 - Focus and break timers, subject labels, session notes, local study history, and an optional weekly study-time target.
 - A current-week review combining habits, tasks, mood, energy, and study time with a day-by-day rhythm view.
 - Quick actions for navigating pages and running common actions (`Ctrl+K`).
@@ -52,7 +52,7 @@ Build files are written under `src-tauri/target` and are ignored by Git.
 
 ## Data and privacy
 
-Habit, mood, journal, capture, task, and calendar-event records are stored locally in SQLite; study history is local to the Focus feature. OAuth credentials are stored in the current Windows user's Credential Manager. Google sync is optional and manual, and only transfers events to or from the dedicated Daymark calendar. JSON backups are plaintext; store them securely. Backup format v6 includes Daymark-created calendar events and optional local study data (sessions and subjects), but excludes Google-imported events and Google account/sync state.
+Habit, mood, journal, capture, task, and calendar-event records are stored locally in SQLite. Study history and the optional weekly study target are kept in local webview storage; the target is not included in JSON backups. Mood/activity summaries are calculated from local records. OAuth credentials are stored in the current Windows user's Credential Manager. Google sync is optional and manual, and only transfers events to or from the dedicated Daymark calendar. JSON backups are plaintext; store them securely. Backup format v6 includes Daymark-created calendar events and optional local study data (sessions and subjects), but excludes Google-imported events and Google account/sync state.
 
 Read the [privacy overview](docs/privacy.md) for the data inventory and sync details.
 

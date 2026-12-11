@@ -257,9 +257,7 @@ h2 {
     transform 180ms var(--motion-ease);
 }
 .habit-type-switch button:hover,
-.habit-type-switch button.active,
-.capture-kind-switch button:hover,
-.capture-kind-switch button.active {
+.habit-type-switch button.active {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
   color: var(--ink);
@@ -1845,6 +1843,12 @@ button {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--ink);
 }
+.quick-journal-entry input:focus-visible,
+.capture-compose input:focus-visible {
+  border-color: var(--focus);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
 .rail-bottom {
   font-size: 13px;
 }
@@ -2569,9 +2573,13 @@ footer,
 .mood-hour > span {
   white-space: nowrap;
 }
-.mood-hour:hover,
 .mood-hour:focus-visible {
   background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+@media (hover: hover) {
+  .mood-hour:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
 }
 .mood-hour i {
   width: 8px;
@@ -2618,13 +2626,17 @@ footer,
     background-color 160ms var(--motion-ease),
     color 160ms var(--motion-ease);
 }
-.mood-score-chip:hover,
 .mood-score-chip:focus-visible,
-.mood-activity-chip:hover,
 .mood-activity-chip:focus-visible {
-  transform: translateY(-1px);
   border-color: var(--accent);
   color: var(--ink);
+}
+@media (hover: hover) {
+  .mood-score-chip:hover:not(:disabled),
+  .mood-activity-chip:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--ink);
+  }
 }
 .mood-score-chip.selected,
 .mood-activity-chip.selected {
@@ -2691,6 +2703,7 @@ footer,
 }
 .capture-kind-switch {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin: 8px 0 12px;
 }
@@ -2704,12 +2717,17 @@ footer,
   font-size: 12px;
   transition: all 160ms var(--motion-ease);
 }
-.capture-kind-switch button.active,
-.capture-kind-switch button:hover {
+.capture-kind-switch button.active {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--ink);
-  transform: translateY(-1px);
+}
+@media (hover: hover) {
+  .capture-kind-switch button:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--ink);
+  }
 }
 .capture-compose {
   display: flex;
@@ -2748,6 +2766,7 @@ footer,
 .capture-card p {
   margin: 2px 0 0;
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 .capture-card.completed p {
   color: var(--ink-muted);
@@ -2779,7 +2798,7 @@ footer,
     grid-template-columns: 38px minmax(0, 1fr) 38px;
   }
   .mood-score-grid {
-    grid-template-columns: repeat(5, minmax(44px, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 6px;
   }
   .mood-score-chip {
@@ -3102,7 +3121,7 @@ footer,
     flex-wrap: wrap;
   }
   .mood-hours {
-    grid-template-columns: repeat(6, minmax(34px, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 @media (max-width: 680px) {
@@ -5702,6 +5721,14 @@ button:not(:disabled):active {
   .monthly-mood-day.is-active rect {
     transform: none;
     filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mood-hour:active,
+  .mood-score-chip,
+  .mood-activity-chip {
+    transform: none;
   }
 }
 

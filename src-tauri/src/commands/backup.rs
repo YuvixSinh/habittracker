@@ -6,7 +6,7 @@ use std::{
 };
 
 use chrono::{DateTime, Local, NaiveDate, SecondsFormat, TimeZone, Utc};
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use tauri::State;
 use uuid::Uuid;
@@ -840,12 +840,12 @@ mod tests {
 
     use crate::{
         commands::google_auth::GOOGLE_CALENDAR_OPERATION_LOCK,
-        database::{migrations::apply_migrations, Database},
+        database::{Database, migrations::apply_migrations},
     };
 
     use super::{
-        create_backup, parse_backup, read_backup_data, replace_backup_data, replace_data, summary,
-        BackupData, BackupEnvelope,
+        BackupData, BackupEnvelope, create_backup, parse_backup, read_backup_data,
+        replace_backup_data, replace_data, summary,
     };
 
     const STAMP: &str = "2026-11-18T10:00:00Z";
@@ -998,11 +998,13 @@ mod tests {
         let oversized = serde_json::json!({"value": "x".repeat(super::MAX_STUDY_DATA_BYTES)});
         assert!(super::validate_study_data(Some(&oversized)).is_err());
         assert!(super::validate_study_data(Some(&serde_json::json!({"sessions": []}))).is_ok());
-        assert!(super::validate_study_data(Some(&serde_json::json!({
-            "subjects": [],
-            "sync_token": "never export"
-        })))
-        .is_err());
+        assert!(
+            super::validate_study_data(Some(&serde_json::json!({
+                "subjects": [],
+                "sync_token": "never export"
+            })))
+            .is_err()
+        );
     }
 
     #[test]

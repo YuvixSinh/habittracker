@@ -140,11 +140,11 @@ pub fn todo_item_delete(id: String, database: State<'_, Database>) -> Result<(),
 mod tests {
     use super::{update_todo_in_database, validate_date};
     use crate::{
-        database::{migrations::apply_migrations, Database},
+        database::{Database, migrations::apply_migrations},
         error::AppError,
         models::UpdateTodoInput,
     };
-    use rusqlite::{params, Connection};
+    use rusqlite::{Connection, params};
     use std::sync::Mutex;
 
     #[test]

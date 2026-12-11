@@ -1,11 +1,11 @@
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use uuid::Uuid;
 
 use crate::{
-    commands::google_auth::{google_access_token, GOOGLE_CALENDAR_OPERATION_LOCK},
+    commands::google_auth::{GOOGLE_CALENDAR_OPERATION_LOCK, google_access_token},
     database::Database,
 };
 
@@ -1038,12 +1038,148 @@ mod tests {
     fn create_reports_the_persisted_event_sync_state() {
         assert!(create_sync_error(true, 1).is_none());
         assert!(create_sync_error(true, 0).is_none());
-        assert!(create_sync_error(false, 0)
+        assert!(
+            create_sync_error(false, 0)
+                .unwrap()
+                .contains("Google has not confirmed")
+        );
+        assert!(
+            create_sync_error(false, 1)
+                .unwrap()
+                .contains("sync is still pending")
+        );
+    }
+
+    #[test]
+    fn offline_google_push_keeps_local_event_pending_for_retry() {
+        let (base, server) = mock_http_server(vec![(503, r#"{"error":{"message":"Offline"}}"#)]);
+        let api = CalendarApi::with_base("token".into(), base).unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES ('offline-event','Pending meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+
+        let error = tauri::async_runtime::block_on(push_local_events(
+            &api,
+            &database,
+            "daymark@group.calendar.google.com",
+        ))
+        .unwrap_err();
+        let requests = server.join().unwrap();
+        let connection = database.0.lock().unwrap();
+        let state: (Option<String>, Option<String>, i64) = connection
+            .query_row(
+                "SELECT google_event_id,last_synced_at,is_deleted FROM calendar_events WHERE id='offline-event'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+
+        assert!(error.contains("Could not sync a Daymark event"));
+        assert_eq!(requests.len(), 1);
+        assert_eq!(state, (None, None, 0));
+    }
+
+    #[test]
+    fn remote_event_edits_update_existing_row_and_cancellations_soft_delete_it() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        let database = Database(Mutex::new(connection));
+        let original = GoogleEvent {
+            id: "remote-calendar-event".into(),
+            summary: Some("Original meeting".into()),
+            description: Some("Initial details".into()),
+            location: None,
+            status: Some("confirmed".into()),
+            updated: Some("2026-12-01T08:00:00Z".into()),
+            start: Some(GoogleEventDate {
+                date_time: Some("2026-12-01T09:00:00+00:00".into()),
+                date: None,
+            }),
+            end: Some(GoogleEventDate {
+                date_time: Some("2026-12-01T10:00:00+00:00".into()),
+                date: None,
+            }),
+        };
+        upsert_google_event(
+            &database,
+            &original,
+            convert_google_event(&original).unwrap().unwrap(),
+        )
+        .unwrap();
+        let first_local_id: String = database
+            .0
+            .lock()
             .unwrap()
-            .contains("Google has not confirmed"));
-        assert!(create_sync_error(false, 1)
-            .unwrap()
-            .contains("sync is still pending"));
+            .query_row(
+                "SELECT id FROM calendar_events WHERE google_event_id=?1",
+                [&original.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(
+            mark_deleted_by_google_id(&database, &original.id).unwrap(),
+            1
+        );
+        assert_eq!(
+            mark_deleted_by_google_id(&database, &original.id).unwrap(),
+            0
+        );
+
+        let edited = GoogleEvent {
+            summary: Some("Edited meeting".into()),
+            description: Some("Updated details".into()),
+            updated: Some("2026-12-01T11:00:00Z".into()),
+            start: Some(GoogleEventDate {
+                date_time: Some("2026-12-01T11:30:00+00:00".into()),
+                date: None,
+            }),
+            end: Some(GoogleEventDate {
+                date_time: Some("2026-12-01T12:30:00+00:00".into()),
+                date: None,
+            }),
+            ..original.clone()
+        };
+        upsert_google_event(
+            &database,
+            &edited,
+            convert_google_event(&edited).unwrap().unwrap(),
+        )
+        .unwrap();
+
+        let connection = database.0.lock().unwrap();
+        let (count, local_id, title, details, start_ms, is_deleted): (
+            i64,
+            String,
+            String,
+            Option<String>,
+            i64,
+            i64,
+        ) = connection
+            .query_row(
+                "SELECT COUNT(*),id,title,details,start_ms,is_deleted FROM calendar_events WHERE google_event_id=?1",
+                [&original.id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            )
+            .unwrap();
+
+        assert_eq!(count, 1);
+        assert_eq!(local_id, first_local_id);
+        assert_eq!(title, "Edited meeting");
+        assert_eq!(details.as_deref(), Some("Updated details"));
+        assert_eq!(
+            start_ms,
+            DateTime::parse_from_rfc3339("2026-12-01T11:30:00+00:00")
+                .unwrap()
+                .timestamp_millis()
+        );
+        assert_eq!(is_deleted, 0);
     }
 
     #[test]
@@ -1174,8 +1310,11 @@ mod tests {
         .unwrap();
         let requests = server.join().unwrap();
         assert_eq!(count, 1);
-        assert!(requests[0]
-            .starts_with("POST /calendar/v3/calendars/daymark@group.calendar.google.com/events"));
+        assert!(
+            requests[0].starts_with(
+                "POST /calendar/v3/calendars/daymark@group.calendar.google.com/events"
+            )
+        );
         assert!(requests[0].contains(id));
         assert!(requests[0].contains("\"dateTime\":\"2026-12-01T09:00:00+00:00\""));
         assert!(requests[0].contains("\"dateTime\":\"2026-12-01T10:00:00+00:00\""));

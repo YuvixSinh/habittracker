@@ -1,4 +1,4 @@
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{async_runtime, State};
+use tauri::{State, async_runtime};
 use url::Url;
 use uuid::Uuid;
 
@@ -533,7 +533,7 @@ fn open_system_browser(_url: &str) -> Result<(), String> {
 fn read_tokens() -> Result<Option<OAuthTokens>, String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::Security::Credentials::{
-        CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
+        CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
     };
     let target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
@@ -583,8 +583,8 @@ fn read_tokens() -> Result<Option<OAuthTokens>, String> {
 fn write_tokens(tokens: &OAuthTokens) -> Result<(), String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::Security::Credentials::{
-        CredWriteW, CREDENTIALW, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE,
-        CRED_TYPE_GENERIC,
+        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW,
+        CredWriteW,
     };
     let mut target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
@@ -627,7 +627,7 @@ fn write_tokens(_tokens: &OAuthTokens) -> Result<(), String> {
 #[cfg(windows)]
 fn delete_tokens() -> Result<(), String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
-    use windows_sys::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
+    use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
     let target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
         .chain(Some(0))
@@ -661,11 +661,13 @@ mod tests {
         assert!((43..=128).contains(&verifier.len()));
         assert_eq!(challenge.len(), 43);
         assert!(!challenge.contains('='));
-        assert!(challenge
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric()
-                || character == '-'
-                || character == '_'));
+        assert!(
+            challenge
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric()
+                    || character == '-'
+                    || character == '_')
+        );
     }
 
     #[test]
