@@ -158,6 +158,39 @@ const ENERGY_SCORE_OPTIONS = [
   [10, "✨", "Full"],
 ] as const;
 const MOOD_ACTIVITIES = ["Focused work", "Moving", "Social", "Resting", "Outside", "Meal", "Other"];
+function handleRadioGroupArrowKey<T extends string | number>(
+  event: React.KeyboardEvent<HTMLButtonElement>,
+  values: readonly T[],
+  currentValue: T,
+  onSelect: (value: T) => void,
+) {
+  const currentIndex = values.indexOf(currentValue);
+  let nextIndex: number;
+  switch (event.key) {
+    case "ArrowRight":
+    case "ArrowDown":
+      nextIndex = (currentIndex + 1) % values.length;
+      break;
+    case "ArrowLeft":
+    case "ArrowUp":
+      nextIndex = (currentIndex - 1 + values.length) % values.length;
+      break;
+    case "Home":
+      nextIndex = 0;
+      break;
+    case "End":
+      nextIndex = values.length - 1;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  onSelect(values[nextIndex]);
+  const radio = event.currentTarget
+    .closest('[role="radiogroup"]')
+    ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex];
+  radio?.focus();
+}
 const HOURS = [
   "00",
   "01",
@@ -238,10 +271,22 @@ export default function App() {
     ((content: string, targetDate: string, revision?: number) => Promise<boolean>) | null
   >(null);
   const [editing, setEditing] = useState<Habit | null>(null);
+  const habitDialogRef = useRef<HTMLFormElement>(null);
+  const previousHabitFocusRef = useRef<HTMLElement | null>(null);
+  const closeHabitFormRef = useRef<() => void>(() => {});
   const [deleteConfirmation, setDeleteConfirmation] = useState<Habit | null>(null);
   const [deletingHabit, setDeletingHabit] = useState(false);
+  const mainContentRef = useRef<HTMLElement>(null);
+  const deleteDialogRef = useRef<HTMLElement>(null);
+  const deleteCancelButtonRef = useRef<HTMLButtonElement>(null);
+  const previousDeleteFocusRef = useRef<HTMLElement | null>(null);
+  const moodDialogRef = useRef<HTMLFormElement>(null);
+  const previousMoodFocusRef = useRef<HTMLElement | null>(null);
+  const closeMoodFormRef = useRef<() => void>(() => {});
   const [formOpen, setFormOpen] = useState(false);
   const [closingModal, setClosingModal] = useState<"habit" | "mood" | null>(null);
+  const closingModalRef = useRef(closingModal);
+  closingModalRef.current = closingModal;
   const [form, setForm] = useState<HabitInput>(emptyInput);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -285,11 +330,12 @@ export default function App() {
       )
         return;
       event.preventDefault();
+      if (formOpen || moodHour !== null || deleteConfirmation !== null) return;
       setCommandPaletteOpen((open) => !open);
     }
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
-  }, [welcome.stage]);
+  }, [welcome.stage, formOpen, moodHour, deleteConfirmation]);
   const reloadMonth = useCallback(async () => {
     const firstDate = `${String(monthYear).padStart(4, "0")}-${String(monthIndex + 1).padStart(2, "0")}-01`;
     const monthDates = getMonthDates(monthYear, monthIndex);
@@ -533,6 +579,146 @@ export default function App() {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [deleteConfirmation, deletingHabit]);
+  useEffect(() => {
+    if (!formOpen) return;
+    const dialog = habitDialogRef.current;
+    if (!dialog) return;
+    previousHabitFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    (dialog.querySelector<HTMLElement>("input") ?? dialog).focus();
+    const handleDialogKeys = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (deleteDialogRef.current) return;
+        event.preventDefault();
+        closeHabitFormRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]',
+        ),
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (
+        event.shiftKey &&
+        (document.activeElement === first || !dialog.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (document.activeElement === last || !dialog.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleDialogKeys);
+    return () => {
+      document.removeEventListener("keydown", handleDialogKeys);
+      if (previousHabitFocusRef.current?.isConnected) previousHabitFocusRef.current.focus();
+      else mainContentRef.current?.focus();
+      previousHabitFocusRef.current = null;
+    };
+  }, [formOpen]);
+  useEffect(() => {
+    if (!deleteConfirmation) return;
+    previousDeleteFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    deleteCancelButtonRef.current?.focus();
+    const containFocus = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const dialog = deleteDialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("button:not([disabled])"),
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (
+        event.shiftKey &&
+        (document.activeElement === first || !dialog.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (document.activeElement === last || !dialog.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", containFocus);
+    return () => {
+      document.removeEventListener("keydown", containFocus);
+      if (previousDeleteFocusRef.current?.isConnected) previousDeleteFocusRef.current.focus();
+      else mainContentRef.current?.focus();
+      previousDeleteFocusRef.current = null;
+    };
+  }, [deleteConfirmation]);
+  useEffect(() => {
+    if (moodHour === null) return;
+    const dialog = moodDialogRef.current;
+    if (!dialog) return;
+    previousMoodFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const selectedMood = dialog.querySelector<HTMLElement>(
+      '[role="radiogroup"][aria-label="Mood score"] [role="radio"][aria-checked="true"]',
+    );
+    (selectedMood ?? dialog.querySelector<HTMLElement>("textarea"))?.focus();
+    const handleDialogKeys = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMoodFormRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]',
+        ),
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (
+        event.shiftKey &&
+        (document.activeElement === first || !dialog.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (document.activeElement === last || !dialog.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleDialogKeys);
+    return () => {
+      document.removeEventListener("keydown", handleDialogKeys);
+      if (previousMoodFocusRef.current?.isConnected) previousMoodFocusRef.current.focus();
+      previousMoodFocusRef.current = null;
+    };
+  }, [moodHour]);
   useEffect(
     () => () => {
       if (modalCloseTimer.current !== null) window.clearTimeout(modalCloseTimer.current);
@@ -706,7 +892,7 @@ export default function App() {
     setNameDraft(welcome.name);
     setWelcome({ name: welcome.name, stage: "name" });
   }
-  function afterModalExit(action: () => void) {
+  const afterModalExit = useCallback((action: () => void) => {
     const finish = () => {
       modalCloseTimer.current = null;
       action();
@@ -716,9 +902,9 @@ export default function App() {
       return;
     }
     modalCloseTimer.current = window.setTimeout(finish, 160);
-  }
-  function closeHabitForm() {
-    if (closingModal === "habit") return;
+  }, []);
+  const closeHabitForm = useCallback(() => {
+    if (closingModalRef.current === "habit") return;
     setClosingModal("habit");
     afterModalExit(() => {
       setFormOpen(false);
@@ -726,16 +912,18 @@ export default function App() {
       setForm(emptyInput);
       setClosingModal(null);
     });
-  }
-  function closeMoodForm() {
-    if (closingModal === "mood") return;
+  }, [afterModalExit]);
+  const closeMoodForm = useCallback(() => {
+    if (closingModalRef.current === "mood") return;
     setClosingModal("mood");
     afterModalExit(() => {
       setMoodHour(null);
       setMoodDraft(null);
       setClosingModal(null);
     });
-  }
+  }, [afterModalExit]);
+  closeHabitFormRef.current = closeHabitForm;
+  closeMoodFormRef.current = closeMoodForm;
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     try {
@@ -1048,7 +1236,7 @@ export default function App() {
           <span>Private on this device</span>
         </div>
       </aside>
-      <main className="main-content" data-page={page} key={page}>
+      <main ref={mainContentRef} className="main-content" data-page={page} key={page} tabIndex={-1}>
         {page === "dashboard" && (
           <div className="dashboard-greeting">
             <p>
@@ -1693,9 +1881,17 @@ export default function App() {
               className={`modal-backdrop ${closingModal === "habit" ? "is-closing" : ""}`}
               role="presentation"
             >
-              <form className="habit-form panel" onSubmit={(event) => void submit(event)}>
+              <form
+                ref={habitDialogRef}
+                className="habit-form panel"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="habit-form-title"
+                tabIndex={-1}
+                onSubmit={(event) => void submit(event)}
+              >
                 <div className="habit-form-header">
-                  <h2>{editing ? "Edit habit" : "Add a habit"}</h2>
+                  <h2 id="habit-form-title">{editing ? "Edit habit" : "Add a habit"}</h2>
                   {editing && (
                     <button
                       className="delete-habit-button"
@@ -1821,11 +2017,13 @@ export default function App() {
           createPortal(
             <div className="modal-backdrop delete-confirm-backdrop" role="presentation">
               <section
+                ref={deleteDialogRef}
                 className="delete-confirm-dialog panel"
                 role="alertdialog"
                 aria-modal="true"
                 aria-labelledby="delete-confirm-title"
                 aria-describedby="delete-confirm-description"
+                tabIndex={-1}
               >
                 <div className="delete-confirm-icon" aria-hidden="true">
                   <Trash2 size={18} />
@@ -1837,6 +2035,7 @@ export default function App() {
                 </p>
                 <div className="delete-confirm-actions">
                   <button
+                    ref={deleteCancelButtonRef}
                     type="button"
                     className="secondary-button"
                     disabled={deletingHabit}
@@ -1864,8 +2063,16 @@ export default function App() {
               className={`modal-backdrop ${closingModal === "mood" ? "is-closing" : ""}`}
               role="presentation"
             >
-              <form className="mood-form panel" onSubmit={(event) => void saveMood(event)}>
-                <h2>{String(moodHour).padStart(2, "0")}:00 check-in</h2>
+              <form
+                ref={moodDialogRef}
+                className="mood-form panel"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="mood-checkin-title"
+                tabIndex={-1}
+                onSubmit={(event) => void saveMood(event)}
+              >
+                <h2 id="mood-checkin-title">{String(moodHour).padStart(2, "0")}:00 check-in</h2>
                 <p className="mood-form-helper">Choose how you felt at this specific time.</p>
                 {(["mood", "energy"] as const).map((key) => (
                   <fieldset key={key}>
@@ -1885,7 +2092,21 @@ export default function App() {
                             className={`mood-score-chip ${moodDraft[key] === score ? "selected" : ""}`}
                             role="radio"
                             aria-checked={moodDraft[key] === score}
+                            tabIndex={moodDraft[key] === score ? 0 : -1}
                             onClick={() => setMoodDraft({ ...moodDraft, [key]: score })}
+                            onKeyDown={(event) =>
+                              handleRadioGroupArrowKey(
+                                event,
+                                (key === "mood" ? MOOD_SCORE_OPTIONS : ENERGY_SCORE_OPTIONS).map(
+                                  ([option]) => option,
+                                ),
+                                score,
+                                (next) =>
+                                  setMoodDraft((current) =>
+                                    current ? { ...current, [key]: next } : current,
+                                  ),
+                              )
+                            }
                           >
                             <span aria-hidden="true">{emoji}</span>
                             <strong>{score}</strong>
@@ -1899,18 +2120,35 @@ export default function App() {
                 <fieldset className="mood-activity-fieldset">
                   <legend>What were you doing?</legend>
                   <div className="mood-activity-chips" role="radiogroup" aria-label="Activity">
-                    {MOOD_ACTIVITIES.map((activity) => (
+                    {MOOD_ACTIVITIES.map((activity, index) => (
                       <button
                         type="button"
                         key={activity}
                         className={`mood-activity-chip ${moodDraft.activity === activity ? "selected" : ""}`}
                         role="radio"
                         aria-checked={moodDraft.activity === activity}
+                        tabIndex={
+                          moodDraft.activity === activity ||
+                          (moodDraft.activity === null && index === 0)
+                            ? 0
+                            : -1
+                        }
                         onClick={() =>
                           setMoodDraft({
                             ...moodDraft,
                             activity: moodDraft.activity === activity ? null : activity,
                           })
+                        }
+                        onKeyDown={(event) =>
+                          handleRadioGroupArrowKey(
+                            event,
+                            MOOD_ACTIVITIES,
+                            moodDraft.activity ?? MOOD_ACTIVITIES[0],
+                            (next) =>
+                              setMoodDraft((current) =>
+                                current ? { ...current, activity: next } : current,
+                              ),
+                          )
                         }
                       >
                         {activity}

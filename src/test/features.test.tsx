@@ -32,7 +32,7 @@ function makeHabit(input: Record<string, unknown>, id = "habit-1") {
     color: String(input.color ?? "#89A9CC"),
     startsOn: String(input.startsOn ?? today),
     endsOn: (input.endsOn as string | null) ?? null,
-    archivedAt: null,
+    archivedAt: null as string | null,
     createdAt: "2026-11-18T10:00:00Z",
     updatedAt: "2026-11-18T10:00:00Z",
   };
@@ -57,6 +57,11 @@ function installMockBridge() {
       case "habit_create": {
         const habit = makeHabit(args?.input ?? {}, `habit-${state.habits.length + 1}`);
         state.habits.push(habit);
+        return habit;
+      }
+      case "habit_update": {
+        const habit = state.habits.find((item) => item.id === args?.input?.id);
+        if (habit) Object.assign(habit, args?.input);
         return habit;
       }
       case "habit_restore": {
@@ -169,6 +174,8 @@ function installMockBridge() {
   return state;
 }
 
+let mockState: ReturnType<typeof installMockBridge>;
+
 async function renderReadyApp() {
   vi.useFakeTimers();
   render(<App />);
@@ -182,7 +189,7 @@ async function renderReadyApp() {
 
 beforeEach(() => {
   window.localStorage.clear();
-  installMockBridge();
+  mockState = installMockBridge();
 });
 
 afterEach(() => {
@@ -192,6 +199,62 @@ afterEach(() => {
 });
 
 describe("new rendered Daymark flows", () => {
+  it("creates and edits a habit, then restores an archived habit", async () => {
+    const archivedHabit = {
+      ...makeHabit({ name: "Archived walk" }, "habit-archived"),
+      archivedAt: localDateOffset(-1),
+    };
+    mockState.habits.push(archivedHabit);
+
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("tab", { name: "Habits" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add habit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Habit name" }), {
+      target: { value: "Read daily" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "# Count toward a target" }));
+    fireEvent.change(screen.getByLabelText("Target"), { target: { value: "12" } });
+    fireEvent.change(screen.getByLabelText("Unit (optional)"), {
+      target: { value: "pages" },
+    });
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "7" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save habit" }));
+    await act(async () => {});
+    expect(mockState.habits).toHaveLength(2);
+    expect(mockState.habits[1]).toMatchObject({ name: "Read daily", target: 12, unit: "pages" });
+    expect(mockState.habits[1].endsOn).toBeTruthy();
+    act(() => vi.advanceTimersByTime(160));
+
+    const navigation = screen.getByRole("navigation");
+    fireEvent.click(within(navigation).getByRole("button", { name: "Habits" }));
+    const createdRow = screen.getByText("Read daily").closest(".habit-row") as HTMLElement | null;
+    expect(createdRow).toBeTruthy();
+    fireEvent.click(within(createdRow!).getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Habit name" }), {
+      target: { value: "Read twenty pages" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save habit" }));
+    await act(async () => {});
+    expect(mockState.habits.find((habit) => habit.id === "habit-2")?.name).toBe(
+      "Read twenty pages",
+    );
+    act(() => vi.advanceTimersByTime(160));
+
+    fireEvent.click(screen.getByText("Archived habits (1)"));
+    const archivedRow = screen
+      .getByText("Archived walk")
+      .closest(".habit-row") as HTMLElement | null;
+    fireEvent.click(within(archivedRow!).getByRole("button", { name: "Restore" }));
+    await act(async () => {});
+    expect(mockState.habits.find((habit) => habit.id === archivedHabit.id)?.archivedAt).toBeNull();
+    expect(screen.queryByText("Archived habits (1)")).toBeNull();
+    expect(
+      screen.getByText("Archived walk").closest(".habit-row")?.classList.contains("archived"),
+    ).toBe(false);
+  });
+
   it("switches the habit type control and expands numeric fields", async () => {
     await renderReadyApp();
     fireEvent.click(screen.getByRole("tab", { name: "Habits" }));

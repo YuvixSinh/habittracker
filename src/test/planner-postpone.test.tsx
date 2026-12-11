@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -121,6 +121,47 @@ describe("Planner task postponing", () => {
   );
 });
 
+describe("Planner period navigation", () => {
+  it("moves the selected date by day, week, and month according to the active view", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 31, 12));
+    const { container } = render(<PlannerPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    expect(
+      container.querySelector('.planner-week-day[aria-pressed="true"] strong')?.textContent,
+    ).toBe("7");
+
+    fireEvent.click(screen.getByRole("button", { name: "Day" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+    const nextDay = formatLocalDate(new Date(2027, 0, 8, 12));
+    expect(
+      screen.getByRole("heading", {
+        name: new Date(`${nextDay}T12:00:00`).toLocaleDateString(undefined, {
+          weekday: "long",
+          month: "long",
+          day: "numeric",
+        }),
+      }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Month" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    expect(
+      screen.getByText(
+        new Date(2027, 1, 1).toLocaleDateString(undefined, {
+          month: "long",
+          year: "numeric",
+        }),
+      ),
+    ).toBeTruthy();
+    expect(
+      container.querySelector('.planner-calendar.month-view .planner-day[aria-pressed="true"] span')
+        ?.textContent,
+    ).toBe("8");
+  });
+});
+
 describe("Planner active study blocks", () => {
   it("renders separate 10-minute blocks for separated active intervals and opens the shared session", () => {
     const date = localToday();
@@ -155,6 +196,7 @@ describe("Planner active study blocks", () => {
     const timeline = screen.getByRole("region", {
       name: `24-hour study timeline for ${date}`,
     });
+    expect(timeline.tabIndex).toBe(0);
     const blocks = timeline.querySelectorAll<HTMLButtonElement>(".study-block");
 
     expect(blocks).toHaveLength(2);
@@ -166,9 +208,323 @@ describe("Planner active study blocks", () => {
       expect(Number.parseFloat(block.style.height)).toBeCloseTo(0.6944, 3);
     }
 
+    blocks[1].focus();
     fireEvent.click(blocks[1]);
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByText("Reviewed the lecture notes")).toBeTruthy();
+    const dialog = screen.getByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Close session details" });
+    const done = within(dialog).getByRole("button", { name: "Done" });
+    expect(document.activeElement).toBe(close);
+    expect(within(dialog).getByText("Reviewed the lecture notes")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(done);
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(blocks[1]);
+  });
+
+  it("provides touch-sized controls for each separate active interval", () => {
+    const date = localToday();
+    const firstStart = new Date(`${date}T10:00:00`);
+    const firstEnd = new Date(`${date}T10:10:00`);
+    const secondStart = new Date(`${date}T10:50:00`);
+    const secondEnd = new Date(`${date}T11:00:00`);
+    localStorage.setItem(
+      STUDY_STORAGE_KEY,
+      JSON.stringify({
+        sessions: [
+          {
+            id: "paused-study-touch",
+            startedAt: firstStart.toISOString(),
+            endedAt: secondEnd.toISOString(),
+            durationSeconds: 1200,
+            taskId: null,
+            taskTitle: null,
+            notes: "Session notes",
+            activeSegments: [
+              { startedAt: firstStart.toISOString(), endedAt: firstEnd.toISOString() },
+              { startedAt: secondStart.toISOString(), endedAt: secondEnd.toISOString() },
+            ],
+          },
+        ],
+      }),
+    );
+
+    render(<PlannerPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Day" }));
+    const accessibleBlocks = screen.getByRole("group", { name: `Study blocks on ${date}` });
+    const firstBlock = screen.getByRole("button", {
+      name: /General study, 10:00–10:10, 10:00\. Open session notes/,
+    });
+    const secondBlock = screen.getByRole("button", {
+      name: /General study, 10:50–11:00, 10:00\. Open session notes/,
+    });
+    expect(accessibleBlocks.contains(firstBlock)).toBe(true);
+    expect(accessibleBlocks.contains(secondBlock)).toBe(true);
+    fireEvent.click(secondBlock);
+    expect(
+      within(screen.getByRole("dialog")).getByText("Session notes", { selector: "p" }),
+    ).toBeTruthy();
+  });
+});
+
+describe("Planner asynchronous loading", () => {
+  it("shows loading and retry states instead of a false empty list on task fetch failure", async () => {
+    let rejectFirstList = true;
+    invokeMock.mockImplementation(async (command: string, _args?: { date?: string }) => {
+      if (command === "todo_items_list") {
+        if (rejectFirstList) {
+          rejectFirstList = false;
+          throw new Error("The task list is unavailable.");
+        }
+        return [];
+      }
+      if (command === "calendar_events_list") return [];
+      return undefined;
+    });
+
+    render(<PlannerPage />);
+    expect(screen.getByText("Loading tasks…", { selector: "p" })).toBeTruthy();
+    const taskSelect = screen.getByRole("combobox", { name: /Task/ }) as HTMLSelectElement;
+    expect(taskSelect.disabled).toBe(true);
+    expect(taskSelect.selectedOptions[0].textContent).toBe("Loading tasks…");
+    expect(await screen.findByText("Tasks could not be loaded.")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("task list is unavailable");
+    expect(screen.queryByText("No tasks for this day yet.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No tasks for this day yet.")).toBeTruthy();
+  });
+
+  it("keeps the latest month tasks when an older month request finishes later", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 15, 12));
+    const requests: Record<string, Array<(value: TodoItem[]) => void>> = {
+      december: [],
+      january: [],
+    };
+    invokeMock.mockImplementation((command: string, args?: { date?: string }) => {
+      if (command === "todo_items_list") {
+        const month = args?.date?.startsWith("2026-12") ? "december" : "january";
+        return new Promise<TodoItem[]>((resolve) => requests[month].push(resolve));
+      }
+      if (command === "calendar_events_list") return Promise.resolve([]);
+      return Promise.resolve(undefined);
+    });
+
+    render(<PlannerPage />);
+    expect(screen.getByText("Loading tasks…", { selector: "p" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Month" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    await waitFor(() => expect(requests.january).toHaveLength(31));
+
+    await act(async () => {
+      requests.january.forEach((resolve, index) => {
+        const date = new Date(2027, 0, index + 1);
+        const dateKey = formatLocalDate(date);
+        resolve(
+          dateKey === "2027-01-15"
+            ? [
+                {
+                  id: "january-task",
+                  date: dateKey,
+                  title: "January plan",
+                  details: null,
+                  completed: false,
+                  createdAt: `${dateKey}T09:00:00.000Z`,
+                  updatedAt: `${dateKey}T09:00:00.000Z`,
+                },
+              ]
+            : [],
+        );
+      });
+    });
+    expect(
+      await screen.findByRole("button", { name: "View or edit details for January plan" }),
+    ).toBeTruthy();
+
+    await act(async () => {
+      requests.december.forEach((resolve, index) => {
+        const date = formatLocalDate(new Date(2026, 11, index + 1));
+        resolve(
+          date === "2026-12-15"
+            ? [
+                {
+                  id: "stale-december-task",
+                  date,
+                  title: "Stale December task",
+                  details: null,
+                  completed: false,
+                  createdAt: `${date}T09:00:00.000Z`,
+                  updatedAt: `${date}T09:00:00.000Z`,
+                },
+              ]
+            : [],
+        );
+      });
+    });
+    expect(
+      screen.getByRole("button", { name: "View or edit details for January plan" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "View or edit details for Stale December task" }),
+    ).toBeNull();
+  });
+
+  it("preserves tasks across the visible month when a postpone refresh overlaps a month load", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 15, 12));
+    const selectedDate = "2026-12-15";
+    tasks[0].date = selectedDate;
+    render(<PlannerPage />);
+    expect(
+      await screen.findByRole("button", { name: "Move Finish notes to tomorrow" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Month" }));
+
+    const otherDate = "2026-12-20";
+    tasks.push({
+      id: "task-other-date",
+      date: otherDate,
+      title: "Plan the week",
+      details: null,
+      completed: false,
+      createdAt: `${otherDate}T09:00:00.000Z`,
+      updatedAt: `${otherDate}T09:00:00.000Z`,
+    });
+    const requests: Array<{ date: string; resolve: (value: TodoItem[]) => void }> = [];
+    const staleSnapshot = tasks.filter((task) => task.id !== "task-other-date");
+    invokeMock.mockImplementation(
+      (command: string, args?: { date?: string; input?: Partial<TodoItem> }) => {
+        if (command === "todo_items_list") {
+          return new Promise<TodoItem[]>((resolve) => {
+            requests.push({ date: args?.date ?? "", resolve });
+          });
+        }
+        if (command === "todo_item_update") {
+          const task = tasks.find((item) => item.id === args?.input?.id);
+          if (!task) return Promise.resolve(undefined);
+          Object.assign(task, args?.input);
+          return Promise.resolve(task);
+        }
+        if (command === "todo_item_create") {
+          const date = String(args?.input?.date ?? selectedDate);
+          const task: TodoItem = {
+            id: "task-created-during-reload",
+            date,
+            title: String(args?.input?.title ?? "New task"),
+            details: null,
+            completed: false,
+            createdAt: `${date}T09:00:00.000Z`,
+            updatedAt: `${date}T09:00:00.000Z`,
+          };
+          tasks.push(task);
+          return Promise.resolve(task);
+        }
+        if (command === "calendar_events_list") return Promise.resolve([]);
+        return Promise.resolve(undefined);
+      },
+    );
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Add a task" }), {
+      target: { value: "New task" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(requests).toHaveLength(31));
+    fireEvent.click(screen.getByRole("button", { name: "Move Finish notes to tomorrow" }));
+    await waitFor(() => expect(requests).toHaveLength(62));
+
+    await act(async () => {
+      for (const request of requests.slice(31)) {
+        request.resolve(tasks.filter((task) => task.date === request.date));
+      }
+      for (const request of requests.slice(0, 31)) {
+        request.resolve(staleSnapshot.filter((task) => task.date === request.date));
+      }
+    });
+
+    const otherDayLabel = new Date(`${otherDate}T12:00:00`).toLocaleDateString(undefined, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+    });
+    expect(
+      screen.getByRole("button", { name: new RegExp(`${otherDayLabel}, 1 open tasks`) }),
+    ).toBeTruthy();
+  });
+
+  it("keeps the newly navigated month and selection when a postpone update is still pending", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 15, 12));
+    const januaryDate = "2027-01-20";
+    tasks[0].date = "2026-12-15";
+    tasks.push({
+      id: "january-task",
+      date: januaryDate,
+      title: "Plan next month",
+      details: null,
+      completed: false,
+      createdAt: `${januaryDate}T09:00:00.000Z`,
+      updatedAt: `${januaryDate}T09:00:00.000Z`,
+    });
+    const { container } = render(<PlannerPage />);
+    expect(
+      await screen.findByRole("button", { name: "Move Finish notes to tomorrow" }),
+    ).toBeTruthy();
+
+    let finishMove!: () => void;
+    const requests: Array<{ date: string; resolve: (value: TodoItem[]) => void }> = [];
+    invokeMock.mockImplementation(
+      (command: string, args?: { date?: string; input?: Partial<TodoItem> }) => {
+        if (command === "todo_items_list") {
+          return new Promise<TodoItem[]>((resolve) => {
+            requests.push({ date: args?.date ?? "", resolve });
+          });
+        }
+        if (command === "todo_item_update") {
+          return new Promise<TodoItem | undefined>((resolve) => {
+            finishMove = () => {
+              const task = tasks.find((item) => item.id === args?.input?.id);
+              if (!task) return resolve(undefined);
+              Object.assign(task, args?.input);
+              resolve(task);
+            };
+          });
+        }
+        if (command === "calendar_events_list") return Promise.resolve([]);
+        return Promise.resolve(undefined);
+      },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Move Finish notes to tomorrow" }));
+    fireEvent.click(screen.getByRole("button", { name: "Month" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    await waitFor(() => expect(requests).toHaveLength(31));
+
+    await act(async () => finishMove());
+    await waitFor(() => expect(requests).toHaveLength(64));
+    await act(async () => {
+      for (const request of requests.slice(31)) {
+        request.resolve(tasks.filter((task) => task.date === request.date));
+      }
+      for (const request of requests.slice(0, 31)) {
+        request.resolve(tasks.filter((task) => task.date === request.date));
+      }
+    });
+
+    const januaryDayLabel = new Date(`${januaryDate}T12:00:00`).toLocaleDateString(undefined, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+    });
+    expect(
+      screen.getByRole("button", { name: new RegExp(`${januaryDayLabel}, 1 open tasks`) }),
+    ).toBeTruthy();
+    expect(
+      container.querySelector('.planner-calendar.month-view .planner-day[aria-pressed="true"] span')
+        ?.textContent,
+    ).toBe("15");
   });
 });
 

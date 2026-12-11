@@ -4692,6 +4692,12 @@ button:not(:disabled):active {
   .planner-day-empty {
     min-height: 49px;
   }
+  .planner-week-grid {
+    grid-template-columns: repeat(7, minmax(72px, 1fr));
+    overflow-x: auto;
+    padding-bottom: 5px;
+    scrollbar-width: thin;
+  }
 }
 .dashboard-section-switcher button,
 .planner-calendar .planner-day,
@@ -4877,6 +4883,7 @@ button:not(:disabled):active {
   align-items: center;
   gap: 11px;
   width: 100%;
+  min-height: 44px;
   padding: 11px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;

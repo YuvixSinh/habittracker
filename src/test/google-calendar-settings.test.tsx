@@ -1,0 +1,69 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  isTauriMock: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMock }));
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.stubEnv("VITE_GOOGLE_CALENDAR_CLIENT_ID", "daymark-public-client-id");
+  vi.clearAllMocks();
+  isTauriMock.mockReturnValue(true);
+  invokeMock.mockImplementation(async (command: string) => {
+    switch (command) {
+      case "google_calendar_auth_status":
+      case "google_calendar_disconnect":
+        return { connected: false, expiresAt: null, needsReconnect: false };
+      case "google_calendar_connect":
+        return { connected: true, expiresAt: Date.now() + 60_000, needsReconnect: false };
+      default:
+        return undefined;
+    }
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+describe("Google Calendar connection settings", () => {
+  it("connects and disconnects through the configured public client id", async () => {
+    const { GoogleCalendarSettings } = await import("../components/GoogleCalendarSettings");
+    render(<GoogleCalendarSettings />);
+
+    expect(await screen.findByText("Not connected")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google Calendar" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("google_calendar_connect", {
+        clientId: "daymark-public-client-id",
+      }),
+    );
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.getByText(/Tasks and study sessions stay local\./)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Google Calendar" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("google_calendar_disconnect"));
+    expect(await screen.findByText("Not connected")).toBeTruthy();
+  });
+
+  it("surfaces connection failures and leaves the connection unavailable", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "google_calendar_auth_status")
+        return { connected: false, expiresAt: null, needsReconnect: false };
+      if (command === "google_calendar_connect") throw new Error("Browser sign-in was cancelled.");
+      return undefined;
+    });
+    const { GoogleCalendarSettings } = await import("../components/GoogleCalendarSettings");
+    render(<GoogleCalendarSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Calendar" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not connect to Google Calendar.",
+    );
+    expect(screen.getByText("Not connected")).toBeTruthy();
+  });
+});

@@ -80,6 +80,8 @@ function DayTimeline({
       className={`study-timeline-box ${compact ? "compact" : ""}`}
       role="region"
       aria-label={`24-hour study timeline for ${date}`}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable timeline must accept keyboard focus for arrow and page scrolling.
+      tabIndex={0}
     >
       <div className={`study-timeline ${compact ? "compact" : ""}`}>
         {STUDY_HOURS.map((hour) => (
@@ -125,6 +127,49 @@ function DayTimeline({
           });
         })}
       </div>
+    </div>
+  );
+}
+
+function StudySessionBlockList({
+  date,
+  sessions,
+  onSelect,
+}: {
+  date: string;
+  sessions: StudySession[];
+  onSelect: (session: StudySession) => void;
+}) {
+  const blocks = sessions.flatMap((session) =>
+    studySessionBlocksForDate(session, date).map((block) => ({ session, block })),
+  );
+  if (blocks.length === 0) return null;
+  return (
+    <div className="study-session-list" role="group" aria-label={`Study blocks on ${date}`}>
+      {blocks.map(({ session, block }) => {
+        const title = session.subjectName ?? session.taskTitle ?? "General study";
+        const timeRange = `${formatClockTime(block.startedAt)}–${formatClockTime(block.endedAt)}`;
+        return (
+          <button
+            key={`${session.id}-${block.startedAt}`}
+            type="button"
+            className="study-session-list-item"
+            aria-label={`${title}, ${timeRange}, ${formatDuration(block.durationSeconds)}. Open session notes`}
+            onClick={() => onSelect(session)}
+          >
+            <span
+              className="study-session-dot"
+              style={{ backgroundColor: session.subjectColor ?? undefined }}
+              aria-hidden="true"
+            />
+            <span>
+              <strong>{title}</strong>
+              <small>{timeRange}</small>
+            </span>
+            <b>{formatDuration(block.durationSeconds)}</b>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -175,7 +220,7 @@ function SessionDetails({ session, onClose }: { session: StudySession; onClose: 
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      previousFocusRef.current?.focus();
+      if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus();
     };
   }, [onClose]);
   return (
@@ -255,6 +300,9 @@ export function PlannerPage() {
   const [month, setMonth] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(() => formatLocalDate(new Date()));
   const [tasksByDate, setTasksByDate] = useState<Record<string, TodoItem[]>>({});
+  const [tasksLoading, setTasksLoading] = useState(true);
+  const [taskLoadFailed, setTaskLoadFailed] = useState(false);
+  const taskLoadRevision = useRef(0);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
@@ -264,6 +312,8 @@ export function PlannerPage() {
   const [selectedSession, setSelectedSession] = useState<StudySession | null>(null);
   const closeSessionDetails = useCallback(() => setSelectedSession(null), []);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [calendarEventsLoading, setCalendarEventsLoading] = useState(true);
+  const eventLoadRevision = useRef(0);
   const [eventFormOpen, setEventFormOpen] = useState(false);
   const [eventTitle, setEventTitle] = useState("");
   const [eventDetails, setEventDetails] = useState("");
@@ -281,6 +331,10 @@ export function PlannerPage() {
       ),
     [year, monthIndex],
   );
+  const visibleDaysRef = useRef(days);
+  visibleDaysRef.current = days;
+  const selectedDateRef = useRef(selectedDate);
+  selectedDateRef.current = selectedDate;
   const firstWeekday = new Date(year, monthIndex, 1).getDay();
   function selectDate(date: string) {
     setSelectedDate(date);
@@ -349,30 +403,59 @@ export function PlannerPage() {
   }
 
   const loadMonth = useCallback(async () => {
+    const revision = ++taskLoadRevision.current;
+    setTasksLoading(true);
     try {
       const entries = await Promise.all(
         days.map(async (date) => [date, await todosApi.list(date)] as const),
       );
+      if (revision !== taskLoadRevision.current) return;
       setTasksByDate(Object.fromEntries(entries));
+      setTaskLoadFailed(false);
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load tasks.");
+      if (revision === taskLoadRevision.current) {
+        setTaskLoadFailed(true);
+        setError(cause instanceof Error ? cause.message : "Could not load tasks.");
+      }
+    } finally {
+      if (revision === taskLoadRevision.current) setTasksLoading(false);
     }
   }, [days]);
   async function refreshTaskDates(dates: string[]) {
-    const entries = await Promise.all(
-      dates.map(async (date) => [date, await todosApi.list(date)] as const),
-    );
-    setTasksByDate((current) => ({ ...current, ...Object.fromEntries(entries) }));
+    const revision = ++taskLoadRevision.current;
+    setTasksLoading(true);
+    try {
+      const entries = await Promise.all(
+        [...new Set([...visibleDaysRef.current, ...dates])].map(
+          async (date) => [date, await todosApi.list(date)] as const,
+        ),
+      );
+      if (revision === taskLoadRevision.current) {
+        setTasksByDate((current) => ({ ...current, ...Object.fromEntries(entries) }));
+        setTaskLoadFailed(false);
+      }
+    } catch (cause) {
+      if (revision === taskLoadRevision.current) setTaskLoadFailed(true);
+      throw cause;
+    } finally {
+      if (revision === taskLoadRevision.current) setTasksLoading(false);
+    }
   }
   useEffect(() => {
     void loadMonth();
   }, [loadMonth]);
   const loadCalendarEvents = useCallback(async () => {
+    const revision = ++eventLoadRevision.current;
+    setCalendarEventsLoading(true);
     try {
-      setCalendarEvents(await calendarEventsApi.list(range[0], range[1]));
+      const events = await calendarEventsApi.list(range[0], range[1]);
+      if (revision === eventLoadRevision.current) setCalendarEvents(events);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load calendar events.");
+      if (revision === eventLoadRevision.current)
+        setError(cause instanceof Error ? cause.message : "Could not load calendar events.");
+    } finally {
+      if (revision === eventLoadRevision.current) setCalendarEventsLoading(false);
     }
   }, [range]);
   useEffect(() => {
@@ -419,15 +502,18 @@ export function PlannerPage() {
     }
   }
   async function moveTaskToTomorrow(task: TodoItem) {
-    const tomorrow = new Date(`${selectedDate}T12:00:00`);
+    const sourceDate = selectedDate;
+    const tomorrow = new Date(`${sourceDate}T12:00:00`);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const tomorrowDate = formatLocalDate(tomorrow);
     try {
       await todosApi.update(task.id, { date: tomorrowDate });
-      await refreshTaskDates([selectedDate, tomorrowDate]);
-      setExpandedTask(null);
-      setError("");
-      selectDate(tomorrowDate);
+      await refreshTaskDates([sourceDate, tomorrowDate]);
+      if (selectedDateRef.current === sourceDate) {
+        setExpandedTask(null);
+        setError("");
+        selectDate(tomorrowDate);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not move task to tomorrow.");
     }
@@ -722,6 +808,7 @@ export function PlannerPage() {
                 <button
                   key={date}
                   className={`planner-week-day ${selectedDate === date ? "selected" : ""}`}
+                  aria-pressed={selectedDate === date}
                   onClick={() => selectDate(date)}
                 >
                   <span>
@@ -758,33 +845,6 @@ export function PlannerPage() {
         {view === "day" && (
           <DayTimeline date={selectedDate} sessions={daySessions} onSelect={setSelectedSession} />
         )}
-        {view === "month" && daySessions.length > 0 && (
-          <div className="study-session-list" aria-label="Sessions on selected date">
-            {daySessions.map((session) => {
-              const slice = studySessionSliceForDate(session, selectedDate);
-              return (
-                <button
-                  key={session.id}
-                  className="study-session-list-item"
-                  onClick={() => setSelectedSession(session)}
-                >
-                  <span
-                    className="study-session-dot"
-                    style={{ backgroundColor: session.subjectColor ?? undefined }}
-                  />
-                  <span>
-                    <strong>{session.subjectName ?? session.taskTitle ?? "General study"}</strong>
-                    <small>
-                      {slice &&
-                        `${formatClockTime(slice.startedAt)}–${formatClockTime(slice.endedAt)}`}
-                    </small>
-                  </span>
-                  <b>{formatDuration(slice?.durationSeconds ?? 0)}</b>
-                </button>
-              );
-            })}
-          </div>
-        )}
         {view === "week" && sessionsOn(selectedDate).length > 0 && (
           <DayTimeline
             date={selectedDate}
@@ -792,6 +852,18 @@ export function PlannerPage() {
             onSelect={setSelectedSession}
             compact
           />
+        )}
+        {daySessions.length > 0 && (
+          <StudySessionBlockList
+            date={selectedDate}
+            sessions={daySessions}
+            onSelect={setSelectedSession}
+          />
+        )}
+        {!selectedEvents.length && calendarEventsLoading && (
+          <p className="planner-event-message" role="status">
+            Loading calendar events…
+          </p>
         )}
         {eventMessage && (
           <p className="planner-event-message" role="status">
@@ -850,13 +922,24 @@ export function PlannerPage() {
             {error}
           </p>
         )}
-        {tasks.length === 0 ? (
+        {tasks.length === 0 && tasksLoading ? (
+          <div className="planner-empty" role="status" aria-live="polite">
+            <p>Loading tasks…</p>
+          </div>
+        ) : tasks.length === 0 && taskLoadFailed ? (
+          <div className="planner-empty" role="status">
+            <p>Tasks could not be loaded.</p>
+            <button type="button" className="secondary-button" onClick={() => void loadMonth()}>
+              Try again
+            </button>
+          </div>
+        ) : tasks.length === 0 ? (
           <div className="planner-empty">
             <p>No tasks for this day yet.</p>
             <small>Add a task or start a study session when you’re ready.</small>
           </div>
         ) : (
-          <ul className="todo-list planner-task-list">
+          <ul className="todo-list planner-task-list" aria-busy={tasksLoading}>
             {openTasks.map((task) => (
               <li key={task.id} className="todo-item planner-task-item">
                 <div className="planner-task-row planner-task-row-with-actions">
@@ -955,6 +1038,8 @@ export function PlannerPage() {
             .flat()
             .filter((task) => !task.completed)}
           onSessionsChange={setSessions}
+          tasksLoading={tasksLoading}
+          tasksLoadFailed={taskLoadFailed}
         />
         <WeeklyStudyGoal studySessions={sessions} />
       </div>

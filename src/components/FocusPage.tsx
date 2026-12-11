@@ -32,6 +32,7 @@ type SavedState = {
   activeSegmentStartedAt: string | null;
   segmentTrackingAvailable: boolean;
   taskId: string;
+  activeTaskSnapshot: { id: string; title: string } | null;
   subjectId: string;
   subjects: StudySubject[];
   sessions: StudySession[];
@@ -48,6 +49,7 @@ const DEFAULT_STATE: SavedState = {
   activeSegmentStartedAt: null,
   segmentTrackingAvailable: true,
   taskId: "",
+  activeTaskSnapshot: null,
   subjectId: "",
   subjects: [],
   sessions: [],
@@ -85,6 +87,16 @@ function loadState(): SavedState {
     const subjects = normalizeStudySubjects(stored.subjects);
     const sessions = normalizeStudySessions(stored.sessions);
     const pendingSession = normalizePendingSession(stored.pendingSession);
+    const activeTaskSnapshot =
+      stored.activeTaskSnapshot &&
+      typeof stored.activeTaskSnapshot === "object" &&
+      typeof (stored.activeTaskSnapshot as { id?: unknown }).id === "string" &&
+      typeof (stored.activeTaskSnapshot as { title?: unknown }).title === "string"
+        ? {
+            id: (stored.activeTaskSnapshot as { id: string }).id,
+            title: (stored.activeTaskSnapshot as { title: string }).title.slice(0, 160),
+          }
+        : null;
     const startedAt = typeof stored.startedAt === "string" ? stored.startedAt : null;
     const parsedSessionStart = parseIsoTimestamp(startedAt);
     const explicitSegmentStart =
@@ -153,6 +165,7 @@ function loadState(): SavedState {
       subjectId: subjects.some((subject) => subject.id === stored.subjectId)
         ? (stored.subjectId as string)
         : "",
+      activeTaskSnapshot,
       subjects,
       sessions,
       pendingSession: hasSavedPendingSession ? null : pendingSession,
@@ -190,7 +203,7 @@ function closeActiveSegment(
 
 function pendingSessionFromSegments(
   segments: StudySessionSegment[],
-  task: TodoItem | null,
+  task: Pick<TodoItem, "id" | "title"> | null,
   subject: StudySubject | null,
 ): PendingSession | null {
   const validSegments = normalizeStudySegments(segments);
@@ -221,7 +234,7 @@ function pendingLegacySession(
   durationSeconds: number,
   startedAt: string | null,
   endedAt: string,
-  task: TodoItem | null,
+  task: Pick<TodoItem, "id" | "title"> | null,
   subject: StudySubject | null,
 ): PendingSession | null {
   if (!Number.isSafeInteger(durationSeconds) || durationSeconds < 1) return null;
@@ -248,9 +261,13 @@ function pendingLegacySession(
 export function FocusPage({
   tasks,
   onSessionsChange,
+  tasksLoading = false,
+  tasksLoadFailed = false,
 }: {
   tasks: TodoItem[];
   onSessionsChange: (sessions: StudySession[]) => void;
+  tasksLoading?: boolean;
+  tasksLoadFailed?: boolean;
 }) {
   const [timerPreferences, setTimerPreferences] = useState(loadFocusTimerPreferences);
   const [saved, setSaved] = useState<SavedState>(() => {
@@ -296,7 +313,9 @@ export function FocusPage({
     if (pendingSession) sessionNotesRef.current?.focus();
   }, [pendingSession]);
 
-  const task = tasks.find((item) => item.id === saved.taskId) ?? null;
+  const listedTask = tasks.find((item) => item.id === saved.taskId) ?? null;
+  const task =
+    listedTask ?? (saved.activeTaskSnapshot?.id === saved.taskId ? saved.activeTaskSnapshot : null);
   const subject = saved.subjects.find((item) => item.id === saved.subjectId) ?? null;
   const running = saved.endsAt !== null;
   const canConfigureIntervals = !running && saved.startedAt === null && pendingSession === null;
@@ -320,16 +339,10 @@ export function FocusPage({
         ? saved.segmentTrackingAvailable
           ? pendingSessionFromSegments(
               closeActiveSegment(saved.closedSegments, saved.activeSegmentStartedAt, endedAt),
-              tasks.find((item) => item.id === saved.taskId) ?? null,
+              task,
               subject,
             )
-          : pendingLegacySession(
-              Math.round(total / 1000),
-              saved.startedAt,
-              endedAt,
-              tasks.find((item) => item.id === saved.taskId) ?? null,
-              subject,
-            )
+          : pendingLegacySession(Math.round(total / 1000), saved.startedAt, endedAt, task, subject)
         : null;
     setSaved((current) => {
       return {
@@ -342,6 +355,8 @@ export function FocusPage({
         remainingMs: timerPreferencesValueFor(current.mode, timerPreferences) * 60_000,
         pendingSession: completedFocusSession ?? current.pendingSession,
         sessionNotes: completedFocusSession ? "" : current.sessionNotes,
+        taskId: tasks.some((item) => item.id === current.taskId) ? current.taskId : "",
+        activeTaskSnapshot: null,
       };
     });
   }, [
@@ -350,10 +365,10 @@ export function FocusPage({
     saved.style,
     saved.mode,
     saved.startedAt,
-    saved.taskId,
     saved.closedSegments,
     saved.activeSegmentStartedAt,
     saved.segmentTrackingAvailable,
+    task,
     subject,
     tasks,
     timerPreferences,
@@ -373,6 +388,11 @@ export function FocusPage({
           : startTimeMs + state.remainingMs,
       startedAt: state.mode === "focus" ? (state.startedAt ?? startTime) : null,
       activeSegmentStartedAt: state.mode === "focus" ? startTime : null,
+      activeTaskSnapshot:
+        state.mode === "focus"
+          ? (state.activeTaskSnapshot ??
+            (task && task.id === state.taskId ? { id: task.id, title: task.title } : null))
+          : null,
     }));
   }
   function addSubject(event: React.FormEvent) {
@@ -416,6 +436,7 @@ export function FocusPage({
       closedSegments: [],
       activeSegmentStartedAt: null,
       segmentTrackingAvailable: true,
+      activeTaskSnapshot: null,
       remainingMs:
         state.style === "stopwatch"
           ? 0
@@ -432,6 +453,7 @@ export function FocusPage({
       closedSegments: [],
       activeSegmentStartedAt: null,
       segmentTrackingAvailable: true,
+      activeTaskSnapshot: null,
       remainingMs: style === "stopwatch" ? 0 : timerPreferences.focusMinutes * 60_000,
     }));
   }
@@ -484,6 +506,8 @@ export function FocusPage({
           : Math.max(0, (state.endsAt ?? finishAt) - finishAt),
       pendingSession: completedSession,
       sessionNotes: "",
+      activeTaskSnapshot: null,
+      taskId: tasks.some((item) => item.id === state.taskId) ? state.taskId : "",
     }));
   }
   function saveFinishedSession(event: React.FormEvent) {
@@ -496,6 +520,7 @@ export function FocusPage({
       closedSegments: [],
       activeSegmentStartedAt: null,
       segmentTrackingAvailable: true,
+      activeTaskSnapshot: null,
       remainingMs:
         state.style === "stopwatch"
           ? 0
@@ -518,6 +543,7 @@ export function FocusPage({
         <div className="focus-modes" role="group" aria-label="Timer style">
           <button
             className={saved.style === "stopwatch" ? "selected" : ""}
+            aria-pressed={saved.style === "stopwatch"}
             disabled={running || elapsed > 0}
             onClick={() => changeStyle("stopwatch")}
           >
@@ -525,6 +551,7 @@ export function FocusPage({
           </button>
           <button
             className={saved.style === "pomodoro" ? "selected" : ""}
+            aria-pressed={saved.style === "pomodoro"}
             disabled={running || elapsed > 0}
             onClick={() => changeStyle("pomodoro")}
           >
@@ -539,6 +566,7 @@ export function FocusPage({
           >
             <button
               className={saved.mode === "focus" ? "selected" : ""}
+              aria-pressed={saved.mode === "focus"}
               disabled={!canConfigureIntervals}
               onClick={() =>
                 setSaved((state) => ({
@@ -556,6 +584,7 @@ export function FocusPage({
             </button>
             <button
               className={saved.mode === "break" ? "selected" : ""}
+              aria-pressed={saved.mode === "break"}
               disabled={!canConfigureIntervals}
               onClick={() =>
                 setSaved((state) => ({
@@ -651,12 +680,14 @@ export function FocusPage({
             type="button"
             className="study-add-subject"
             onClick={() => setSubjectFormOpen((open) => !open)}
+            aria-expanded={subjectFormOpen}
+            aria-controls="focus-subject-form"
           >
             {subjectFormOpen ? "Close" : "+ Add subject"}
           </button>
         </div>
         {subjectFormOpen && (
-          <form className="study-subject-form" onSubmit={addSubject}>
+          <form id="focus-subject-form" className="study-subject-form" onSubmit={addSubject}>
             <label>
               Subject name
               <input
@@ -684,11 +715,24 @@ export function FocusPage({
         <label className="focus-task-label">
           Task <span className="optional-label">optional</span>
           <select
-            disabled={pendingSession !== null || running || elapsed > 0}
+            disabled={tasksLoading || pendingSession !== null || running || elapsed > 0}
+            aria-busy={tasksLoading}
             value={saved.taskId}
             onChange={(event) => setSaved((state) => ({ ...state, taskId: event.target.value }))}
           >
-            <option value="">No task linked</option>
+            <option value="">
+              {tasksLoading
+                ? "Loading tasks…"
+                : tasksLoadFailed
+                  ? "Tasks unavailable"
+                  : "No task linked"}
+            </option>
+            {saved.activeTaskSnapshot &&
+              !tasks.some((item) => item.id === saved.activeTaskSnapshot?.id) && (
+                <option value={saved.activeTaskSnapshot.id}>
+                  {saved.activeTaskSnapshot.title}
+                </option>
+              )}
             {tasks.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.title}

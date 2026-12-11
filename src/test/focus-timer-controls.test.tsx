@@ -53,12 +53,38 @@ describe("study timer controls and preferences", () => {
 
   it("lets the user increase Pomodoro intervals and saves the choice", () => {
     render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+    expect(screen.getByRole("button", { name: "Stopwatch" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Pomodoro" }));
+    expect(screen.getByRole("button", { name: "Pomodoro" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Increase focus time" }));
 
     expect(screen.getByRole("button", { name: "Focus · 26 min" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /26:00 remaining/ })).toBeTruthy();
     expect(JSON.parse(stored.get(FOCUS_TIMER_PREFERENCES_KEY) ?? "{}").focusMinutes).toBe(26);
+  });
+
+  it("exposes the active Pomodoro interval and expanded subject form to assistive technology", () => {
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pomodoro" }));
+
+    const focus = screen.getByRole("button", { name: "Focus · 25 min" });
+    const breakButton = screen.getByRole("button", { name: "Break · 5 min" });
+    expect(focus.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(breakButton);
+    expect(breakButton.getAttribute("aria-pressed")).toBe("true");
+    expect(focus.getAttribute("aria-pressed")).toBe("false");
+
+    const addSubject = screen.getByRole("button", { name: "+ Add subject" });
+    expect(addSubject.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(addSubject);
+    expect(addSubject.getAttribute("aria-expanded")).toBe("true");
+    const subjectForm = document.getElementById(addSubject.getAttribute("aria-controls") ?? "");
+    expect(subjectForm).toBe(screen.getByLabelText("Subject name").closest("form"));
+    expect(document.activeElement).toBe(screen.getByLabelText("Subject name"));
   });
 
   it("persists the selected timer-end sound and safely previews it", () => {
@@ -110,6 +136,42 @@ describe("study timer controls and preferences", () => {
     expect(finalState.sessions[0].notes).toBe("Reviewed chapter two");
     expect(finalState.pendingSession).toBeNull();
     expect(finalState.sessionNotes).toBe("");
+  });
+
+  it("keeps the linked task on a running session when Planner changes the visible date range", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
+    const task = {
+      id: "task-from-december",
+      date: "2026-12-01",
+      title: "Review biology",
+      details: null,
+      completed: false,
+      createdAt: "2026-12-01T09:00:00.000Z",
+      updatedAt: "2026-12-01T09:00:00.000Z",
+    };
+    const view = render(<FocusPage tasks={[task]} onSessionsChange={onSessionsChange} />);
+    fireEvent.change(screen.getByRole("combobox", { name: /Task/ }), {
+      target: { value: task.id },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Start stopwatch/ }));
+    act(() => vi.advanceTimersByTime(65_000));
+
+    view.rerender(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+    expect(screen.getByRole("option", { name: "Review biology" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+
+    const pending = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").pendingSession;
+    expect(pending.taskId).toBe(task.id);
+    expect(pending.taskTitle).toBe(task.title);
+    await act(async () => {
+      fireEvent.submit(
+        screen.getByRole("textbox", { name: "Study session notes" }).closest("form")!,
+      );
+    });
+    const savedSession = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions[0];
+    expect(savedSession.taskId).toBe(task.id);
+    expect(savedSession.taskTitle).toBe(task.title);
   });
 
   it("clears a restored pending form when that session is already saved", () => {
