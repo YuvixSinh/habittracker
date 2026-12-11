@@ -13,6 +13,10 @@ const GOOGLE_API: &str = "https://www.googleapis.com/calendar/v3";
 const DAYMARK_CALENDAR_DESCRIPTION: &str =
     "Created by the Daymark desktop app (daymark-calendar-v1)";
 
+fn transport_error(context: &str, error: reqwest::Error) -> String {
+    format!("{context}: {}", error.without_url())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarEvent {
@@ -356,14 +360,14 @@ async fn ensure_calendar(api: &CalendarApi, database: &Database) -> Result<Strin
         let response = request
             .send()
             .await
-            .map_err(|error| format!("Could not find the Daymark calendar: {error}"))?;
+            .map_err(|error| transport_error("Could not find the Daymark calendar", error))?;
         if !response.status().is_success() {
             return Err(response_error(response, "Could not find the Daymark calendar").await);
         }
         let calendars: GoogleCalendarList = response
             .json()
             .await
-            .map_err(|error| format!("Google returned an invalid calendar list: {error}"))?;
+            .map_err(|error| transport_error("Google returned an invalid calendar list", error))?;
         if let Some(calendar) = calendars
             .items
             .unwrap_or_default()
@@ -382,14 +386,14 @@ async fn ensure_calendar(api: &CalendarApi, database: &Database) -> Result<Strin
             break;
         }
     }
-    let response = api.request(reqwest::Method::POST, &["calendars"])?.json(&serde_json::json!({ "summary": "Daymark", "description": DAYMARK_CALENDAR_DESCRIPTION })).send().await.map_err(|error| format!("Could not create the Daymark calendar: {error}"))?;
+    let response = api.request(reqwest::Method::POST, &["calendars"])?.json(&serde_json::json!({ "summary": "Daymark", "description": DAYMARK_CALENDAR_DESCRIPTION })).send().await.map_err(|error| transport_error("Could not create the Daymark calendar", error))?;
     if !response.status().is_success() {
         return Err(response_error(response, "Could not create the Daymark calendar").await);
     }
     let calendar: GoogleCalendarInfo = response
         .json()
         .await
-        .map_err(|error| format!("Google returned an invalid calendar response: {error}"))?;
+        .map_err(|error| transport_error("Google returned an invalid calendar response", error))?;
     save_calendar_state(database, &calendar.id, None)?;
     Ok(calendar.id)
 }
@@ -508,7 +512,7 @@ async fn fetch_changes(
             let response = request
                 .send()
                 .await
-                .map_err(|error| format!("Could not sync Google Calendar events: {error:?}"))?;
+                .map_err(|error| transport_error("Could not sync Google Calendar events", error))?;
             if response.status().as_u16() == 410 && attempt == 0 {
                 token = None;
                 full_snapshot = true;
@@ -519,10 +523,9 @@ async fn fetch_changes(
                     response_error(response, "Could not sync Google Calendar events").await,
                 );
             }
-            let page: GoogleEventPage = response
-                .json()
-                .await
-                .map_err(|error| format!("Google returned invalid calendar events: {error}"))?;
+            let page: GoogleEventPage = response.json().await.map_err(|error| {
+                transport_error("Google returned invalid calendar events", error)
+            })?;
             events.extend(page.items.unwrap_or_default());
             if let Some(next_page) = page.next_page_token {
                 page_token = Some(next_page);
@@ -637,13 +640,10 @@ fn upsert_google_event(
         )
         .optional()
         .map_err(|error| error.to_string())?;
-    let id = existing.unwrap_or_else(|| {
-        if remote.id.chars().all(|value| value.is_ascii_hexdigit()) && remote.id.len() == 32 {
-            remote.id.clone()
-        } else {
-            Uuid::new_v4().simple().to_string()
-        }
-    });
+    // Google permits clients to provide event IDs, so a remote ID can collide
+    // with a local Daymark primary key. Keep the Google ID only in its own
+    // unique column and use a fresh local ID for newly imported rows.
+    let id = existing.unwrap_or_else(|| Uuid::new_v4().simple().to_string());
     let last_synced = remote
         .updated
         .clone()
@@ -793,14 +793,18 @@ async fn push_local_events(
                 .json(&body)
                 .send()
                 .await
-                .map_err(|error| format!("Could not add an event to Google Calendar: {error:?}"))?
+                .map_err(|error| {
+                    transport_error("Could not add an event to Google Calendar", error)
+                })?
         } else {
             let segments = vec!["calendars", calendar.as_str(), "events", id.as_str()];
             api.request(reqwest::Method::PUT, &segments)?
                 .json(&body)
                 .send()
                 .await
-                .map_err(|error| format!("Could not update an event in Google Calendar: {error}"))?
+                .map_err(|error| {
+                    transport_error("Could not update an event in Google Calendar", error)
+                })?
         };
         if response.status().as_u16() == 409 && event.google_event_id.is_none() {
             let segments = vec!["calendars", calendar.as_str(), "events", id.as_str()];
@@ -808,7 +812,7 @@ async fn push_local_events(
                 .request(reqwest::Method::GET, &segments)?
                 .send()
                 .await
-                .map_err(|error| format!("Could not verify the Google event: {error}"))?;
+                .map_err(|error| transport_error("Could not verify the Google event", error))?;
             if !exists.status().is_success() {
                 return Err(
                     response_error(exists, "Could not verify an existing Google event").await,
@@ -844,6 +848,25 @@ mod tests {
         sync::Mutex,
         thread,
     };
+
+    #[test]
+    fn transport_error_does_not_return_sync_token_from_request_url() {
+        let request_url = url::Url::parse(
+            "https://www.googleapis.com/calendar/v3/events?syncToken=private-sync-token-value",
+        )
+        .unwrap();
+        let error = reqwest::Client::new()
+            .get("https://www.googleapis.com/calendar/v3/events")
+            .header("x-test", "invalid\nheader")
+            .build()
+            .unwrap_err()
+            .with_url(request_url.clone());
+
+        let displayed = transport_error("Could not sync Google Calendar events", error);
+        assert!(!displayed.contains("private-sync-token-value"));
+        assert!(!displayed.contains("syncToken"));
+        assert!(!displayed.contains(request_url.as_str()));
+    }
 
     #[test]
     fn calendar_sync_and_account_changes_share_one_exclusive_lock() {
@@ -978,6 +1001,67 @@ mod tests {
         assert!(mapped.all_day);
         assert_eq!(mapped.start_date, "2026-12-01");
         assert_eq!(mapped.end_date, "2026-12-02");
+    }
+
+    #[test]
+    fn imported_google_id_collision_does_not_overwrite_local_event() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        let collision_id = "0123456789abcdef0123456789abcdef";
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Local note','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                [collision_id],
+            )
+            .unwrap();
+        let database = crate::database::Database(Mutex::new(connection));
+        let remote = GoogleEvent {
+            id: collision_id.to_owned(),
+            summary: Some("Remote event".into()),
+            description: None,
+            location: None,
+            status: None,
+            updated: Some("2026-12-01T08:30:00Z".into()),
+            start: None,
+            end: None,
+        };
+        let fields = EventFields {
+            title: "Remote event".into(),
+            details: None,
+            location: None,
+            start_at: "2026-12-01T11:00:00+00:00".into(),
+            end_at: "2026-12-01T12:00:00+00:00".into(),
+            all_day: false,
+            start_ms: 1796122800000,
+            end_ms: 1796126400000,
+            start_date: "2026-12-01".into(),
+            end_date: "2026-12-01".into(),
+        };
+
+        upsert_google_event(&database, &remote, fields).unwrap();
+
+        let connection = database.0.lock().unwrap();
+        let local: (String, Option<String>, String) = connection
+            .query_row(
+                "SELECT title,google_event_id,source FROM calendar_events WHERE id=?1",
+                [collision_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(local.0, "Local note");
+        assert_eq!(local.1, None);
+        assert_eq!(local.2, "daymark");
+
+        let imported: (String, String, String) = connection
+            .query_row(
+                "SELECT id,title,source FROM calendar_events WHERE google_event_id=?1",
+                [collision_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_ne!(imported.0, collision_id);
+        assert_eq!(imported.1, "Remote event");
+        assert_eq!(imported.2, "google");
     }
 
     #[test]
