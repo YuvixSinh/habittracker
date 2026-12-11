@@ -1,0 +1,204 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MonthlyDashboard } from "../components/MonthlyDashboard";
+import { formatLocalDate, parseLocalDate, shiftLocalDate } from "../domain/dates";
+import {
+  buildMonthGrid,
+  calculateDailyCompletion,
+  calculateHabitMonthCompletion,
+  getElapsedMonthDates,
+  getGridEntry,
+  getMonthDates,
+  isHabitActiveOnDate,
+  monthSummary,
+} from "../domain/monthlyDashboard";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const habits = [
+  { id: "read", name: "Read", target: null, unit: null, color: "#abcdef" },
+  { id: "water", name: "Water", target: 8, unit: "glasses", color: "#abcdef" },
+];
+
+describe("monthly calendar dates", () => {
+  it.each([
+    [2025, 1, 28],
+    [2024, 1, 29],
+    [2026, 3, 30],
+    [2026, 6, 31],
+  ])("generates %i-%i with %i days", (year, monthIndex, count) => {
+    const dates = getMonthDates(year, monthIndex);
+    expect(dates).toHaveLength(count);
+    expect(dates[0]).toMatch(/^\d{4}-\d{2}-01$/);
+  });
+
+  it("includes only elapsed dates in the current month and no future month dates", () => {
+    expect(getElapsedMonthDates(2026, 10, new Date(2026, 10, 18))).toHaveLength(18);
+    expect(getElapsedMonthDates(2026, 11, new Date(2026, 10, 18))).toEqual([]);
+    expect(getElapsedMonthDates(2026, 9, new Date(2026, 10, 18))).toHaveLength(31);
+  });
+
+  it("round-trips a selected local date and moves to the exact previous calendar day", () => {
+    const selected = parseLocalDate("2026-11-01");
+    expect(selected).not.toBeNull();
+    expect(formatLocalDate(selected!)).toBe("2026-11-01");
+    expect(formatLocalDate(shiftLocalDate(selected!, -1))).toBe("2026-10-31");
+    expect(parseLocalDate("2026-02-30")).toBeNull();
+  });
+});
+
+describe("monthly dashboard calculations", () => {
+  const entries = [
+    { habitId: "read", date: "2026-11-01", completed: true, value: null },
+    { habitId: "water", date: "2026-11-01", completed: false, value: 8 },
+    { habitId: "read", date: "2026-11-02", completed: false, value: null },
+  ];
+
+  it("calculates mixed checkbox and numeric daily completion", () => {
+    expect(calculateDailyCompletion(habits, entries, "2026-11-01")).toMatchObject({
+      completed: 2,
+      total: 2,
+      percentage: 100,
+    });
+    expect(calculateDailyCompletion(habits, entries, "2026-11-02").percentage).toBe(0);
+    expect(calculateDailyCompletion(habits, entries, "2026-11-03").percentage).toBeNull();
+  });
+
+  it("counts numeric habits by their target percentage in the daily graph", () => {
+    const partial = [
+      { habitId: "read", date: "2026-11-04", completed: false, value: null },
+      { habitId: "water", date: "2026-11-04", completed: false, value: 4 },
+    ];
+    expect(calculateDailyCompletion(habits, partial, "2026-11-04").percentage).toBe(25);
+
+    const overTarget = [{ ...partial[1], value: 10 }];
+    expect(calculateDailyCompletion(habits, overTarget, "2026-11-04").percentage).toBe(50);
+  });
+
+  it("maps each entry to its own habit and date cell", () => {
+    const grid = buildMonthGrid(entries);
+    expect(getGridEntry(grid, "water", "2026-11-01")?.value).toBe(8);
+    expect(getGridEntry(grid, "read", "2026-11-02")?.completed).toBe(false);
+    expect(getGridEntry(grid, "water", "2026-11-02")).toBeUndefined();
+  });
+
+  it("uses elapsed days as the monthly denominator and shows neutral no-data state", () => {
+    const elapsed = ["2026-11-01", "2026-11-02"];
+    expect(calculateHabitMonthCompletion(habits[0], entries, elapsed)).toEqual({
+      completed: 1,
+      total: 2,
+      percentage: 50,
+    });
+    expect(calculateHabitMonthCompletion(habits[1], [], elapsed).percentage).toBeNull();
+    expect(monthSummary(habits, entries, elapsed)).toMatchObject({
+      completedEntries: 2,
+      applicableEntries: 4,
+      percentage: 50,
+    });
+    expect(monthSummary(habits, [], elapsed).percentage).toBeNull();
+  });
+
+  it("does not treat an empty numeric entry as logged progress", () => {
+    const emptyNumeric = [{ habitId: "water", date: "2026-11-01", completed: false, value: null }];
+    expect(calculateDailyCompletion(habits, emptyNumeric, "2026-11-01").percentage).toBeNull();
+    expect(
+      calculateHabitMonthCompletion(habits[1], emptyNumeric, ["2026-11-01"]).percentage,
+    ).toBeNull();
+    expect(monthSummary(habits, emptyNumeric, ["2026-11-01"]).percentage).toBeNull();
+  });
+
+  it("limits scheduled habits to their inclusive tracking window", () => {
+    const scheduled = {
+      ...habits[0],
+      startsOn: "2026-11-05",
+      endsOn: "2026-11-07",
+    };
+    expect(isHabitActiveOnDate(scheduled, "2026-11-04")).toBe(false);
+    expect(isHabitActiveOnDate(scheduled, "2026-11-05")).toBe(true);
+    expect(isHabitActiveOnDate(scheduled, "2026-11-07")).toBe(true);
+    expect(isHabitActiveOnDate(scheduled, "2026-11-08")).toBe(false);
+    expect(
+      calculateHabitMonthCompletion(
+        scheduled,
+        [],
+        ["2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08"],
+      ),
+    ).toMatchObject({ total: 3, percentage: null });
+  });
+});
+
+describe("monthly dashboard numeric editing", () => {
+  it("cancels a numeric draft when Escape is pressed instead of saving on blur", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const onSave = vi.fn();
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 10, 1),
+        today: new Date(2026, 10, 3),
+        habits,
+        entries: [],
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate: vi.fn(),
+        onSave,
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    const numericCell = screen.getByRole("textbox", {
+      name: /Water, Tuesday, 3 November 2026 value/,
+    });
+    fireEvent.change(numericCell, { target: { value: "5" } });
+    fireEvent.keyDown(numericCell, { key: "Escape" });
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect((numericCell as HTMLInputElement).value).toBe("");
+  });
+
+  it("switches the habit summary to an individual daily trend graph", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 10, 1),
+        today: new Date(2026, 10, 3),
+        habits,
+        entries: [
+          { habitId: "read", date: "2026-11-01", completed: true, value: null },
+          { habitId: "water", date: "2026-11-01", completed: false, value: 4 },
+        ],
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate: vi.fn(),
+        onSave: vi.fn(),
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Graph" }));
+    expect(screen.getByRole("img", { name: /Daily completion graph for 2 habits/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(screen.getByText("1 of 3 elapsed days")).toBeTruthy();
+  });
+});

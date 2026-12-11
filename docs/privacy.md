@@ -1,0 +1,29 @@
+# Privacy and local storage
+
+This page describes the current Daymark implementation. It is a technical data overview; it is not a substitute for a published legal privacy notice for a commercial release.
+
+## Data stored on this computer
+
+Daymark has no user account. Habit records and history, mood and energy entries, journal entries, daily captures, tasks, and planner events are stored in the app's SQLite database. Study-session history is kept in the local webview storage used by the Focus feature. The database normally resides at `%APPDATA%\app.daymark.local\daymark.sqlite3`.
+
+Local database files are not encrypted by Daymark. Protect the Windows account and device that contain them. JSON backup files are also plaintext; store them securely and share them only when you intend to share their contents. Backup format v6 includes Daymark-created calendar events and optional Focus study data (sessions and subjects). It excludes Google-imported events and Google account identifiers, credentials, and sync state. Check the import preview before restoring a file.
+
+Google OAuth credentials are stored in the current Windows user's Credential Manager, separately from the SQLite database and webview storage.
+
+## Optional Google Calendar event sync
+
+Google Calendar is optional and sync is user-initiated. Daymark uses OAuth with PKCE in the system browser and a dedicated calendar marked for Daymark. It imports events from that calendar and sends Daymark-created events to it. Event titles, dates/times, optional details, and optional locations are transmitted to Google when the user connects and syncs.
+
+The app reads the calendar-list metadata needed to locate the dedicated calendar; it does not import event data from other calendars. Tasks and study sessions are not sent to Google. Disconnecting or reconnecting clears imported Google events and sync state while keeping Daymark-created local events on the device.
+
+Live sign-in and sync require a configured public Desktop OAuth client ID. No client secret should be created, bundled, or shipped.
+
+## Network behavior
+
+The current repository uses network requests for explicit Google Calendar connection and sync operations. A source search found no advertising or third-party analytics/telemetry SDKs. Daymark's local charts and summaries are computed from local records.
+
+The packaged content security policy allows bundled local assets and Tauri IPC; it does not permit remote scripts, images, or fonts. Recheck network behavior on the exact release commit before distributing the app.
+
+## Release notice requirements
+
+Before a commercial release, publish a user-facing privacy notice with the product, contact details, retention/deletion behavior, supported backup process, and Google data-use explanation. Keep it aligned with the exact shipped features and OAuth scopes.

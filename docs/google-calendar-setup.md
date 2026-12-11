@@ -1,0 +1,37 @@
+# Google Calendar setup
+
+Daymark supports manual two-way sync for calendar events only. It imports timed and all-day events from a dedicated Google Calendar named **Daymark**, and sends events created in the Daymark Planner to that calendar. It does not sync tasks or study sessions, or retrieve event data from the user's other calendars.
+
+Google connection is currently unavailable in builds without a configured public OAuth Desktop client ID. The repository owner has not configured one yet, so live sign-in and remote sync remain untested.
+
+## Configure Google Cloud
+
+1. Create or select a project in Google Cloud Console.
+2. Enable the **Google Calendar API** for that project.
+3. Configure the OAuth consent screen with Daymark's app name, support email, and privacy policy. Add tester accounts while the app is in testing. Google may require OAuth app verification before broader distribution.
+4. Create an OAuth client with application type **Desktop app**.
+5. Configure the app build with the resulting public client ID. For local development, set `VITE_GOOGLE_CALENDAR_CLIENT_ID` in `.env.local`; for a release build, provide it to the Vite/Tauri build environment. Never create, bundle, or ship an OAuth client secret. The public client ID is not a password.
+
+Example local `.env.local` entry:
+
+    VITE_GOOGLE_CALENDAR_CLIENT_ID=your-desktop-client-id.apps.googleusercontent.com
+
+The desktop app opens the system browser and uses an ephemeral loopback redirect with PKCE. Required scopes:
+
+- `https://www.googleapis.com/auth/calendar.app.created` — create a secondary Daymark calendar and manage events on app-created calendars.
+- `https://www.googleapis.com/auth/calendar.calendarlist.readonly` — find the previously created, Daymark-marked calendar without scanning its events or modifying other calendars.
+
+Tokens are stored in Windows Credential Manager. They are not placed in the Daymark SQLite database or browser storage.
+
+## Use event sync
+
+1. Open **Settings → Google Calendar** and connect the account.
+2. Open the Planner and select **Sync Google Calendar**. The first sync creates or finds the dedicated marked Daymark calendar and imports its events.
+3. Use **Add event** in the Planner to create a local event with a title and start/end times; location and details are optional. When connected, Daymark sends it to the dedicated Google Calendar. If a request is unavailable or fails, the event stays saved locally and can be sent on a later manual sync.
+4. Sync again to import Google-side changes/removals and send pending Daymark-created events. Repeated syncs use an incremental sync token and stable event IDs to avoid duplicate creation.
+
+All-day events use their Google start date and exclusive end date. Recurring calendar occurrences are expanded by the Calendar API when listed.
+
+## Disconnect or switch accounts
+
+Disconnecting or successfully connecting another account clears the imported Google-event cache and sync token. Daymark-created events remain local and are detached from the old account so they can be sent to the new account. Local tasks and study sessions are not affected. No live account-switch test has been completed because no OAuth client ID is configured.

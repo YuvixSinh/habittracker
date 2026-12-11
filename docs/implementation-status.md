@@ -1,0 +1,40 @@
+# Implementation status
+
+## Branches and release state
+
+- `v1` preserves the previous committed Daymark app.
+- `main` is the new v2 development line. Its implementation and data contracts are being rebuilt and verified.
+- There is no signed, published Windows installer yet. Builds from `main` should be treated as development builds until the release checklist is complete.
+
+## Product scope
+
+The product direction is a local-first daily workspace covering habit tracking, mood and energy check-ins, journaling, daily captures, task planning, study timers, and optional event-only Google Calendar sync. Study sessions and tasks remain local. See [architecture](architecture.md), [privacy](privacy.md), and [Google Calendar setup](google-calendar-setup.md) for the current data boundaries.
+
+## Verification record
+
+Local verification on 2026-12-11 (before the v2 baseline commit):
+
+- `npm run check`: passed; TypeScript passed. Biome reports existing style warnings in the large legacy stylesheet, primarily selector-order and `!important` warnings.
+- `npm test`: 74 tests passed across 11 files.
+- `npm run build`: passed.
+- `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check` and `cargo check --manifest-path src-tauri/Cargo.toml`: passed.
+- `cargo test --manifest-path src-tauri/Cargo.toml`: 51 unit and 3 integration tests passed with localhost access enabled for the mock Calendar server.
+- The optimized Windows executable built and launched. NSIS installer bundling did not complete because the build environment could not resolve GitHub to download the NSIS toolchain.
+
+This is a development verification record, not a release sign-off. Test counts are tied to a commit and must not be copied forward. Before a release, record the exact commit SHA and results for:
+
+- Frontend tests and TypeScript/production build.
+- Rust unit and integration tests, including database migration and backup round-trip coverage.
+- Windows Tauri packaging and a launch test on a clean Windows account.
+- Keyboard navigation, reduced-motion preferences, theme contrast, and common display sizes.
+- Any enabled network feature using a real test account; mocks do not validate live OAuth or Google API behavior.
+
+This record must be repeated or confirmed on the exact v2 commit intended for distribution. The visual, clean-account install, and live Google OAuth checks remain outstanding.
+
+## Release blockers to resolve
+
+1. Configure a public Google Desktop OAuth client ID if calendar sync will be advertised; complete consent-screen setup and live-test connect, import, event creation, repeated sync, account switching, and disconnect.
+2. Produce and test an installer on a clean Windows environment; decide and document the supported Windows/WebView2 requirements.
+3. Configure Windows code signing and verify the publisher/install/update/uninstall flow before general sale.
+4. Review the public privacy notice, support contact, license, pricing, and release terms for the intended sales channel.
+5. Run the full checklist in [release-checklist.md](release-checklist.md), record the release commit and artifact hash, and keep a tested recovery copy of `v1`.

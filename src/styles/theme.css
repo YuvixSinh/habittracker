@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #0c1116;
+  --color-surface: #111820;
+  --color-surface-raised: #19232d;
+  --color-ink: #f1f5f8;
+  --color-ink-muted: #b5c0ca;
+  --color-accent: #8da5d1;
+  --color-border: #293643;
+}
+
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  font-optical-sizing: auto;
+  --canvas: #0c1116;
+  --surface: #111820;
+  --surface-raised: #19232d;
+  --surface-hover: #202c37;
+  --ink: #f1f5f8;
+  --ink-muted: #b5c0ca;
+  --ink-subtle: #98a6b2;
+  --accent: #8da5d1;
+  --accent-ink: #111820;
+  --success: #8bb7a3;
+  --danger: #db9185;
+  --border: #293643;
+  --border-strong: #415363;
+  --focus: #c1d2f1;
+  --radius-control: 9px;
+  --radius-panel: 16px;
+  --shadow-panel: 0 14px 36px color-mix(in srgb, #000 20%, transparent);
+  --shadow-overlay: 0 30px 90px color-mix(in srgb, #000 46%, transparent);
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #f3f6f7;
+  --surface: #ffffff;
+  --surface-raised: #eaf0f2;
+  --surface-hover: #e2eaee;
+  --ink: #1c2733;
+  --ink-muted: #53616e;
+  --ink-subtle: #5b6a77;
+  --accent: #426c96;
+  --accent-ink: #ffffff;
+  --success: #34735e;
+  --danger: #a3453d;
+  --border: #cbd7dc;
+  --border-strong: #9eafb8;
+  --focus: #234d76;
+  --shadow-panel: 0 14px 36px color-mix(in srgb, #172b36 9%, transparent);
+  --shadow-overlay: 0 30px 90px color-mix(in srgb, #172b36 24%, transparent);
+}
+
+:root[data-theme="system"] {
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    --canvas: #f3f6f7;
+    --surface: #ffffff;
+    --surface-raised: #eaf0f2;
+    --surface-hover: #e2eaee;
+    --ink: #1c2733;
+    --ink-muted: #53616e;
+    --ink-subtle: #5b6a77;
+    --accent: #426c96;
+    --accent-ink: #ffffff;
+    --success: #34735e;
+    --danger: #a3453d;
+    --border: #cbd7dc;
+    --border-strong: #9eafb8;
+    --focus: #234d76;
+    --shadow-panel: 0 14px 36px color-mix(in srgb, #172b36 9%, transparent);
+    --shadow-overlay: 0 30px 90px color-mix(in srgb, #172b36 24%, transparent);
+  }
+}
