@@ -318,6 +318,164 @@ describe("monthly dashboard numeric editing", () => {
     expect(screen.getByText("1 of 2 habits")).toBeTruthy();
   });
 
+  it("keeps habit chart points interactive through the 24th and 31st of a 31-day month", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 11, 1),
+        today: new Date(2026, 11, 31),
+        habits,
+        entries: [
+          { habitId: "read", date: "2026-12-24", completed: true, value: null },
+          { habitId: "read", date: "2026-12-31", completed: true, value: null },
+          { habitId: "water", date: "2026-12-31", completed: false, value: 8 },
+        ],
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate: vi.fn(),
+        onSave: vi.fn(),
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    const graph = screen.getByRole("group", { name: /Daily habit completion trend/ });
+    const formatLongDate = (date: string) =>
+      new Intl.DateTimeFormat(undefined, {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      }).format(new Date(`${date}T12:00:00`));
+    const point24 = within(graph).getByRole("button", {
+      name: `${formatLongDate("2026-12-24")}: 50% complete, 1 of 2 habits`,
+    });
+    const point31 = within(graph).getByRole("button", {
+      name: `${formatLongDate("2026-12-31")}: 100% complete, 2 of 2 habits`,
+    });
+
+    const habitViewBox = graph.getAttribute("viewBox")?.trim().split(/\s+/).map(Number);
+    expect(habitViewBox).toHaveLength(4);
+    const [habitMinX, , habitWidth] = habitViewBox as [number, number, number, number];
+    const habitX24 = Number(point24.getAttribute("cx"));
+    const habitX31 = Number(point31.getAttribute("cx"));
+    const habitDayColumn = (habitWidth - 190) / 31;
+    const habitLeft = 190 + habitDayColumn / 2;
+    const habitRight = habitWidth - habitDayColumn / 2;
+
+    expect(habitX24).toBeGreaterThanOrEqual(habitMinX);
+    expect(habitX31).toBeGreaterThan(habitX24);
+    expect(habitX31).toBeLessThanOrEqual(habitMinX + habitWidth);
+    expect(habitX24).toBeCloseTo(habitLeft + (23 / 30) * (habitRight - habitLeft), 1);
+    expect(habitX31).toBeCloseTo(habitRight, 1);
+
+    fireEvent.mouseEnter(point24);
+    expect(point24.classList.contains("is-active")).toBe(true);
+    expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain("50%");
+    expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain(
+      "1 of 2 habits",
+    );
+
+    fireEvent.mouseLeave(point24);
+    expect(point24.classList.contains("is-active")).toBe(false);
+
+    fireEvent.focus(point31);
+    expect(point31.classList.contains("is-active")).toBe(true);
+    expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain("100%");
+    expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain(
+      "2 of 2 habits",
+    );
+  });
+
+  it("keeps mood and energy chart points interactive through the 24th and 31st", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const onSelectDate = vi.fn();
+    const moodEntries = [
+      { date: "2026-12-24", mood: 8, energy: 6 },
+      { date: "2026-12-31", mood: 5, energy: 9 },
+    ].map((entry, index) => ({
+      ...entry,
+      id: `mood-december-${index}`,
+      hour: 9,
+      note: null,
+      activity: null,
+      createdAt: `${entry.date}T09:00:00.000Z`,
+      updatedAt: `${entry.date}T09:00:00.000Z`,
+    }));
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 11, 1),
+        today: new Date(2026, 11, 31),
+        habits,
+        entries: [],
+        moodEntries,
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate,
+        onSave: vi.fn(),
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    const graph = screen.getByRole("group", {
+      name: "Daily average mood and energy for this month",
+    });
+    const point24 = within(graph).getByRole("button", {
+      name: "2026-12-24: mood 8.0, energy 6.0",
+    });
+    const point31 = within(graph).getByRole("button", {
+      name: "2026-12-31: mood 5.0, energy 9.0",
+    });
+    const moodHit24 = point24.querySelector(
+      'circle.chart-hit-target[data-chart-date="2026-12-24"]',
+    );
+    const moodHit31 = point31.querySelector(
+      'circle.chart-hit-target[data-chart-date="2026-12-31"]',
+    );
+    expect(moodHit24).not.toBeNull();
+    expect(moodHit31).not.toBeNull();
+
+    const moodViewBox = graph.getAttribute("viewBox")?.trim().split(/\s+/).map(Number);
+    expect(moodViewBox).toHaveLength(4);
+    const [moodMinX, , moodWidth] = moodViewBox as [number, number, number, number];
+    const moodX24 = Number(moodHit24?.getAttribute("cx"));
+    const moodX31 = Number(moodHit31?.getAttribute("cx"));
+    const moodLeft = moodMinX + 34;
+    const moodRight = moodMinX + moodWidth - 12;
+
+    expect(moodX24).toBeGreaterThanOrEqual(moodLeft);
+    expect(moodX24).toBeLessThan(moodX31);
+    expect(moodX31).toBeLessThanOrEqual(moodRight);
+    expect(moodX24).toBeCloseTo(moodLeft + (23 / 30) * (moodRight - moodLeft), 1);
+    expect(moodX31).toBeCloseTo(moodRight, 1);
+
+    fireEvent.mouseEnter(point24);
+    expect(point24.classList.contains("is-active")).toBe(true);
+    expect(screen.getByText("24 · Mood 8.0 · Energy 6.0")).toBeTruthy();
+    fireEvent.mouseLeave(point24);
+
+    fireEvent.focus(point31);
+    expect(point31.classList.contains("is-active")).toBe(true);
+    expect(screen.getByText("31 · Mood 5.0 · Energy 9.0")).toBeTruthy();
+  });
+
   it("shows a private descriptive activity and mood comparison when the sample is sufficient", () => {
     vi.stubGlobal(
       "ResizeObserver",

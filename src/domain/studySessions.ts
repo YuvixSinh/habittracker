@@ -19,6 +19,7 @@ export type StudySessionSegment = { startedAt: string; endedAt: string };
 export type StudySubject = { id: string; name: string; color: string };
 
 export const STUDY_STORAGE_KEY = "daymark.focus.v1";
+export const STUDY_RECOVERY_STORAGE_KEY = "daymark.focus.recovery.v1";
 export const STUDY_SESSIONS_EVENT = "daymark:study-sessions";
 
 type LegacySession = Partial<StudySession> & { endedAt: string; durationMinutes?: number };

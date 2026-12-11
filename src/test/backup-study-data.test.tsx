@@ -128,6 +128,57 @@ describe("study data in backups", () => {
     expect(exportMock).toHaveBeenCalledWith("C:/backups/daymark.json", backupStudyData);
   });
 
+  it("cancels export when the local study history is malformed JSON", async () => {
+    localStorage.setItem(STUDY_STORAGE_KEY, "{not valid JSON");
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Export backup" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Study history is unreadable");
+    expect(exportMock).not.toHaveBeenCalled();
+  });
+
+  it("cancels export rather than dropping an invalid study session row", async () => {
+    localStorage.setItem(
+      STUDY_STORAGE_KEY,
+      JSON.stringify({
+        sessions: [backupSession, { endedAt: "invalid" }],
+        subjects: [backupSubject],
+      }),
+    );
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Export backup" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "invalid sessions or subjects",
+    );
+    expect(exportMock).not.toHaveBeenCalled();
+  });
+
+  it("preserves empty and legacy study storage when collections are missing", async () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Export backup" }));
+    await screen.findByText(
+      "Backup exported successfully. The JSON file is saved on this computer.",
+    );
+    expect(exportMock).toHaveBeenCalledWith("C:/backups/daymark.json", {
+      sessions: [],
+      subjects: [],
+    });
+
+    exportMock.mockClear();
+    localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify({ sessions: [currentSession] }));
+    fireEvent.click(screen.getByRole("button", { name: "Export backup" }));
+    await waitFor(() => {
+      expect(exportMock).toHaveBeenCalledWith("C:/backups/daymark.json", {
+        sessions: [currentSession],
+        subjects: [],
+      });
+    });
+  });
+
   it("restores timer sessions and subjects only after the database import succeeds", async () => {
     setCurrentStudyState();
     validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });

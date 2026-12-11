@@ -27,7 +27,7 @@ The current Windows release workflow creates an **unsigned draft installer**. Ke
 
 ## Development setup
 
-For a Windows development build, install Node.js 22 or newer, Rust with the stable MSVC toolchain, Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK, and Git.
+For a Windows development build, install Node.js 22.12.0 or newer, Rust with the stable MSVC toolchain, Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK, and Git.
 
 ```powershell
 git clone https://github.com/YuvixSinh/habittracker.git

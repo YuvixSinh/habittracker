@@ -67,12 +67,8 @@ describe("backup summary validation", () => {
             subjectName: "Biology",
             subjectColor: "#aabbcc",
           },
-          { endedAt: "invalid" },
         ],
-        subjects: [
-          { id: "bio", name: "Biology", color: "#aabbcc" },
-          { id: "bad", name: "", color: "red" },
-        ],
+        subjects: [{ id: "bio", name: "Biology", color: "#aabbcc" }],
       },
     });
 
@@ -81,6 +77,93 @@ describe("backup summary validation", () => {
     expect(summary.studyData?.sessions[0].notes).toBe("Biology");
     expect(summary.studyData?.subjects).toEqual([{ id: "bio", name: "Biology", color: "#aabbcc" }]);
   });
+
+  it("rejects malformed study data instead of treating it as a legacy backup", () => {
+    expect(() =>
+      parseBackupSummary({
+        exportedAt: "2026-11-18T10:00:00Z",
+        habitsCount: 0,
+        habitEntriesCount: 0,
+        moodEntriesCount: 0,
+        journalEntriesCount: 0,
+        studyData: { sessions: [] },
+      }),
+    ).toThrow("Study data is incomplete");
+  });
+
+  it("rejects a study summary that would drop an invalid session row", () => {
+    expect(() =>
+      parseBackupSummary({
+        exportedAt: "2026-11-18T10:00:00Z",
+        habitsCount: 0,
+        habitEntriesCount: 0,
+        moodEntriesCount: 0,
+        journalEntriesCount: 0,
+        studyData: {
+          sessions: [{ endedAt: "invalid" }],
+          subjects: [],
+        },
+      }),
+    ).toThrow("invalid sessions or subjects");
+  });
+
+  it("rejects a study summary that would drop an invalid subject row", () => {
+    expect(() =>
+      parseBackupSummary({
+        exportedAt: "2026-11-18T10:00:00Z",
+        habitsCount: 0,
+        habitEntriesCount: 0,
+        moodEntriesCount: 0,
+        journalEntriesCount: 0,
+        studyData: {
+          sessions: [],
+          subjects: [{ id: "bad", name: "", color: "red" }],
+        },
+      }),
+    ).toThrow("invalid sessions or subjects");
+  });
+
+  it.each([
+    ["notes", { notes: 42 }],
+    ["task ID", { taskId: 42 }],
+    ["subject color", { subjectColor: "yellow" }],
+  ])(
+    "rejects malformed present session %s without rejecting absent legacy fields",
+    (_, metadata) => {
+      const baseSession = {
+        id: "session-1",
+        startedAt: "2026-11-18T10:00:00Z",
+        endedAt: "2026-11-18T10:30:00Z",
+        durationSeconds: 1800,
+      };
+      const validSummary = {
+        exportedAt: "2026-11-18T10:00:00Z",
+        habitsCount: 0,
+        habitEntriesCount: 0,
+        moodEntriesCount: 0,
+        journalEntriesCount: 0,
+      };
+
+      expect(() =>
+        parseBackupSummary({
+          ...validSummary,
+          studyData: { sessions: [{ ...baseSession, ...metadata }], subjects: [] },
+        }),
+      ).toThrow("invalid session details");
+      expect(
+        parseBackupSummary({
+          ...validSummary,
+          studyData: { sessions: [baseSession], subjects: [] },
+        }).studyData?.sessions,
+      ).toHaveLength(1);
+      expect(
+        parseBackupSummary({
+          ...validSummary,
+          studyData: { sessions: [{ ...baseSession, notes: null }], subjects: [] },
+        }).studyData?.sessions[0].notes,
+      ).toBe("");
+    },
+  );
 
   it("rejects invalid dates and negative, fractional, or missing counts", () => {
     const valid = {
@@ -132,6 +215,27 @@ describe("backup export API", () => {
       destinationPath: "C:/backups/daymark.json",
       studyData,
     });
+  });
+
+  it("does not invoke export when study data contains an invalid row", async () => {
+    invokeMock.mockClear();
+    await expect(
+      backupApi.exportTo("C:/backups/daymark.json", {
+        sessions: [
+          {
+            id: "invalid-session",
+            startedAt: "2026-11-18T10:00:00Z",
+            endedAt: "invalid",
+            durationSeconds: 1800,
+            taskId: null,
+            taskTitle: null,
+            notes: "",
+          },
+        ],
+        subjects: [],
+      }),
+    ).rejects.toThrow("invalid sessions or subjects");
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 });
 

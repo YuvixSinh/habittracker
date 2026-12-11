@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildMonthGrid,
   calculateDailyCompletion,
@@ -17,7 +17,7 @@ import { moodAverages } from "../domain/mood";
 import type { MoodEntry } from "../types/models";
 import { ActivityMoodInsight } from "./ActivityMoodInsight";
 import ChartValueTooltip from "./ChartValueTooltip";
-import { nearestChartHitTarget } from "./chartHitTesting";
+import { nearestChartHitTarget, nearestChartPoint } from "./chartHitTesting";
 
 type Props = {
   month: Date;
@@ -496,11 +496,33 @@ function MonthlyMoodChart({
     return left + (daysInMonth <= 1 ? 0 : ((day - 1) / (daysInMonth - 1)) * (right - left));
   };
   const yFor = (score: number) => bottom - ((score - 1) / 9) * (bottom - top);
+  const seriesPoints = (key: "mood" | "energy") =>
+    days.flatMap((day) => {
+      const value = day[key];
+      return value === null
+        ? []
+        : [
+            {
+              date: day.date,
+              mood: day.mood,
+              energy: day.energy,
+              x: xFor(day.date),
+              y: yFor(value),
+            },
+          ];
+    });
   const points = (key: "mood" | "energy") =>
-    days
-      .map((day) => (day[key] === null ? null : `${xFor(day.date)},${yFor(day[key] as number)}`))
-      .filter(Boolean)
+    seriesPoints(key)
+      .map((point) => `${point.x},${point.y}`)
       .join(" ");
+  const activateNearestDay = (event: MouseEvent<SVGPolylineElement>, key: "mood" | "energy") => {
+    const nearest = nearestChartPoint(
+      event.currentTarget.ownerSVGElement,
+      event,
+      seriesPoints(key),
+    );
+    if (nearest) setActiveDate(nearest.date);
+  };
   const activeDay = days.find((day) => day.date === activeDate);
   const activeValues = activeDay
     ? [activeDay.mood, activeDay.energy].filter((value): value is number => value !== null)
@@ -557,6 +579,42 @@ function MonthlyMoodChart({
               points={points("energy")}
               className={`monthly-energy-line ${activeDay?.energy !== null && activeDay?.energy !== undefined ? "is-active" : ""}`}
             />
+          )}
+          {points("mood") && (
+            <>
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: Pointer hit area; the day buttons remain keyboard-accessible. */}
+              <polyline
+                points={points("mood")}
+                data-testid="monthly-mood-line-hit-target"
+                focusable="false"
+                fill="none"
+                stroke="transparent"
+                strokeWidth="24"
+                pointerEvents="stroke"
+                cursor="pointer"
+                onMouseEnter={(event) => activateNearestDay(event, "mood")}
+                onMouseMove={(event) => activateNearestDay(event, "mood")}
+                onMouseLeave={() => setActiveDate(pinnedDate)}
+              />
+            </>
+          )}
+          {points("energy") && (
+            <>
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: Pointer hit area; the day buttons remain keyboard-accessible. */}
+              <polyline
+                points={points("energy")}
+                data-testid="monthly-energy-line-hit-target"
+                focusable="false"
+                fill="none"
+                stroke="transparent"
+                strokeWidth="24"
+                pointerEvents="stroke"
+                cursor="pointer"
+                onMouseEnter={(event) => activateNearestDay(event, "energy")}
+                onMouseMove={(event) => activateNearestDay(event, "energy")}
+                onMouseLeave={() => setActiveDate(pinnedDate)}
+              />
+            </>
           )}
           {days.map((day) => {
             const mood = day.mood ?? 0;
@@ -754,6 +812,22 @@ function HabitProgressChart({
                 (point): point is NonNullable<typeof point> => point !== null,
               );
               if (!path) return null;
+              const pointData = (point: (typeof validPoints)[number]) => ({
+                habitId: habit.id,
+                habitName: habit.name,
+                date: point.date,
+                value: point.value,
+                x: point.x,
+                y: point.y,
+              });
+              const activateNearestPoint = (event: React.MouseEvent<SVGPathElement>) => {
+                const nearest = nearestChartPoint(
+                  event.currentTarget.ownerSVGElement,
+                  event,
+                  validPoints,
+                );
+                if (nearest) setActivePoint(pointData(nearest));
+              };
               return (
                 <g key={habit.id}>
                   <path
@@ -763,16 +837,23 @@ function HabitProgressChart({
                   >
                     <title>{habit.name}</title>
                   </path>
+                  {/* biome-ignore lint/a11y/noStaticElementInteractions: Pointer-only chart hit path; the plotted points remain separately keyboard-focusable. */}
+                  <path
+                    d={path}
+                    data-testid="habit-progress-line-hit-target"
+                    focusable="false"
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth="24"
+                    pointerEvents="stroke"
+                    cursor="pointer"
+                    onMouseEnter={activateNearestPoint}
+                    onMouseMove={activateNearestPoint}
+                    onMouseLeave={() => setActivePoint(pinnedPoint)}
+                  />
                   {validPoints.map((point) => {
-                    const pointData = {
-                      habitId: habit.id,
-                      habitName: habit.name,
-                      date: point.date,
-                      value: point.value,
-                      x: point.x,
-                      y: point.y,
-                    };
-                    const activatePoint = () => setActivePoint(pointData);
+                    const selectedPointData = pointData(point);
+                    const activatePoint = () => setActivePoint(selectedPointData);
                     const pinPoint = (event: React.MouseEvent<SVGCircleElement>) => {
                       const hitTarget = nearestChartHitTarget(
                         event.currentTarget.ownerSVGElement,
@@ -787,7 +868,7 @@ function HabitProgressChart({
                             x: Number(hitTarget.dataset.chartX ?? point.x),
                             y: Number(hitTarget.dataset.chartY ?? point.y),
                           }
-                        : pointData;
+                        : selectedPointData;
                       setPinnedPoint(selectedPoint);
                       setActivePoint(selectedPoint);
                     };
@@ -804,6 +885,7 @@ function HabitProgressChart({
                           data-chart-value={point.value}
                           data-chart-x={point.x}
                           data-chart-y={point.y}
+                          style={{ pointerEvents: "none" }}
                         />
                         <circle
                           cx={point.x}
@@ -822,8 +904,8 @@ function HabitProgressChart({
                           onKeyDown={(event) => {
                             if (event.key === "Enter" || event.key === " ") {
                               event.preventDefault();
-                              setPinnedPoint(pointData);
-                              setActivePoint(pointData);
+                              setPinnedPoint(selectedPointData);
+                              setActivePoint(selectedPointData);
                             }
                           }}
                         />

@@ -8,12 +8,17 @@ import {
 } from "../domain/focusTimerPreferences";
 import {
   normalizeStudySessions,
+  STUDY_RECOVERY_STORAGE_KEY,
   STUDY_STORAGE_KEY,
   studySessionSliceForDate,
 } from "../domain/studySessions";
 
 const stored = new Map<string, string>();
 const onSessionsChange = vi.fn();
+const findRecoveryCopy = (raw: string) =>
+  [...stored.entries()].find(
+    ([key, value]) => key.startsWith(`${STUDY_RECOVERY_STORAGE_KEY}.`) && value === raw,
+  );
 
 beforeEach(() => {
   stored.clear();
@@ -136,6 +141,219 @@ describe("study timer controls and preferences", () => {
     expect(finalState.sessions[0].notes).toBe("Reviewed chapter two");
     expect(finalState.pendingSession).toBeNull();
     expect(finalState.sessionNotes).toBe("");
+  });
+
+  it("keeps all previous study sessions when saving beyond 250", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
+    const existingSessions = Array.from({ length: 250 }, (_, index) => {
+      const endedAt = new Date(Date.UTC(2026, 0, 1, 0, index + 1)).toISOString();
+      return {
+        id: `previous-session-${index}`,
+        startedAt: new Date(Date.parse(endedAt) - 60_000).toISOString(),
+        endedAt,
+        durationSeconds: 60,
+        taskId: null,
+        taskTitle: null,
+        notes: `Previous notes ${index}`,
+        subjectId: null,
+        subjectName: null,
+        subjectColor: null,
+      };
+    });
+    stored.set(STUDY_STORAGE_KEY, JSON.stringify({ sessions: existingSessions }));
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /Start stopwatch/ }));
+    act(() => vi.advanceTimersByTime(60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+    await act(async () => {
+      fireEvent.submit(
+        screen.getByRole("textbox", { name: "Study session notes" }).closest("form")!,
+      );
+    });
+
+    const savedSessions = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions;
+    expect(savedSessions).toHaveLength(251);
+    const savedIds = new Set(savedSessions.map((session: { id: string }) => session.id));
+    expect(existingSessions.every((session) => savedIds.has(session.id))).toBe(true);
+    expect(savedIds.size).toBe(251);
+    const previousIds = new Set(existingSessions.map((session) => session.id));
+    const newlySaved = savedSessions.filter(
+      (session: { id: string }) => !previousIds.has(session.id),
+    );
+    expect(newlySaved).toHaveLength(1);
+    expect(newlySaved[0].durationSeconds).toBe(60);
+    expect(
+      savedSessions.find((session: { id: string }) => session.id === "previous-session-0")?.notes,
+    ).toBe("Previous notes 0");
+  });
+
+  it("shows a warning when a study session cannot be saved and clears it after a successful retry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
+    let shouldFail = false;
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (shouldFail) throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+        stored.set(key, value);
+      },
+    });
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /Start stopwatch/ }));
+    act(() => vi.advanceTimersByTime(60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+    shouldFail = true;
+    await act(async () => {
+      fireEvent.submit(
+        screen.getByRole("textbox", { name: "Study session notes" }).closest("form")!,
+      );
+    });
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Timer changes couldn’t be saved on this device.",
+    );
+    expect(screen.getByRole("button", { name: "Retry save" })).toBeTruthy();
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toHaveLength(0);
+
+    shouldFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    const savedState = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
+    expect(savedState.sessions).toHaveLength(1);
+    expect(savedState.sessions[0].notes).toBe("");
+  });
+
+  it.each([
+    ["unreadable JSON", "{unfinished"],
+    ["malformed session rows", JSON.stringify({ sessions: [{ id: "broken-session" }] })],
+    [
+      "malformed subject rows",
+      JSON.stringify({ sessions: [], subjects: [{ id: "broken-subject" }] }),
+    ],
+    [
+      "malformed closed session segments",
+      JSON.stringify({ closedSegments: [{ startedAt: "broken", endedAt: "broken" }] }),
+    ],
+  ])("preserves %s on mount and keeps a recovery copy after starting fresh", (_issue, raw) => {
+    stored.set(STUDY_STORAGE_KEY, raw);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    expect(screen.getByRole("alert").textContent).toContain("Timer saving is paused");
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(raw);
+    expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
+
+    fireEvent.click(screen.getByRole("button", { name: "Start new study history" }));
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([]);
+    expect(findRecoveryCopy(raw)?.[1]).toBe(raw);
+  });
+
+  it("keeps an earlier recovery copy when a later corrupt value is found", () => {
+    const earlierRecovery = "previous corrupt study data";
+    const currentCorruptValue = "{new corruption";
+    stored.set(STUDY_RECOVERY_STORAGE_KEY, earlierRecovery);
+    stored.set(STUDY_STORAGE_KEY, currentCorruptValue);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    expect(screen.getByRole("status").textContent).toContain("recovery copy");
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(currentCorruptValue);
+    expect(stored.get(STUDY_RECOVERY_STORAGE_KEY)).toBe(earlierRecovery);
+    expect(findRecoveryCopy(currentCorruptValue)?.[1]).toBe(currentCorruptValue);
+  });
+
+  it("reports storage read failures without writing over the primary value before explicit reset", () => {
+    const original = "{unreadable but retained by the device}";
+    stored.set(STUDY_STORAGE_KEY, original);
+    const setItem = vi.fn((key: string, value: string) => stored.set(key, value));
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => {
+        if (key === STUDY_STORAGE_KEY)
+          throw new DOMException("Storage unavailable", "SecurityError");
+        return stored.get(key) ?? null;
+      },
+      setItem,
+    });
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "could not access the saved study history",
+    );
+    expect(screen.getByRole("status").textContent).toContain(
+      "could not read the original storage value",
+    );
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    expect(setItem).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start new study history" }));
+
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([]);
+    expect(setItem).toHaveBeenCalledWith(STUDY_STORAGE_KEY, expect.any(String));
+  });
+
+  it("does not overwrite recovery history when checking for a free recovery key fails", () => {
+    const original = "{corrupt focus data";
+    stored.set(STUDY_STORAGE_KEY, original);
+    const setItem = vi.fn((key: string, value: string) => stored.set(key, value));
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => {
+        if (key.startsWith(`${STUDY_RECOVERY_STORAGE_KEY}.`)) {
+          throw new DOMException("Storage unavailable", "SecurityError");
+        }
+        return stored.get(key) ?? null;
+      },
+      setItem,
+    });
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    expect(screen.getByRole("status").textContent).toContain(
+      "could not verify or store a recovery copy",
+    );
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it("reports recovery-copy write failures and preserves the original until the user resets", () => {
+    const original = "{corrupt focus data";
+    stored.set(STUDY_STORAGE_KEY, original);
+    let recoveryWriteFails = true;
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (recoveryWriteFails && key.startsWith(STUDY_RECOVERY_STORAGE_KEY)) {
+          throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+        }
+        stored.set(key, value);
+      },
+    });
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    expect(screen.getByRole("status").textContent).toContain(
+      "could not verify or store a recovery copy",
+    );
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    expect(findRecoveryCopy(original)).toBeUndefined();
+
+    recoveryWriteFails = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry recovery copy" }));
+    expect(screen.getByRole("status").textContent).toContain(
+      "recovery copy of the original data is saved",
+    );
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    expect(findRecoveryCopy(original)?.[1]).toBe(original);
+
+    fireEvent.click(screen.getByRole("button", { name: "Start new study history" }));
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([]);
+    expect(findRecoveryCopy(original)?.[1]).toBe(original);
   });
 
   it("keeps the linked task on a running session when Planner changes the visible date range", async () => {

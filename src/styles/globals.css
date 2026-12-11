@@ -4613,6 +4613,26 @@ button:not(:disabled):active {
 .focus-panel > h2 {
   font-size: 21px;
 }
+.focus-recovery-panel {
+  display: grid;
+  gap: 12px;
+  max-width: 720px;
+  padding: 22px;
+}
+.focus-recovery-panel h2,
+.focus-recovery-alert,
+.focus-recovery-status {
+  margin: 0;
+}
+.focus-recovery-status {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+.focus-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .focus-modes {
   flex-wrap: wrap;
   justify-content: center;
@@ -4649,6 +4669,21 @@ button:not(:disabled):active {
   color: var(--ink-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.focus-storage-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.focus-storage-warning p {
+  flex: 1;
+  margin: 0;
+}
+.focus-storage-warning .secondary-button {
+  flex: 0 0 auto;
 }
 .focus-history {
   padding-top: 12px;
@@ -4780,7 +4815,20 @@ button:not(:disabled):active {
   flex-wrap: wrap;
 }
 .planner-calendar-toolbar .planner-month-nav {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 38px;
+  flex: 0 1 360px;
+  width: min(100%, 360px);
+  min-width: 0;
+  gap: 0;
   margin: 10px 0;
+}
+.planner-calendar-toolbar .planner-month-nav > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .planner-calendar-toolbar .planner-view-switch {
   flex-shrink: 0;

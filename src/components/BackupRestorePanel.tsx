@@ -5,6 +5,7 @@ import {
   backupApi,
   errorMessage,
   normalizeStudyBackupData,
+  type StudyBackupData,
 } from "../api/backup";
 import { formatLocalDate } from "../domain/dates";
 import {
@@ -14,13 +15,31 @@ import {
   STUDY_STORAGE_KEY,
 } from "../domain/studySessions";
 
-function getCurrentStudyData() {
+function getCurrentStudyData(): StudyBackupData {
+  let serialized: string | null;
   try {
-    const stored = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");
-    return normalizeStudyBackupData(stored) ?? { sessions: [], subjects: [] };
+    serialized = localStorage.getItem(STUDY_STORAGE_KEY);
   } catch {
-    return { sessions: [], subjects: [] };
+    throw new Error("Study history could not be read on this device. The backup was cancelled.");
   }
+  if (serialized === null) return { sessions: [], subjects: [] };
+
+  let stored: unknown;
+  try {
+    stored = JSON.parse(serialized);
+  } catch {
+    throw new Error("Study history is unreadable. The backup was cancelled to avoid omitting it.");
+  }
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) {
+    throw new Error("Study history is malformed. The backup was cancelled to avoid omitting it.");
+  }
+
+  const saved = stored as Record<string, unknown>;
+  // Older timer state may not have separate session or subject collections.
+  // Keep any valid legacy collection and default only the missing one.
+  const sessions = Object.hasOwn(saved, "sessions") ? saved.sessions : [];
+  const subjects = Object.hasOwn(saved, "subjects") ? saved.subjects : [];
+  return normalizeStudyBackupData({ sessions, subjects });
 }
 
 function restoreStudyData(data: NonNullable<BackupSummary["studyData"]>) {

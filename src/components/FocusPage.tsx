@@ -12,6 +12,7 @@ import {
   normalizeStudySessions,
   normalizeStudySubjects,
   publishStudySessions,
+  STUDY_RECOVERY_STORAGE_KEY,
   STUDY_STORAGE_KEY,
   type StudySession,
   type StudySessionSegment,
@@ -61,11 +62,61 @@ const timerPreferencesValueFor = (
   preferences: ReturnType<typeof loadFocusTimerPreferences>,
 ) => (mode === "focus" ? preferences.focusMinutes : preferences.breakMinutes);
 
-function loadState(): SavedState {
+type StudyStateLoad = {
+  state: SavedState;
+  recoveryRaw: string | null;
+  recoveryReason: string | null;
+};
+
+function loadState(): StudyStateLoad {
+  let raw: string | null = null;
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_STATE;
+    raw = globalThis.localStorage.getItem(STUDY_STORAGE_KEY);
+    if (raw === null) return { state: DEFAULT_STATE, recoveryRaw: null, recoveryReason: null };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return {
+        state: DEFAULT_STATE,
+        recoveryRaw: raw,
+        recoveryReason: "The saved study history is not valid JSON.",
+      };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {
+        state: DEFAULT_STATE,
+        recoveryRaw: raw,
+        recoveryReason: "The saved study history has an invalid format.",
+      };
+    }
     const stored = parsed as Record<string, unknown>;
+    if (
+      (Object.hasOwn(stored, "sessions") &&
+        (!Array.isArray(stored.sessions) ||
+          normalizeStudySessions(stored.sessions).length !== stored.sessions.length)) ||
+      (Object.hasOwn(stored, "subjects") &&
+        (!Array.isArray(stored.subjects) ||
+          normalizeStudySubjects(stored.subjects).length !== stored.subjects.length)) ||
+      (Object.hasOwn(stored, "pendingSession") &&
+        stored.pendingSession !== null &&
+        normalizePendingSession(stored.pendingSession) === null) ||
+      (Object.hasOwn(stored, "closedSegments") &&
+        normalizeStudySegments(stored.closedSegments) === null) ||
+      (Object.hasOwn(stored, "startedAt") &&
+        stored.startedAt !== null &&
+        (typeof stored.startedAt !== "string" || parseIsoTimestamp(stored.startedAt) === null)) ||
+      (Object.hasOwn(stored, "activeSegmentStartedAt") &&
+        stored.activeSegmentStartedAt !== null &&
+        (typeof stored.activeSegmentStartedAt !== "string" ||
+          parseIsoTimestamp(stored.activeSegmentStartedAt) === null))
+    ) {
+      return {
+        state: DEFAULT_STATE,
+        recoveryRaw: raw,
+        recoveryReason: "The saved study history contains an invalid session or subject.",
+      };
+    }
     const legacyTimer = stored.mode !== undefined || stored.remainingMs !== undefined;
     const style: TimerStyle =
       stored.style === "pomodoro" || stored.style === "stopwatch"
@@ -152,32 +203,55 @@ function loadState(): SavedState {
     const hasSavedPendingSession =
       pendingSession !== null && sessions.some((session) => session.id === pendingSession.id);
     return {
-      ...DEFAULT_STATE,
-      ...stored,
-      style,
-      mode,
-      endsAt,
-      remainingMs,
-      startedAt,
-      closedSegments,
-      activeSegmentStartedAt,
-      segmentTrackingAvailable,
-      subjectId: subjects.some((subject) => subject.id === stored.subjectId)
-        ? (stored.subjectId as string)
-        : "",
-      activeTaskSnapshot,
-      subjects,
-      sessions,
-      pendingSession: hasSavedPendingSession ? null : pendingSession,
-      sessionNotes: hasSavedPendingSession
-        ? ""
-        : typeof stored.sessionNotes === "string"
-          ? stored.sessionNotes.slice(0, 1000)
+      state: {
+        ...DEFAULT_STATE,
+        ...stored,
+        style,
+        mode,
+        endsAt,
+        remainingMs,
+        startedAt,
+        closedSegments,
+        activeSegmentStartedAt,
+        segmentTrackingAvailable,
+        subjectId: subjects.some((subject) => subject.id === stored.subjectId)
+          ? (stored.subjectId as string)
           : "",
+        activeTaskSnapshot,
+        subjects,
+        sessions,
+        pendingSession: hasSavedPendingSession ? null : pendingSession,
+        sessionNotes: hasSavedPendingSession
+          ? ""
+          : typeof stored.sessionNotes === "string"
+            ? stored.sessionNotes.slice(0, 1000)
+            : "",
+      },
+      recoveryRaw: null,
+      recoveryReason: null,
     };
   } catch {
-    return DEFAULT_STATE;
+    return {
+      state: DEFAULT_STATE,
+      recoveryRaw: raw,
+      recoveryReason: "Daymark could not access the saved study history.",
+    };
   }
+}
+
+function saveStudyRecoveryCopy(raw: string): string {
+  const storage = globalThis.localStorage;
+  const nonce =
+    globalThis.crypto?.randomUUID?.() ??
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  let key = `${STUDY_RECOVERY_STORAGE_KEY}.${nonce}`;
+  let suffix = 1;
+  while (storage.getItem(key) !== null) {
+    key = `${STUDY_RECOVERY_STORAGE_KEY}.${nonce}.${suffix}`;
+    suffix += 1;
+  }
+  storage.setItem(key, raw);
+  return key;
 }
 
 function normalizePendingSession(value: unknown): PendingSession | null {
@@ -270,8 +344,9 @@ export function FocusPage({
   tasksLoadFailed?: boolean;
 }) {
   const [timerPreferences, setTimerPreferences] = useState(loadFocusTimerPreferences);
+  const [studyLoad] = useState(loadState);
   const [saved, setSaved] = useState<SavedState>(() => {
-    const state = loadState();
+    const state = studyLoad.state;
     const defaultMs = (state.mode === "focus" ? 25 : 5) * 60_000;
     return state.style === "pomodoro" &&
       state.endsAt === null &&
@@ -283,6 +358,15 @@ export function FocusPage({
         }
       : state;
   });
+  const [storageRecovery, setStorageRecovery] = useState(studyLoad.recoveryReason !== null);
+  const [recoveryCopyStatus, setRecoveryCopyStatus] = useState<"pending" | "saved" | "failed">(
+    studyLoad.recoveryReason === null
+      ? "saved"
+      : studyLoad.recoveryRaw === null
+        ? "failed"
+        : "pending",
+  );
+  const [storageWarning, setStorageWarning] = useState(false);
   const [now, setNow] = useState(Date.now());
   const pendingSession = saved.pendingSession;
   const sessionNotes = saved.sessionNotes;
@@ -292,16 +376,32 @@ export function FocusPage({
   const subjectNameInputRef = useRef<HTMLInputElement>(null);
   const sessionNotesRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
+    if (studyLoad.recoveryReason === null) return;
+    if (studyLoad.recoveryRaw === null) {
+      setRecoveryCopyStatus("failed");
+      return;
+    }
+    try {
+      saveStudyRecoveryCopy(studyLoad.recoveryRaw);
+      setRecoveryCopyStatus("saved");
+    } catch {
+      setRecoveryCopyStatus("failed");
+    }
+  }, [studyLoad]);
+  useEffect(() => {
+    if (storageRecovery) return;
     try {
       globalThis.localStorage?.setItem(STUDY_STORAGE_KEY, JSON.stringify(saved));
+      setStorageWarning(false);
     } catch {
-      /* Storage can be unavailable in private or test contexts. */
+      setStorageWarning(true);
     }
-  }, [saved]);
+  }, [saved, storageRecovery]);
   useEffect(() => {
+    if (storageRecovery) return;
     onSessionsChange(saved.sessions);
     publishStudySessions(saved.sessions);
-  }, [saved.sessions, onSessionsChange]);
+  }, [saved.sessions, onSessionsChange, storageRecovery]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -527,10 +627,66 @@ export function FocusPage({
           : timerPreferencesValueFor(state.mode, timerPreferences) * 60_000,
       sessions: state.sessions.some((session) => session.id === pendingSession.id)
         ? state.sessions
-        : [{ ...pendingSession, notes: sessionNotes.trim() }, ...state.sessions].slice(0, 250),
+        : [{ ...pendingSession, notes: sessionNotes.trim() }, ...state.sessions],
       pendingSession: state.pendingSession?.id === pendingSession.id ? null : state.pendingSession,
       sessionNotes: state.pendingSession?.id === pendingSession.id ? "" : state.sessionNotes,
     }));
+  }
+
+  function retryRecoveryCopy() {
+    if (studyLoad.recoveryRaw === null) {
+      setRecoveryCopyStatus("failed");
+      return;
+    }
+    try {
+      saveStudyRecoveryCopy(studyLoad.recoveryRaw);
+      setRecoveryCopyStatus("saved");
+    } catch {
+      setRecoveryCopyStatus("failed");
+    }
+  }
+
+  function continueWithNewStudyHistory() {
+    setSaved(DEFAULT_STATE);
+    setStorageWarning(false);
+    setStorageRecovery(false);
+  }
+
+  if (storageRecovery) {
+    const recoveryMessage =
+      recoveryCopyStatus === "saved"
+        ? "A recovery copy of the original data is saved on this device."
+        : recoveryCopyStatus === "pending"
+          ? "Saving a recovery copy of the original data…"
+          : studyLoad.recoveryRaw === null
+            ? "Daymark could not read the original storage value, so it could not create a recovery copy."
+            : "Daymark could not verify or store a recovery copy. Device storage may be unavailable or full.";
+
+    return (
+      <div className="focus-page">
+        <section className="panel focus-recovery-panel" aria-labelledby="focus-recovery-title">
+          <p className="eyebrow">STUDY HISTORY NEEDS ATTENTION</p>
+          <h2 id="focus-recovery-title">Saved study history couldn’t be read</h2>
+          <p role="alert" className="focus-recovery-alert">
+            {studyLoad.recoveryReason} Timer saving is paused so the original data will not be
+            overwritten. Starting new study history will replace it.
+          </p>
+          <p className="focus-recovery-status" role="status">
+            {recoveryMessage}
+          </p>
+          <div className="focus-recovery-actions">
+            {studyLoad.recoveryRaw !== null && recoveryCopyStatus === "failed" && (
+              <button type="button" className="secondary-button" onClick={retryRecoveryCopy}>
+                Retry recovery copy
+              </button>
+            )}
+            <button type="button" className="primary-button" onClick={continueWithNewStudyHistory}>
+              Start new study history
+            </button>
+          </div>
+        </section>
+      </div>
+    );
   }
 
   return (
@@ -816,6 +972,21 @@ export function FocusPage({
               </span>
             </div>
           </form>
+        )}
+        {storageWarning && (
+          <div className="error-message focus-storage-warning">
+            <p role="alert">
+              Timer changes couldn’t be saved on this device. Free up storage and retry; your latest
+              changes may be lost if you close Daymark.
+            </p>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setSaved((state) => ({ ...state }))}
+            >
+              Retry save
+            </button>
+          </div>
         )}
         <p className="focus-session-count">
           {formatDuration(

@@ -24,7 +24,7 @@ import { type MoodInput, moodApi } from "./api/mood";
 import { TODO_ITEMS_CHANGED_EVENT, todosApi } from "./api/todos";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import ChartValueTooltip from "./components/ChartValueTooltip";
-import { nearestChartHitTarget } from "./components/chartHitTesting";
+import { nearestChartHitTarget, nearestChartPoint } from "./components/chartHitTesting";
 import { DailyStudySummary } from "./components/DailyStudySummary";
 import { FocusTimerSettings } from "./components/FocusTimerSettings";
 import { GoogleCalendarSettings } from "./components/GoogleCalendarSettings";
@@ -2274,8 +2274,23 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
   const xFor = (hour: number) => left + (hour / 23) * (right - left);
   const yFor = (score: number) => bottom - ((score - 1) / 9) * (bottom - top);
   const ordered = [...entries].sort((a, b) => a.hour - b.hour);
+  const seriesPoints = (key: "mood" | "energy") =>
+    ordered.map((entry) => ({ hour: entry.hour, x: xFor(entry.hour), y: yFor(entry[key]) }));
   const points = (key: "mood" | "energy") =>
-    ordered.map((entry) => `${xFor(entry.hour)},${yFor(entry[key])}`).join(" ");
+    seriesPoints(key)
+      .map((point) => `${point.x},${point.y}`)
+      .join(" ");
+  const activateNearestHour = (
+    event: React.MouseEvent<SVGPolylineElement>,
+    key: "mood" | "energy",
+  ) => {
+    const nearest = nearestChartPoint(
+      event.currentTarget.ownerSVGElement,
+      event,
+      seriesPoints(key),
+    );
+    if (nearest) setActiveHour(nearest.hour);
+  };
   const activeEntry = ordered.find((entry) => entry.hour === activeHour);
   const activeX = activeEntry ? xFor(activeEntry.hour) : 0;
   const activeY = activeEntry ? Math.min(yFor(activeEntry.mood), yFor(activeEntry.energy)) : 0;
@@ -2332,6 +2347,34 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
               <polyline
                 points={points("energy")}
                 className={`mood-series-line mood-series-energy ${activeEntry ? "is-active" : ""}`}
+              />
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: Pointer-only chart hit area; accessible hour points remain keyboard-focusable. */}
+              <polyline
+                points={points("mood")}
+                data-testid="mood-trend-line-hit-target"
+                focusable="false"
+                fill="none"
+                stroke="transparent"
+                strokeWidth="24"
+                pointerEvents="stroke"
+                cursor="pointer"
+                onMouseEnter={(event) => activateNearestHour(event, "mood")}
+                onMouseMove={(event) => activateNearestHour(event, "mood")}
+                onMouseLeave={() => setActiveHour(pinnedHour)}
+              />
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: Pointer-only chart hit area; accessible hour points remain keyboard-focusable. */}
+              <polyline
+                points={points("energy")}
+                data-testid="energy-trend-line-hit-target"
+                focusable="false"
+                fill="none"
+                stroke="transparent"
+                strokeWidth="24"
+                pointerEvents="stroke"
+                cursor="pointer"
+                onMouseEnter={(event) => activateNearestHour(event, "energy")}
+                onMouseMove={(event) => activateNearestHour(event, "energy")}
+                onMouseLeave={() => setActiveHour(pinnedHour)}
               />
             </>
           )}
