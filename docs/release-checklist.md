@@ -16,9 +16,11 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Run `npm test`, `npm run check`, and `npm run build`.
 - [ ] Run `cargo fmt --check --manifest-path src-tauri/Cargo.toml`, `cargo test --manifest-path src-tauri/Cargo.toml`, and `cargo check --manifest-path src-tauri/Cargo.toml`.
 - [ ] Run the release tests in CI or a clean Windows developer environment; include the localhost mock-server permission needed by Rust sync tests.
-- [ ] Verify first launch, onboarding, dashboard navigation, date navigation, habit create/edit/archive, mood and energy check-in, journal save/restore, daily captures, tasks, timer controls/session notes, planner views, backups, and restore.
+- [ ] Verify first launch, onboarding, dashboard navigation, date navigation, habit create/edit/archive, mood and energy check-in, journal save/restore, daily captures, tasks (including moving an unfinished task to tomorrow), timer controls/session notes, planner views, backups, and restore.
+- [ ] Verify weekly study target set/edit/clear and week-to-date progress; confirm the target is local and is not included in JSON backup/restore.
+- [ ] Verify the activity/mood insight uses distinct check-in dates, appears only when both comparison groups have at least three dates, and describes association without implying cause.
 - [ ] Test light/dark/system themes, keyboard-only navigation, visible focus, reduced-motion settings, narrow windows, and Windows display scaling.
-- [ ] Test backup export and restore with representative data, including optional study data and Daymark-created events; confirm Google-imported events and account/sync state remain excluded.
+- [ ] Test backup export and restore with representative data, including optional study sessions/subjects and Daymark-created events; confirm the weekly study target, Google-imported events, and account/sync state remain excluded.
 - [ ] Install and launch the installer on a clean Windows account and a supported Windows version. Verify upgrade behavior and that local data is neither unexpectedly lost nor exposed.
 - [ ] Check CPU/memory use during normal use, repeated page navigation, long-running timer sessions, and scrolling through months of data.
 
@@ -35,7 +37,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Configure a public Desktop OAuth client ID and enable the Google Calendar API. Never ship a client secret.
 - [ ] Complete consent-screen setup for the intended audience and publish the privacy notice URL.
 - [ ] Test connect/disconnect, imported timed and all-day events, Daymark-created events, repeated sync without duplicates, edits/removals, token expiry, and account switching with a real test account.
-- [ ] Verify that events are limited to the dedicated Daymark calendar and that tasks/study sessions remain local.
+- [ ] Verify that events are limited to the dedicated Daymark calendar and that tasks, study sessions, weekly target, habits, mood/energy, journal entries, and daily captures remain local.
 - [ ] Do not advertise live Google sync as supported if it has not been tested on the release build.
 
 ## Tester or buyer handoff

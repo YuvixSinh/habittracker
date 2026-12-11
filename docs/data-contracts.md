@@ -6,9 +6,11 @@ The frontend calls narrow typed APIs in `src/api`. Rust validates command inputs
 
 SQLite stores habits and habit entries, mood and energy check-ins, journal entries, daily captures, to-do items, calendar events, and Google Calendar sync state. Migrations are ordered and versioned; the current schema migration is version 9.
 
-Habit entries preserve history when a habit is archived. To-do items have a date, title, optional details, and completion state. They remain local and are not converted into calendar events.
+Habit entries preserve history when a habit is archived. To-do items have a date, title, optional details, and completion state. Moving an unfinished task to tomorrow changes its date; it remains a local to-do item and is not converted into a calendar event.
 
-Study sessions are stored locally by the Focus feature. They appear in the Planner alongside events but are not sent to Google Calendar.
+Study sessions are stored locally by the Focus feature. They appear in the Planner alongside events but are not sent to Google Calendar. The optional weekly study-time target is a separate webview `localStorage` preference (`daymark.study-goal.weekly.v1`), not a SQLite record.
+
+The activity/mood insight is calculated locally from monthly mood entries. It compares the average mood for dates when an activity was recorded with dates when it was not. Check-ins on the same date contribute one sample date, and a comparison is shown only when both groups have at least three distinct dates. It is a descriptive association, not a causal claim.
 
 ## Calendar events
 
@@ -20,4 +22,4 @@ The sync state stores the dedicated calendar ID and the incremental sync token. 
 
 ## Backups
 
-Backup imports are versioned and validated before transactional replacement. Version 6 includes habits and entries, mood entries, journal entries, to-do items, daily captures, Daymark-created calendar events, and optional frontend study data (sessions and subjects). Google-imported events and Google account identifiers, credentials, and sync state are excluded, so restoring a backup does not bind the data to the account that created it. Older supported backup versions may omit fields added later; missing optional collections default to empty. Keep compatibility with existing versions when changing the format.
+Backup imports are versioned and validated before transactional replacement. Version 6 includes habits and entries, mood entries, journal entries, to-do items, daily captures, Daymark-created calendar events, and optional frontend study data (sessions and subjects). The weekly study-time target is not included. Google-imported events and Google account identifiers, credentials, and sync state are excluded, so restoring a backup does not bind the data to the account that created it. Older supported backup versions may omit fields added later; missing optional collections default to empty. Keep compatibility with existing versions when changing the format.

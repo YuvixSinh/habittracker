@@ -14,7 +14,7 @@ describe("Daymark shell", () => {
     vi.useFakeTimers();
     render(<App />);
     fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), {
-      target: { value: "Yuvraj" },
+      target: { value: "Alex" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     act(() => vi.advanceTimersByTime(4500));

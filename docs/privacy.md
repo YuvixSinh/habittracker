@@ -4,7 +4,7 @@ This page describes the current Daymark implementation. It is a technical data o
 
 ## Data stored on this computer
 
-Daymark has no user account. Habit records and history, mood and energy entries, journal entries, daily captures, tasks, and planner events are stored in the app's SQLite database. Study-session history is kept in the local webview storage used by the Focus feature. The database normally resides at `%APPDATA%\app.daymark.local\daymark.sqlite3`.
+Daymark has no user account. Habit records and history, mood and energy entries, journal entries, daily captures, tasks, and planner events are stored in the app's SQLite database. Study-session history and the optional weekly study-time target are kept in local webview storage used by Focus. The target is not part of JSON backups. The database normally resides at `%APPDATA%\app.daymark.local\daymark.sqlite3`.
 
 Local database files are not encrypted by Daymark. Protect the Windows account and device that contain them. JSON backup files are also plaintext; store them securely and share them only when you intend to share their contents. Backup format v6 includes Daymark-created calendar events and optional Focus study data (sessions and subjects). It excludes Google-imported events and Google account identifiers, credentials, and sync state. Check the import preview before restoring a file.
 
@@ -14,7 +14,7 @@ Google OAuth credentials are stored in the current Windows user's Credential Man
 
 Google Calendar is optional and sync is user-initiated. Daymark uses OAuth with PKCE in the system browser and a dedicated calendar marked for Daymark. It imports events from that calendar and sends Daymark-created events to it. Event titles, dates/times, optional details, and optional locations are transmitted to Google when the user connects and syncs.
 
-The app reads the calendar-list metadata needed to locate the dedicated calendar; it does not import event data from other calendars. Tasks and study sessions are not sent to Google. Disconnecting or reconnecting clears imported Google events and sync state while keeping Daymark-created local events on the device.
+The app reads the calendar-list metadata needed to locate the dedicated calendar; it does not import event data from other calendars. Only calendar events are synced. Habits, mood and energy check-ins, journal entries, daily captures, tasks, study sessions, and the weekly study target are not sent to Google. Activity/mood comparisons are calculated from local check-ins and are not transmitted. Disconnecting or reconnecting clears imported Google events and sync state while keeping Daymark-created local events on the device.
 
 Live sign-in and sync require a configured public Desktop OAuth client ID. No client secret should be created, bundled, or shipped.
 

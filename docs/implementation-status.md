@@ -8,7 +8,7 @@
 
 ## Product scope
 
-The product direction is a local-first daily workspace covering habit tracking, mood and energy check-ins, journaling, daily captures, task planning, study timers, and optional event-only Google Calendar sync. Study sessions and tasks remain local. See [architecture](architecture.md), [privacy](privacy.md), and [Google Calendar setup](google-calendar-setup.md) for the current data boundaries.
+The product direction is a local-first daily workspace covering habit tracking, mood and energy check-ins, journaling, daily captures, task planning (including moving an unfinished daily task to tomorrow), study timers with an optional weekly study target, weekly review, descriptive activity/mood comparisons, and optional event-only Google Calendar sync. The weekly target is a local webview preference and is excluded from backups; study sessions and tasks remain local and do not sync to Google. See [architecture](architecture.md), [privacy](privacy.md), and [Google Calendar setup](google-calendar-setup.md) for the current data boundaries.
 
 ## Verification record
 

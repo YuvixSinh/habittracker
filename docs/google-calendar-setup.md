@@ -1,6 +1,6 @@
 # Google Calendar setup
 
-Daymark supports manual two-way sync for calendar events only. It imports timed and all-day events from a dedicated Google Calendar named **Daymark**, and sends events created in the Daymark Planner to that calendar. It does not sync tasks or study sessions, or retrieve event data from the user's other calendars.
+Daymark supports manual two-way sync for calendar events only. It imports timed and all-day events from a dedicated Google Calendar named **Daymark**, and sends events created in the Daymark Planner to that calendar. It does not sync tasks, study sessions, habits, mood/energy check-ins, journal entries, daily captures, or the weekly study target, and it does not retrieve event data from the user's other calendars.
 
 Google connection is currently unavailable in builds without a configured public OAuth Desktop client ID. The repository owner has not configured one yet, so live sign-in and remote sync remain untested.
 

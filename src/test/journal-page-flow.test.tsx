@@ -18,7 +18,7 @@ let rejectJournalSave: boolean;
 beforeEach(() => {
   vi.useFakeTimers();
   window.localStorage.clear();
-  window.localStorage.setItem("daymark.name", "Yuvraj");
+  window.localStorage.setItem("daymark.name", "Alex");
   savedEntry = null;
   rejectJournalSave = false;
   invokeMock.mockImplementation(async (command: string, args?: MockArgs) => {

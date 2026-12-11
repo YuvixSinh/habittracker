@@ -108,7 +108,7 @@ let appFixture: ReturnType<typeof makeFixture>;
 beforeEach(() => {
   vi.useFakeTimers();
   window.localStorage.clear();
-  window.localStorage.setItem("daymark.name", "Yuvraj");
+  window.localStorage.setItem("daymark.name", "Alex");
   const fixture = makeFixture();
   appFixture = fixture;
   window.localStorage.setItem(

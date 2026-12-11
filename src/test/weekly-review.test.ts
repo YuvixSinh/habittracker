@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { calculateWeeklyReview } from "../domain/weeklyReview";
+
+function inTimeZone<T>(timeZone: string, run: () => T): T {
+  vi.stubEnv("TZ", timeZone);
+  try {
+    return run();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
 
 describe("weekly review calculations", () => {
   it("summarizes only Monday through today and respects habit tracking windows", () => {
@@ -197,4 +206,34 @@ describe("weekly review calculations", () => {
 
     expect(result.habits).toEqual({ completed: 2, total: 2, percentage: 100, hasData: true });
   });
+
+  it.each(["America/Los_Angeles", "Asia/Tokyo"])(
+    "treats date-only archive keys as local dates in %s",
+    (timeZone) =>
+      inTimeZone(timeZone, () => {
+        const result = calculateWeeklyReview(new Date(2026, 11, 9, 12), {
+          habits: [
+            {
+              id: "archived-local-day",
+              name: "Archived habit",
+              target: null,
+              unit: null,
+              color: "#abcdef",
+              startsOn: "2026-12-07",
+              archivedAt: "2026-12-08",
+            },
+          ],
+          habitEntries: [
+            { habitId: "archived-local-day", date: "2026-12-07", completed: true, value: null },
+            { habitId: "archived-local-day", date: "2026-12-08", completed: true, value: null },
+            { habitId: "archived-local-day", date: "2026-12-09", completed: true, value: null },
+          ],
+          moodEntries: [],
+          tasks: [],
+          studySessions: [],
+        });
+
+        expect(result.habits).toEqual({ completed: 2, total: 2, percentage: 100, hasData: true });
+      }),
+  );
 });

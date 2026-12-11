@@ -1,6 +1,20 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WeeklyReviewCard } from "../components/WeeklyReviewCard";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+function inTimeZone<T>(timeZone: string, run: () => T): T {
+  vi.stubEnv("TZ", timeZone);
+  try {
+    return run();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
 
 describe("WeeklyReviewCard", () => {
   it("shows concise weekly metrics and progress values", () => {
@@ -134,4 +148,53 @@ describe("WeeklyReviewCard", () => {
         .map((mark) => mark.getAttribute("aria-label")),
     ).toEqual(["No activity logged", "Activity logged", "No activity logged"]);
   });
+
+  it.each(["America/Los_Angeles", "Asia/Tokyo"])(
+    "keeps the date-only archive day in the rhythm for %s and excludes later days",
+    (timeZone) =>
+      inTimeZone(timeZone, () => {
+        const { container } = render(
+          <WeeklyReviewCard
+            today={new Date(2026, 11, 9, 12)}
+            habits={[
+              {
+                id: "archived-local-day",
+                name: "Archived habit",
+                target: null,
+                unit: null,
+                color: "#abcdef",
+                startsOn: "2026-12-07",
+                archivedAt: "2026-12-08",
+              },
+            ]}
+            habitEntries={[
+              { habitId: "archived-local-day", date: "2026-12-07", completed: true, value: null },
+              { habitId: "archived-local-day", date: "2026-12-08", completed: true, value: null },
+              { habitId: "archived-local-day", date: "2026-12-09", completed: true, value: null },
+            ]}
+            moodEntries={[]}
+            tasks={[]}
+            studySessions={[]}
+          />,
+        );
+
+        expect(
+          within(container)
+            .getByRole("progressbar", { name: "Habits completion" })
+            .getAttribute("aria-valuenow"),
+        ).toBe("100");
+        expect(screen.getByText("2 of 2 check-ins")).toBeTruthy();
+        const rhythm = within(container).getByRole("table", {
+          name: /Current week activity by day/,
+        });
+        const header = within(rhythm).getByRole("rowheader", { name: "Habits" });
+        const row = header.closest("tr");
+        if (!row) throw new Error("Missing habit activity row");
+        expect(
+          within(row)
+            .getAllByRole("img")
+            .map((mark) => mark.getAttribute("aria-label")),
+        ).toEqual(["Activity logged", "Activity logged", "No activity logged"]);
+      }),
+  );
 });

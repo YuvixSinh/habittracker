@@ -2,7 +2,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MonthlyDashboard } from "../components/MonthlyDashboard";
-import { formatLocalDate, parseLocalDate, shiftLocalDate } from "../domain/dates";
+import {
+  formatLocalDate,
+  localDateKeyFromStoredDate,
+  parseLocalDate,
+  shiftLocalDate,
+} from "../domain/dates";
 import {
   buildMonthGrid,
   calculateDailyCompletion,
@@ -48,6 +53,11 @@ describe("monthly calendar dates", () => {
     expect(formatLocalDate(selected!)).toBe("2026-11-01");
     expect(formatLocalDate(shiftLocalDate(selected!, -1))).toBe("2026-10-31");
     expect(parseLocalDate("2026-02-30")).toBeNull();
+  });
+
+  it("does not reinterpret an invalid date-only value as a timestamp", () => {
+    expect(localDateKeyFromStoredDate("2026-02-28")).toBe("2026-02-28");
+    expect(localDateKeyFromStoredDate("2026-02-30")).toBeNull();
   });
 });
 

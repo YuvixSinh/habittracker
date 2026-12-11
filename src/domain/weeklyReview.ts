@@ -1,5 +1,10 @@
 import type { MoodEntry, TodoItem } from "../types/models";
-import { formatLocalDate, parseLocalDate, shiftLocalDate } from "./dates";
+import {
+  formatLocalDate,
+  localDateKeyFromStoredDate,
+  parseLocalDate,
+  shiftLocalDate,
+} from "./dates";
 import { isHabitComplete } from "./habitCompletion";
 import { isHabitActiveOnDate, type MonthEntry, type MonthHabit } from "./monthlyDashboard";
 import { type StudySession, studySessionSliceForDate } from "./studySessions";
@@ -49,10 +54,9 @@ export function calculateWeeklyReview(today: Date, input: WeeklyReviewInput): We
   );
   const archivedDateByHabit = new Map(
     input.habits.map((habit) => {
-      const archivedAt = habit.archivedAt ? new Date(habit.archivedAt) : null;
       return [
         habit.id,
-        archivedAt && Number.isFinite(archivedAt.getTime()) ? formatLocalDate(archivedAt) : null,
+        habit.archivedAt ? localDateKeyFromStoredDate(habit.archivedAt) : null,
       ] as const;
     }),
   );

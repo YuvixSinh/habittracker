@@ -1,4 +1,4 @@
-import { formatLocalDate, parseLocalDate } from "../domain/dates";
+import { localDateKeyFromStoredDate, parseLocalDate } from "../domain/dates";
 import { isHabitActiveOnDate } from "../domain/monthlyDashboard";
 import { formatDuration, studySessionSliceForDate } from "../domain/studySessions";
 import { calculateWeeklyReview, type WeeklyReviewInput } from "../domain/weeklyReview";
@@ -24,8 +24,8 @@ function rhythmDays(today: Date, data: WeeklyReviewInput) {
         .filter((habit) => {
           if (!isHabitActiveOnDate(habit, date)) return false;
           if (!habit.archivedAt) return true;
-          const archivedAt = new Date(habit.archivedAt);
-          return !Number.isFinite(archivedAt.getTime()) || date <= formatLocalDate(archivedAt);
+          const archivedDate = localDateKeyFromStoredDate(habit.archivedAt);
+          return archivedDate === null || date <= archivedDate;
         })
         .map((habit) => habit.id),
     );

@@ -17,6 +17,15 @@ export const STUDY_STORAGE_KEY = "daymark.focus.v1";
 export const STUDY_SESSIONS_EVENT = "daymark:study-sessions";
 
 type LegacySession = Partial<StudySession> & { endedAt: string; durationMinutes?: number };
+const MAX_DATE_MILLISECONDS = 8.64e15;
+const ISO_SESSION_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/;
+
+function parseSessionTimestamp(value: unknown): number | null {
+  if (typeof value !== "string" || !ISO_SESSION_TIMESTAMP.test(value)) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
 
 export function normalizeStudySubjects(value: unknown): StudySubject[] {
   if (!Array.isArray(value)) return [];
@@ -41,20 +50,33 @@ export function normalizeStudySessions(value: unknown): StudySession[] {
       return [];
     const session = raw as LegacySession;
     const endedAt = session.endedAt;
-    const durationSeconds = Math.max(
-      0,
-      Math.floor(session.durationSeconds ?? (session.durationMinutes ?? 0) * 60),
-    );
-    const parsedEnd = Date.parse(endedAt);
-    if (Number.isNaN(parsedEnd)) return [];
-    const startedAt =
-      typeof session.startedAt === "string" && !Number.isNaN(Date.parse(session.startedAt))
-        ? session.startedAt
-        : new Date(parsedEnd - durationSeconds * 1000).toISOString();
-    const normalizedStartedAt =
-      Date.parse(startedAt) <= parsedEnd
-        ? startedAt
-        : new Date(parsedEnd - durationSeconds * 1000).toISOString();
+    const parsedEnd = parseSessionTimestamp(endedAt);
+    if (parsedEnd === null) return [];
+
+    let rawDuration: unknown = session.durationSeconds;
+    let durationMultiplier = 1;
+    if (rawDuration == null) {
+      rawDuration = session.durationMinutes ?? 0;
+      durationMultiplier = 60;
+    }
+    if (typeof rawDuration !== "number" || !Number.isFinite(rawDuration) || rawDuration < 0)
+      return [];
+    const durationSeconds = Math.floor(rawDuration * durationMultiplier);
+    if (!Number.isSafeInteger(durationSeconds)) return [];
+
+    const startedAt = session.startedAt;
+    const parsedStart = parseSessionTimestamp(startedAt);
+    const hasOrderedStart = parsedStart !== null && parsedStart <= parsedEnd;
+    const candidateStart = hasOrderedStart ? parsedStart : parsedEnd - durationSeconds * 1000;
+    if (
+      !Number.isFinite(candidateStart) ||
+      Math.abs(candidateStart) > MAX_DATE_MILLISECONDS ||
+      durationSeconds > Math.floor((parsedEnd - candidateStart) / 1000)
+    )
+      return [];
+    const normalizedStartedAt = hasOrderedStart
+      ? (startedAt as string)
+      : new Date(candidateStart).toISOString();
     return [
       {
         id: typeof session.id === "string" ? session.id : `${endedAt}-${durationSeconds}`,

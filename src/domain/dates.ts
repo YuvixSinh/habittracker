@@ -21,6 +21,16 @@ export function parseLocalDate(value: string): Date | null {
   return parsed;
 }
 
+/** Convert a stored date-only key or timestamp to its local calendar date. */
+export function localDateKeyFromStoredDate(value: string): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const dateOnly = parseLocalDate(value);
+    return dateOnly ? formatLocalDate(dateOnly) : null;
+  }
+  const timestamp = new Date(value);
+  return Number.isFinite(timestamp.getTime()) ? formatLocalDate(timestamp) : null;
+}
+
 export function shiftLocalDate(date: Date, offset: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset);
 }
