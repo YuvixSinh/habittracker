@@ -258,4 +258,54 @@ describe("monthly dashboard numeric editing", () => {
 
     expect(onSelectDate).toHaveBeenCalledWith("2026-11-03");
   });
+
+  it("shows a private descriptive activity and mood comparison when the sample is sufficient", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const moodEntries = [
+      { date: "2026-11-01", mood: 8, activity: "Outside" },
+      { date: "2026-11-02", mood: 8, activity: "Outside" },
+      { date: "2026-11-03", mood: 9, activity: "Outside" },
+      { date: "2026-11-04", mood: 4, activity: null },
+      { date: "2026-11-05", mood: 5, activity: null },
+      { date: "2026-11-06", mood: 5, activity: null },
+    ].map((entry, index) => ({
+      ...entry,
+      id: `mood-${index}`,
+      hour: 9,
+      energy: 5,
+      note: null,
+      createdAt: `${entry.date}T09:00:00.000Z`,
+      updatedAt: `${entry.date}T09:00:00.000Z`,
+    }));
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 10, 1),
+        today: new Date(2026, 10, 6),
+        habits,
+        entries: [],
+        moodEntries,
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate: vi.fn(),
+        onSave: vi.fn(),
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    const insight = screen.getByRole("region", { name: "Activity and mood pattern" });
+    expect(within(insight).getByText("Outside")).toBeTruthy();
+    expect(within(insight).getByText("8.3")).toBeTruthy();
+    expect(within(insight).getByText("4.7")).toBeTruthy();
+    expect(within(insight).getAllByText(/3 distinct days/)).toHaveLength(2);
+    expect(within(insight).getByText(/does not show that the activity caused/)).toBeTruthy();
+  });
 });

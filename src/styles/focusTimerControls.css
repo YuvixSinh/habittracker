@@ -65,15 +65,117 @@
     background-color 160ms ease,
     border-color 160ms ease;
 }
-.pomodoro-duration-control button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
-  background: color-mix(in srgb, var(--success) 10%, var(--surface));
+@media (hover: hover) {
+  .pomodoro-duration-control button:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+    background: color-mix(in srgb, var(--success) 10%, var(--surface));
+  }
 }
 .pomodoro-duration-control button:disabled {
   opacity: 0.45;
 }
+.pomodoro-duration-control button:focus-visible,
+.study-subject-picker select:focus-visible,
+.study-add-subject:focus-visible,
+.study-subject-form input:focus-visible,
+.study-subject-form button:focus-visible,
+.study-notes-form textarea:focus-visible,
+.study-notes-actions button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 400px) {
+  .study-subject-picker {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .study-add-subject {
+    align-self: stretch;
+    margin-bottom: 0;
+  }
+
+  .study-subject-form {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .study-subject-form label:first-child {
+    flex: 1 1 100%;
+  }
+
+  .study-subject-form .secondary-button {
+    margin-left: auto;
+  }
+
+  .study-notes-form > div:last-child {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .study-notes-actions > span {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .study-notes-actions > span > button {
+    flex: 1 1 0;
+  }
+}
+
 @media (max-width: 480px) {
   .pomodoro-duration-controls {
     grid-template-columns: 1fr;
+  }
+
+  .study-notes-form > div:first-child {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .study-notes-form > div:first-child span {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-panel button.focus-clock:hover:not(:disabled) {
+    filter: none;
+    transform: none;
+  }
+
+  .pomodoro-duration-control button,
+  .study-subject-picker select,
+  .study-add-subject,
+  .study-subject-form,
+  .study-subject-form input,
+  .study-subject-form button,
+  .study-notes-form,
+  .study-notes-form textarea,
+  .study-notes-actions button {
+    animation: none;
+    transition: none;
+  }
+
+  .study-add-subject:hover {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .focus-panel button.focus-clock:focus-visible,
+  .pomodoro-duration-control button:focus-visible,
+  .study-subject-picker select:focus-visible,
+  .study-add-subject:focus-visible,
+  .study-subject-form input:focus-visible,
+  .study-subject-form button:focus-visible,
+  .study-notes-form textarea:focus-visible,
+  .study-notes-actions button:focus-visible {
+    outline-color: Highlight;
   }
 }

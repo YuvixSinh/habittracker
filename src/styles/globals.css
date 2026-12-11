@@ -2666,8 +2666,8 @@ footer,
   width: 9px;
   height: 9px;
   flex: 0 0 9px;
-  border: 2px solid #e59c79;
-  background: #71a99a;
+  border: 2px solid var(--danger);
+  background: var(--success);
 }
 .mood-form label {
   font-size: 14px;
@@ -3544,8 +3544,9 @@ footer,
 }
 .mood-chart-legend {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 16px;
+  gap: 8px 16px;
   margin-bottom: 3px;
   color: var(--ink-muted);
   font-size: 13px;
@@ -3559,14 +3560,18 @@ footer,
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  background: currentColor;
+}
+.mood-chart-legend i.mood-series-energy {
+  border-radius: 2px;
 }
 .mood-series-mood {
-  color: #8aa8d8;
-  stroke: #8aa8d8;
+  color: var(--accent);
+  stroke: var(--accent);
 }
 .mood-series-energy {
-  color: #71a99a;
-  stroke: #71a99a;
+  color: var(--success);
+  stroke: var(--success);
 }
 .mood-series-line {
   fill: none;
@@ -3598,20 +3603,20 @@ footer,
   transform: scale(1.45);
 }
 .mood-point-mood {
-  color: #8aa8d8;
-  stroke: #8aa8d8;
+  color: var(--accent);
+  stroke: var(--accent);
 }
 .mood-point-energy {
-  color: #71a99a;
-  stroke: #71a99a;
+  color: var(--success);
+  stroke: var(--success);
 }
 .mood-point-overlap-ring {
   fill: var(--surface);
-  stroke: #e59c79;
+  stroke: var(--danger);
   stroke-width: 2.5;
 }
 .mood-point-overlap-core {
-  fill: #71a99a;
+  fill: var(--success);
   stroke: var(--surface);
   stroke-width: 1;
 }
@@ -3646,12 +3651,12 @@ footer,
   stroke-width: 3.5;
 }
 .monthly-mood-line {
-  color: #8aa8d8;
-  stroke: #8aa8d8;
+  color: var(--accent);
+  stroke: var(--accent);
 }
 .monthly-energy-line {
-  color: #71a99a;
-  stroke: #71a99a;
+  color: var(--success);
+  stroke: var(--success);
 }
 .monthly-mood-day {
   cursor: pointer;
@@ -3676,22 +3681,22 @@ footer,
   transform: scale(1.45);
 }
 .monthly-mood-point {
-  color: #8aa8d8;
+  color: var(--accent);
   fill: var(--surface);
-  stroke: #8aa8d8;
+  stroke: var(--accent);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .monthly-energy-point {
-  color: #71a99a;
+  color: var(--success);
   fill: var(--surface);
-  stroke: #71a99a;
+  stroke: var(--success);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .monthly-mood-overlap {
-  fill: #71a99a;
-  stroke: #e59c79;
+  fill: var(--success);
+  stroke: var(--danger);
   stroke-width: 3;
   vector-effect: non-scaling-stroke;
 }
@@ -4302,10 +4307,20 @@ button:not(:disabled):active {
 }
 
 .planner-study-layout {
+  display: grid;
+  align-items: start;
+  gap: 24px;
+  min-width: 0;
   grid-template-columns: minmax(0, 1.12fr) minmax(290px, 0.88fr);
 }
 .planner-study-layout .focus-page {
   grid-template-columns: minmax(0, 1fr);
+}
+.planner-focus-column {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 14px;
 }
 .dashboard-section-switcher {
   display: inline-flex;
@@ -4593,6 +4608,7 @@ button:not(:disabled):active {
 @media (max-width: 880px) {
   .planner-study-layout {
     grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
   .planner-study-layout .focus-page {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5212,10 +5228,12 @@ button:not(:disabled):active {
     border-color 160ms var(--motion-ease),
     transform 160ms var(--motion-ease);
 }
-.study-add-subject:hover {
-  border-color: color-mix(in srgb, var(--success) 32%, var(--border));
-  background: color-mix(in srgb, var(--success) 17%, var(--surface));
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .study-add-subject:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--success) 32%, var(--border));
+    background: color-mix(in srgb, var(--success) 17%, var(--surface));
+    transform: translateY(-1px);
+  }
 }
 .study-subject-form {
   display: flex;
@@ -5300,6 +5318,42 @@ button:not(:disabled):active {
   grid-template-columns: 24px minmax(0, 1fr) 34px;
   min-height: 58px;
   gap: 12px;
+}
+.planner-task-row-with-actions {
+  grid-template-columns: 24px minmax(0, 1fr) 30px 34px;
+  gap: 6px;
+}
+.planner-task-postpone {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  align-self: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 160ms var(--motion-ease),
+    color 160ms var(--motion-ease),
+    background-color 160ms var(--motion-ease);
+}
+.planner-task-item:hover .planner-task-postpone,
+.planner-task-item:focus-within .planner-task-postpone {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .planner-task-postpone:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+  }
+}
+.planner-task-postpone:focus-visible {
+  opacity: 1;
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
 }
 .planner-check {
   justify-self: start;
@@ -5547,6 +5601,9 @@ button:not(:disabled):active {
   opacity: 1;
 }
 @media (hover: none) {
+  .planner-task-item .planner-task-postpone {
+    opacity: 0.7;
+  }
   .planner-task-item .todo-delete,
   .planner-completed-group .todo-delete,
   .main-content[data-page="today"] .todo-item .todo-delete {
@@ -5556,6 +5613,15 @@ button:not(:disabled):active {
 @media (max-width: 620px) {
   .main-content {
     padding-inline: 16px;
+  }
+}
+
+@media (max-width: 620px) {
+  .main-content[data-page="today"] .numeric-controls {
+    gap: 6px;
+  }
+  .main-content[data-page="today"] .numeric-controls input {
+    width: clamp(5rem, 20vw, 7rem);
   }
 }
 
@@ -5619,8 +5685,29 @@ button:not(:disabled):active {
   .planner-task-item:hover,
   .focus-actions button:hover,
   .study-session-list-item:hover,
-  .main-content[data-page="today"] .todo-item:hover {
+  .main-content[data-page="today"] .todo-item:hover,
+  .dashboard-section-switcher button:hover {
     transform: none;
+  }
+
+  .nav-button:hover > svg,
+  .nav-button:focus-visible > svg {
+    transform: none;
+  }
+
+  .trend-point.is-active,
+  .mood-point.is-active,
+  .mood-chart-hour.is-active .mood-point,
+  .monthly-mood-day.is-active circle,
+  .monthly-mood-day.is-active rect {
+    transform: none;
+    filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .planner-task-postpone:focus-visible {
+    outline-color: Highlight;
   }
 }
 

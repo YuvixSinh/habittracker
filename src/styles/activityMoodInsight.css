@@ -1,0 +1,154 @@
+.activity-mood-insight {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: var(--radius-panel, 16px);
+  background: color-mix(in srgb, var(--surface) 74%, var(--canvas));
+  color: var(--ink);
+}
+
+.activity-mood-insight-header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.activity-mood-insight-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 620;
+  line-height: 1.35;
+}
+
+.activity-mood-insight-activity {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  text-align: right;
+}
+
+.activity-mood-insight-activity strong {
+  color: var(--ink);
+  font-weight: 620;
+}
+
+.activity-mood-insight-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  min-width: 0;
+}
+
+.activity-mood-insight-metric {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--surface-raised) 68%, var(--surface));
+}
+
+.activity-mood-insight-label {
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.activity-mood-insight-value {
+  color: var(--ink);
+  font-size: clamp(22px, 3vw, 28px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 640;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+}
+
+.activity-mood-insight-value small {
+  margin-left: 2px;
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: 0;
+}
+
+.activity-mood-insight-sample {
+  color: var(--ink-subtle);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.activity-mood-insight-note {
+  margin: 0;
+  color: var(--ink-subtle);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .activity-mood-insight {
+    gap: 10px;
+    padding: 13px;
+  }
+
+  .activity-mood-insight-header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .activity-mood-insight-activity {
+    text-align: left;
+  }
+
+  .activity-mood-insight-comparison {
+    gap: 7px;
+  }
+
+  .activity-mood-insight-metric {
+    padding: 10px;
+  }
+}
+
+@media (max-width: 340px) {
+  .activity-mood-insight-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-mood-insight,
+  .activity-mood-insight-metric {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .activity-mood-insight,
+  .activity-mood-insight-metric {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .activity-mood-insight-label,
+  .activity-mood-insight-value,
+  .activity-mood-insight-value small,
+  .activity-mood-insight-sample,
+  .activity-mood-insight-note,
+  .activity-mood-insight-activity,
+  .activity-mood-insight-activity strong {
+    color: CanvasText;
+  }
+}

@@ -8,9 +8,11 @@ Daymark is a local-first Windows desktop workspace for habits, daily reflection,
 
 - Monthly habit tracking for checkboxes and numeric goals, with tracking dates and preserved history.
 - Daily mood and energy check-ins, activities, notes, averages, and trend charts.
+- Monthly activity and mood comparisons that stay local and only appear with enough data.
 - A journal, plus multiple thoughts, moments, and reminders per day.
 - Date-based task lists and a planner with day, week, and month views.
-- Focus and break timers, subject labels, session notes, and local study history.
+- Focus and break timers, subject labels, session notes, local study history, and an optional weekly study-time target.
+- A current-week review combining habits, tasks, mood, energy, and study time with a day-by-day rhythm view.
 - Quick actions for navigating pages and running common actions (`Ctrl+K`).
 - Optional Google Calendar event sync through a dedicated Daymark calendar. Tasks and study sessions stay local.
 - Dark, light, and system appearance settings, plus local JSON backup and restore.
@@ -72,6 +74,7 @@ See [release readiness](docs/release-checklist.md) for the full Windows, accessi
 - [Architecture](docs/architecture.md)
 - [Data contracts](docs/data-contracts.md)
 - [Implementation status](docs/implementation-status.md)
+- [Market research and product direction](docs/market-research.md)
 - [Privacy](docs/privacy.md)
 - [Release checklist](docs/release-checklist.md)
 - [User flows](docs/ux-flows.md)

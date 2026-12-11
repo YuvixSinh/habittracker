@@ -131,6 +131,7 @@ pub struct CreateTodoInput {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateTodoInput {
     pub id: String,
+    pub date: Option<String>,
     pub title: Option<String>,
     pub details: Option<String>,
     pub completed: Option<bool>,

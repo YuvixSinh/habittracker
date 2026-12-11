@@ -98,18 +98,28 @@ pub fn todo_item_update(
     input: UpdateTodoInput,
     database: State<'_, Database>,
 ) -> Result<TodoItem, AppError> {
+    update_todo_in_database(input, &database)
+}
+
+fn update_todo_in_database(
+    input: UpdateTodoInput,
+    database: &Database,
+) -> Result<TodoItem, AppError> {
     if input.id.trim().is_empty() {
         return Err(AppError::Validation("Task id is required.".into()));
+    }
+    if let Some(date) = input.date.as_deref() {
+        validate_date(date)?;
     }
     let title = input.title.as_deref().map(clean_title).transpose()?;
     let details_provided = input.details.is_some();
     let details = clean_details(input.details)?;
-    if title.is_none() && !details_provided && input.completed.is_none() {
+    if input.date.is_none() && title.is_none() && !details_provided && input.completed.is_none() {
         return Err(AppError::Validation("Provide a task change.".into()));
     }
     let now = Utc::now().to_rfc3339();
     let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
-    let changed = connection.execute("UPDATE todo_items SET title = COALESCE(?1,title), details = CASE WHEN ?2 THEN ?3 ELSE details END, completed = COALESCE(?4,completed), updated_at = ?5 WHERE id = ?6", params![title, details_provided, details, input.completed, now, input.id])?;
+    let changed = connection.execute("UPDATE todo_items SET date = COALESCE(?1,date), title = COALESCE(?2,title), details = CASE WHEN ?3 THEN ?4 ELSE details END, completed = COALESCE(?5,completed), updated_at = ?6 WHERE id = ?7", params![input.date, title, details_provided, details, input.completed, now, input.id])?;
     if changed == 0 {
         return Err(AppError::NotFound);
     }
@@ -128,7 +138,14 @@ pub fn todo_item_delete(id: String, database: State<'_, Database>) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    use super::validate_date;
+    use super::{update_todo_in_database, validate_date};
+    use crate::{
+        database::{migrations::apply_migrations, Database},
+        error::AppError,
+        models::UpdateTodoInput,
+    };
+    use rusqlite::{params, Connection};
+    use std::sync::Mutex;
 
     #[test]
     fn todo_dates_require_exact_valid_iso_dates() {
@@ -136,5 +153,69 @@ mod tests {
         assert!(validate_date("2026-02-30").is_err());
         assert!(validate_date("2026-1-018").is_err());
         assert!(validate_date("2026/11/18").is_err());
+    }
+
+    #[test]
+    fn todo_update_moves_task_date_without_changing_other_fields() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO todo_items (id,date,title,details,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?6)",
+                params!["task-1", "2026-11-18", "Read chapter", "Biology", true, "now"],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+
+        let task = update_todo_in_database(
+            UpdateTodoInput {
+                id: "task-1".into(),
+                date: Some("2026-11-19".into()),
+                title: None,
+                details: None,
+                completed: None,
+            },
+            &database,
+        )
+        .unwrap();
+
+        assert_eq!(task.date, "2026-11-19");
+        assert_eq!(task.title, "Read chapter");
+        assert_eq!(task.details.as_deref(), Some("Biology"));
+        assert!(task.completed);
+    }
+
+    #[test]
+    fn todo_update_rejects_invalid_destination_date_without_moving_task() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO todo_items (id,date,title,completed,created_at,updated_at) VALUES (?1,?2,?3,0,?4,?4)",
+                params!["task-1", "2026-11-18", "Read chapter", "now"],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+
+        let error = update_todo_in_database(
+            UpdateTodoInput {
+                id: "task-1".into(),
+                date: Some("2026-02-30".into()),
+                title: None,
+                details: None,
+                completed: None,
+            },
+            &database,
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, AppError::Validation(_)));
+        let connection = database.0.lock().unwrap();
+        let date: String = connection
+            .query_row("SELECT date FROM todo_items WHERE id='task-1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(date, "2026-11-18");
     }
 }

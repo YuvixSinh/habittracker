@@ -1,34 +1,17 @@
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::State;
 use uuid::Uuid;
 
-use crate::{commands::google_auth::google_access_token, database::Database};
+use crate::{
+    commands::google_auth::{google_access_token, GOOGLE_CALENDAR_OPERATION_LOCK},
+    database::Database,
+};
 
 const GOOGLE_API: &str = "https://www.googleapis.com/calendar/v3";
 const DAYMARK_CALENDAR_DESCRIPTION: &str =
     "Created by the Daymark desktop app (daymark-calendar-v1)";
-
-static CALENDAR_SYNC_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
-
-struct CalendarSyncGuard;
-
-impl CalendarSyncGuard {
-    fn acquire() -> Result<Self, String> {
-        CALENDAR_SYNC_IN_PROGRESS
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map(|_| Self)
-            .map_err(|_| "Google Calendar sync is already in progress.".to_owned())
-    }
-}
-
-impl Drop for CalendarSyncGuard {
-    fn drop(&mut self) {
-        CALENDAR_SYNC_IN_PROGRESS.store(false, Ordering::Release);
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -308,7 +291,10 @@ struct GoogleEventWrite<'a> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GoogleEventDateWrite<'a> {
-    date_time: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    date_time: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    date: Option<&'a str>,
 }
 
 struct CalendarApi {
@@ -456,7 +442,9 @@ async fn response_error(response: reqwest::Response, fallback: &str) -> String {
 }
 
 async fn sync_events(database: &Database) -> Result<CalendarSyncResult, String> {
-    let _sync_guard = CalendarSyncGuard::acquire()?;
+    let _sync_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().map_err(|_| {
+        "Google Calendar is busy with another operation. Try again shortly.".to_owned()
+    })?;
     let token = google_access_token().await?;
     let api = CalendarApi::new(token)?;
     let calendar_id = ensure_calendar(&api, database).await?;
@@ -706,6 +694,9 @@ struct PendingEvent {
     location: Option<String>,
     start_at: String,
     end_at: String,
+    all_day: bool,
+    start_date: String,
+    end_date: String,
     google_event_id: Option<String>,
     updated_at: String,
     last_synced_at: Option<String>,
@@ -717,7 +708,7 @@ fn pending_local_events(database: &Database) -> Result<Vec<PendingEvent>, String
         .0
         .lock()
         .map_err(|_| "Local database is unavailable.".to_owned())?;
-    let mut statement = connection.prepare("SELECT id,title,details,location,start_at,end_at,google_event_id,updated_at,last_synced_at,is_deleted FROM calendar_events WHERE source='daymark'").map_err(|error| error.to_string())?;
+    let mut statement = connection.prepare("SELECT id,title,details,location,start_at,end_at,all_day,start_date,end_date,google_event_id,updated_at,last_synced_at,is_deleted FROM calendar_events WHERE source='daymark'").map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| {
             Ok(PendingEvent {
@@ -727,10 +718,13 @@ fn pending_local_events(database: &Database) -> Result<Vec<PendingEvent>, String
                 location: row.get(3)?,
                 start_at: row.get(4)?,
                 end_at: row.get(5)?,
-                google_event_id: row.get(6)?,
-                updated_at: row.get(7)?,
-                last_synced_at: row.get(8)?,
-                is_deleted: row.get::<_, i64>(9)? != 0,
+                all_day: row.get::<_, i64>(6)? != 0,
+                start_date: row.get(7)?,
+                end_date: row.get(8)?,
+                google_event_id: row.get(9)?,
+                updated_at: row.get(10)?,
+                last_synced_at: row.get(11)?,
+                is_deleted: row.get::<_, i64>(12)? != 0,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -762,17 +756,36 @@ async fn push_local_events(
         }
         let calendar = calendar_id.to_owned();
         let id = event_id.clone();
+        let (start, end) = if event.all_day {
+            (
+                GoogleEventDateWrite {
+                    date_time: None,
+                    date: Some(&event.start_date),
+                },
+                GoogleEventDateWrite {
+                    date_time: None,
+                    date: Some(&event.end_date),
+                },
+            )
+        } else {
+            (
+                GoogleEventDateWrite {
+                    date_time: Some(&event.start_at),
+                    date: None,
+                },
+                GoogleEventDateWrite {
+                    date_time: Some(&event.end_at),
+                    date: None,
+                },
+            )
+        };
         let body = GoogleEventWrite {
             id: &event_id,
             summary: &event.title,
             description: event.details.as_deref(),
             location: event.location.as_deref(),
-            start: GoogleEventDateWrite {
-                date_time: &event.start_at,
-            },
-            end: GoogleEventDateWrite {
-                date_time: &event.end_at,
-            },
+            start,
+            end,
         };
         let segments = vec!["calendars", calendar.as_str(), "events"];
         let response = if event.google_event_id.is_none() {
@@ -833,11 +846,18 @@ mod tests {
     };
 
     #[test]
-    fn calendar_sync_allows_only_one_active_run_and_releases_afterward() {
-        let first = CalendarSyncGuard::acquire().unwrap();
-        assert!(CalendarSyncGuard::acquire().is_err());
-        drop(first);
-        assert!(CalendarSyncGuard::acquire().is_ok());
+    fn calendar_sync_and_account_changes_share_one_exclusive_lock() {
+        tauri::async_runtime::block_on(async {
+            let sync_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().unwrap();
+            assert!(GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().is_err());
+            drop(sync_guard);
+
+            let account_change_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
+            assert!(GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().is_err());
+            drop(account_change_guard);
+
+            assert!(GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().is_ok());
+        });
     }
 
     fn mock_http_server(
@@ -869,6 +889,7 @@ mod tests {
                     let mut payload = vec![0; content_length];
                     reader.read_exact(&mut payload).unwrap();
                     if !payload.is_empty() {
+                        request_line.push_str("\r\n\r\n");
                         request_line.push_str(std::str::from_utf8(&payload).unwrap());
                     }
                 }
@@ -1017,16 +1038,12 @@ mod tests {
     fn create_reports_the_persisted_event_sync_state() {
         assert!(create_sync_error(true, 1).is_none());
         assert!(create_sync_error(true, 0).is_none());
-        assert!(
-            create_sync_error(false, 0)
-                .unwrap()
-                .contains("Google has not confirmed")
-        );
-        assert!(
-            create_sync_error(false, 1)
-                .unwrap()
-                .contains("sync is still pending")
-        );
+        assert!(create_sync_error(false, 0)
+            .unwrap()
+            .contains("Google has not confirmed"));
+        assert!(create_sync_error(false, 1)
+            .unwrap()
+            .contains("sync is still pending"));
     }
 
     #[test]
@@ -1157,12 +1174,11 @@ mod tests {
         .unwrap();
         let requests = server.join().unwrap();
         assert_eq!(count, 1);
-        assert!(
-            requests[0].starts_with(
-                "POST /calendar/v3/calendars/daymark@group.calendar.google.com/events"
-            )
-        );
+        assert!(requests[0]
+            .starts_with("POST /calendar/v3/calendars/daymark@group.calendar.google.com/events"));
         assert!(requests[0].contains(id));
+        assert!(requests[0].contains("\"dateTime\":\"2026-12-01T09:00:00+00:00\""));
+        assert!(requests[0].contains("\"dateTime\":\"2026-12-01T10:00:00+00:00\""));
         assert!(requests[1].starts_with(&format!(
             "GET /calendar/v3/calendars/daymark@group.calendar.google.com/events/{id}"
         )));
@@ -1176,5 +1192,39 @@ mod tests {
             .unwrap();
         assert_eq!(remote_id, id);
         assert!(synced.is_some());
+    }
+
+    #[test]
+    fn pushes_all_day_events_with_google_exclusive_end_dates() {
+        let (base, server) = mock_http_server(vec![(
+            200,
+            r#"{"id":"all-day-event","status":"confirmed"}"#,
+        )]);
+        let api = CalendarApi::with_base("token".into(), base).unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES ('all-day-event','Holiday','2026-12-01','2026-12-03',1,1796083200000,1796256000000,'2026-12-01','2026-12-03','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+
+        let sent = tauri::async_runtime::block_on(push_local_events(
+            &api,
+            &database,
+            "daymark@group.calendar.google.com",
+        ))
+        .unwrap();
+        let requests = server.join().unwrap();
+        let request_body = requests[0].split("\r\n\r\n").nth(1).unwrap();
+        let body: serde_json::Value = serde_json::from_str(request_body).unwrap();
+
+        assert_eq!(sent, 1);
+        assert_eq!(body["start"]["date"], "2026-12-01");
+        assert_eq!(body["end"]["date"], "2026-12-03");
+        assert!(body["start"].get("dateTime").is_none());
+        assert!(body["end"].get("dateTime").is_none());
     }
 }

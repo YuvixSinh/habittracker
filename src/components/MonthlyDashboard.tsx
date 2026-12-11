@@ -15,6 +15,7 @@ import {
 } from "../domain/monthlyDashboard";
 import { moodAverages } from "../domain/mood";
 import type { MoodEntry } from "../types/models";
+import { ActivityMoodInsight } from "./ActivityMoodInsight";
 
 type Props = {
   month: Date;
@@ -458,6 +459,7 @@ export function MonthlyDashboard({
           </section>
         </aside>
       </section>
+      {moodEntries.length > 0 && <ActivityMoodInsight moodEntries={moodEntries} />}
     </div>
   );
 }

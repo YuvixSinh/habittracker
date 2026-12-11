@@ -6,12 +6,14 @@ use std::{
 };
 
 use chrono::{DateTime, Local, NaiveDate, SecondsFormat, TimeZone, Utc};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Deserializer, Serialize};
 use tauri::State;
 use uuid::Uuid;
 
-use crate::{database::Database, error::AppError};
+use crate::{
+    commands::google_auth::GOOGLE_CALENDAR_OPERATION_LOCK, database::Database, error::AppError,
+};
 
 const BACKUP_VERSION: u32 = 6;
 const MAX_JOURNAL_CHARS: usize = 100_000;
@@ -786,6 +788,12 @@ fn replace_data(connection: &mut Connection, data: &BackupData) -> Result<(), Ap
     Ok(())
 }
 
+async fn replace_backup_data(database: &Database, data: &BackupData) -> Result<(), AppError> {
+    let _calendar_operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
+    let mut connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
+    replace_data(&mut connection, data)
+}
+
 #[tauri::command]
 pub fn export_backup(
     destination_path: String,
@@ -811,26 +819,33 @@ pub fn validate_backup(path: String) -> Result<BackupSummary, AppError> {
 }
 
 #[tauri::command]
-pub fn import_backup_replace(
+pub async fn import_backup_replace(
     path: String,
     database: State<'_, Database>,
 ) -> Result<BackupSummary, AppError> {
     let backup = load_backup(&path)?;
     let backup_summary = summary(&backup);
-    let mut connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
-    replace_data(&mut connection, &backup.data)?;
+    replace_backup_data(&database, &backup.data).await?;
     Ok(backup_summary)
 }
 
 #[cfg(test)]
 mod tests {
     use rusqlite::Connection;
+    use std::{
+        future::Future,
+        sync::Mutex,
+        task::{Context, Poll, Waker},
+    };
 
-    use crate::database::migrations::apply_migrations;
+    use crate::{
+        commands::google_auth::GOOGLE_CALENDAR_OPERATION_LOCK,
+        database::{migrations::apply_migrations, Database},
+    };
 
     use super::{
-        BackupData, BackupEnvelope, create_backup, parse_backup, read_backup_data, replace_data,
-        summary,
+        create_backup, parse_backup, read_backup_data, replace_backup_data, replace_data, summary,
+        BackupData, BackupEnvelope,
     };
 
     const STAMP: &str = "2026-11-18T10:00:00Z";
@@ -983,13 +998,11 @@ mod tests {
         let oversized = serde_json::json!({"value": "x".repeat(super::MAX_STUDY_DATA_BYTES)});
         assert!(super::validate_study_data(Some(&oversized)).is_err());
         assert!(super::validate_study_data(Some(&serde_json::json!({"sessions": []}))).is_ok());
-        assert!(
-            super::validate_study_data(Some(&serde_json::json!({
-                "subjects": [],
-                "sync_token": "never export"
-            })))
-            .is_err()
-        );
+        assert!(super::validate_study_data(Some(&serde_json::json!({
+            "subjects": [],
+            "sync_token": "never export"
+        })))
+        .is_err());
     }
 
     #[test]
@@ -1114,6 +1127,41 @@ mod tests {
         assert_eq!(restored.calendar_events.len(), 1);
         assert_ne!(restored.calendar_events[0].id, "event-source-id");
         assert_eq!(count(&connection, "habits"), 1);
+    }
+
+    #[test]
+    fn replacement_import_waits_for_active_calendar_sync() {
+        let database = Database(Mutex::new(database()));
+        let backup = parse_backup(&sample_json()).unwrap();
+
+        tauri::async_runtime::block_on(async {
+            let sync_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
+            let mut replacement = Box::pin(replace_backup_data(&database, &backup.data));
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(matches!(
+                replacement.as_mut().poll(&mut context),
+                Poll::Pending
+            ));
+
+            let before_import: i64 = database
+                .0
+                .lock()
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM habits", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(before_import, 0);
+
+            drop(sync_guard);
+            replacement.await.unwrap();
+
+            let after_import: i64 = database
+                .0
+                .lock()
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM habits", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(after_import, 1);
+        });
     }
 
     #[test]

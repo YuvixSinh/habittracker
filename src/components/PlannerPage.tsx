@@ -1,4 +1,12 @@
-import { CalendarPlus, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarPlus,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type CalendarEventInput,
@@ -19,6 +27,7 @@ import {
 import type { CalendarEvent, TodoItem } from "../types/models";
 import "../styles/plannerEvents.css";
 import { FocusPage } from "./FocusPage";
+import { WeeklyStudyGoal } from "./WeeklyStudyGoal";
 
 const monthLabel = (date: Date) =>
   date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
@@ -353,6 +362,12 @@ export function PlannerPage() {
       setError(cause instanceof Error ? cause.message : "Could not load tasks.");
     }
   }, [days]);
+  async function refreshTaskDates(dates: string[]) {
+    const entries = await Promise.all(
+      dates.map(async (date) => [date, await todosApi.list(date)] as const),
+    );
+    setTasksByDate((current) => ({ ...current, ...Object.fromEntries(entries) }));
+  }
   useEffect(() => {
     void loadMonth();
   }, [loadMonth]);
@@ -404,6 +419,20 @@ export function PlannerPage() {
       await loadMonth();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not delete task.");
+    }
+  }
+  async function moveTaskToTomorrow(task: TodoItem) {
+    const tomorrow = new Date(`${selectedDate}T12:00:00`);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowDate = formatLocalDate(tomorrow);
+    try {
+      await todosApi.update(task.id, { date: tomorrowDate });
+      await refreshTaskDates([selectedDate, tomorrowDate]);
+      setExpandedTask(null);
+      setError("");
+      selectDate(tomorrowDate);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not move task to tomorrow.");
     }
   }
   async function saveDetails(task: TodoItem) {
@@ -833,7 +862,7 @@ export function PlannerPage() {
           <ul className="todo-list planner-task-list">
             {openTasks.map((task) => (
               <li key={task.id} className="todo-item planner-task-item">
-                <div className="planner-task-row">
+                <div className="planner-task-row planner-task-row-with-actions">
                   <label className="planner-check">
                     <input
                       type="checkbox"
@@ -855,6 +884,16 @@ export function PlannerPage() {
                     <small>{task.details || "Add a note"}</small>
                   </button>
                   <button
+                    type="button"
+                    className="planner-task-postpone"
+                    aria-label={`Move ${task.title} to tomorrow`}
+                    title="Move to tomorrow"
+                    onClick={() => void moveTaskToTomorrow(task)}
+                  >
+                    <ArrowRight size={15} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
                     className="todo-delete"
                     aria-label={`Delete ${task.title}`}
                     onClick={() => void deleteTask(task)}
@@ -913,12 +952,15 @@ export function PlannerPage() {
           <span>{daySessions.length} sessions logged on this day</span>
         </div>
       </section>
-      <FocusPage
-        tasks={Object.values(tasksByDate)
-          .flat()
-          .filter((task) => !task.completed)}
-        onSessionsChange={setSessions}
-      />
+      <div className="planner-focus-column">
+        <FocusPage
+          tasks={Object.values(tasksByDate)
+            .flat()
+            .filter((task) => !task.completed)}
+          onSessionsChange={setSessions}
+        />
+        <WeeklyStudyGoal studySessions={sessions} />
+      </div>
       {selectedSession && (
         <SessionDetails session={selectedSession} onClose={closeSessionDetails} />
       )}

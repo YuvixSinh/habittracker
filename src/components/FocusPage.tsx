@@ -18,6 +18,7 @@ import type { TodoItem } from "../types/models";
 import "../styles/focusTimerControls.css";
 
 type TimerStyle = "stopwatch" | "pomodoro";
+type PendingSession = Omit<StudySession, "notes">;
 type SavedState = {
   style: TimerStyle;
   mode: "focus" | "break";
@@ -28,8 +29,9 @@ type SavedState = {
   subjectId: string;
   subjects: StudySubject[];
   sessions: StudySession[];
+  pendingSession: PendingSession | null;
+  sessionNotes: string;
 };
-type PendingSession = Omit<StudySession, "notes">;
 const DEFAULT_STATE: SavedState = {
   style: "stopwatch",
   mode: "focus",
@@ -40,6 +42,8 @@ const DEFAULT_STATE: SavedState = {
   subjectId: "",
   subjects: [],
   sessions: [],
+  pendingSession: null,
+  sessionNotes: "",
 };
 const timerPreferencesValueFor = (
   mode: "focus" | "break",
@@ -48,23 +52,49 @@ const timerPreferencesValueFor = (
 
 function loadState(): SavedState {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");
-    const legacyTimer = parsed.mode !== undefined || parsed.remainingMs !== undefined;
-    const subjects = normalizeStudySubjects(parsed.subjects);
+    const parsed: unknown = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_STATE;
+    const stored = parsed as Record<string, unknown>;
+    const legacyTimer = stored.mode !== undefined || stored.remainingMs !== undefined;
+    const subjects = normalizeStudySubjects(stored.subjects);
+    const sessions = normalizeStudySessions(stored.sessions);
+    const pendingSession = normalizePendingSession(stored.pendingSession);
+    const hasSavedPendingSession =
+      pendingSession !== null && sessions.some((session) => session.id === pendingSession.id);
     return {
       ...DEFAULT_STATE,
-      ...parsed,
-      style: parsed.style ?? (legacyTimer ? "pomodoro" : "stopwatch"),
-      startedAt: parsed.startedAt ?? null,
-      subjectId: subjects.some((subject) => subject.id === parsed.subjectId)
-        ? parsed.subjectId
+      ...stored,
+      style:
+        stored.style === "pomodoro" || stored.style === "stopwatch"
+          ? stored.style
+          : legacyTimer
+            ? "pomodoro"
+            : "stopwatch",
+      startedAt: typeof stored.startedAt === "string" ? stored.startedAt : null,
+      subjectId: subjects.some((subject) => subject.id === stored.subjectId)
+        ? (stored.subjectId as string)
         : "",
       subjects,
-      sessions: normalizeStudySessions(parsed.sessions),
+      sessions,
+      pendingSession: hasSavedPendingSession ? null : pendingSession,
+      sessionNotes: hasSavedPendingSession
+        ? ""
+        : typeof stored.sessionNotes === "string"
+          ? stored.sessionNotes.slice(0, 1000)
+          : "",
     };
   } catch {
     return DEFAULT_STATE;
   }
+}
+
+function normalizePendingSession(value: unknown): PendingSession | null {
+  const normalized = normalizeStudySessions(
+    value && typeof value === "object" ? [{ ...(value as object), notes: "" }] : [],
+  )[0];
+  if (!normalized || normalized.durationSeconds < 1) return null;
+  const { notes: _notes, ...pendingSession } = normalized;
+  return pendingSession;
 }
 
 export function FocusPage({
@@ -89,8 +119,8 @@ export function FocusPage({
       : state;
   });
   const [now, setNow] = useState(Date.now());
-  const [pendingSession, setPendingSession] = useState<PendingSession | null>(null);
-  const [sessionNotes, setSessionNotes] = useState("");
+  const pendingSession = saved.pendingSession;
+  const sessionNotes = saved.sessionNotes;
   const [subjectFormOpen, setSubjectFormOpen] = useState(false);
   const [subjectNameDraft, setSubjectNameDraft] = useState("");
   const [subjectColorDraft, setSubjectColorDraft] = useState("#a69b82");
@@ -102,9 +132,11 @@ export function FocusPage({
     } catch {
       /* Storage can be unavailable in private or test contexts. */
     }
+  }, [saved]);
+  useEffect(() => {
     onSessionsChange(saved.sessions);
     publishStudySessions(saved.sessions);
-  }, [saved, onSessionsChange]);
+  }, [saved.sessions, onSessionsChange]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -131,28 +163,32 @@ export function FocusPage({
 
   useEffect(() => {
     if (saved.style !== "pomodoro" || !running || elapsed > 0) return;
-    const endedAt = new Date().toISOString();
+    const configuredEndAt = saved.endsAt;
+    if (configuredEndAt === null) return;
+    const endedAt = new Date(configuredEndAt).toISOString();
     playTimerEndSound(timerPreferences.endSound);
-    if (saved.mode === "focus") {
-      setPendingSession({
-        id: crypto.randomUUID(),
-        startedAt: saved.startedAt ?? new Date(Date.now() - total).toISOString(),
-        endedAt,
-        durationSeconds: Math.round(total / 1000),
-        taskId: saved.taskId || null,
-        taskTitle: tasks.find((item) => item.id === saved.taskId)?.title ?? null,
-        subjectId: subject?.id ?? null,
-        subjectName: subject?.name ?? null,
-        subjectColor: subject?.color ?? null,
-      });
-      setSessionNotes("");
-    }
+    const completedFocusSession =
+      saved.mode === "focus"
+        ? {
+            id: crypto.randomUUID(),
+            startedAt: saved.startedAt ?? new Date(configuredEndAt - total).toISOString(),
+            endedAt,
+            durationSeconds: Math.round(total / 1000),
+            taskId: saved.taskId || null,
+            taskTitle: tasks.find((item) => item.id === saved.taskId)?.title ?? null,
+            subjectId: subject?.id ?? null,
+            subjectName: subject?.name ?? null,
+            subjectColor: subject?.color ?? null,
+          }
+        : null;
     setSaved((current) => {
       return {
         ...current,
         endsAt: null,
         startedAt: null,
         remainingMs: timerPreferencesValueFor(current.mode, timerPreferences) * 60_000,
+        pendingSession: completedFocusSession ?? current.pendingSession,
+        sessionNotes: completedFocusSession ? "" : current.sessionNotes,
       };
     });
   }, [
@@ -168,6 +204,7 @@ export function FocusPage({
     tasks,
     timerPreferences,
     total,
+    saved.endsAt,
   ]);
 
   function start() {
@@ -257,7 +294,7 @@ export function FocusPage({
       return;
     }
     const endedAt = new Date().toISOString();
-    setPendingSession({
+    const completedSession: PendingSession = {
       id: crypto.randomUUID(),
       startedAt: saved.startedAt ?? new Date(Date.now() - durationSeconds * 1000).toISOString(),
       endedAt,
@@ -267,9 +304,18 @@ export function FocusPage({
       subjectId: subject?.id ?? null,
       subjectName: subject?.name ?? null,
       subjectColor: subject?.color ?? null,
-    });
-    setSessionNotes("");
-    pause();
+    };
+    const finishAt = Date.now();
+    setSaved((state) => ({
+      ...state,
+      endsAt: null,
+      remainingMs:
+        state.style === "stopwatch"
+          ? Math.max(0, finishAt - (state.endsAt ?? finishAt))
+          : Math.max(0, (state.endsAt ?? finishAt) - finishAt),
+      pendingSession: completedSession,
+      sessionNotes: "",
+    }));
   }
   function saveFinishedSession(event: React.FormEvent) {
     event.preventDefault();
@@ -282,13 +328,12 @@ export function FocusPage({
         state.style === "stopwatch"
           ? 0
           : timerPreferencesValueFor(state.mode, timerPreferences) * 60_000,
-      sessions: [{ ...pendingSession, notes: sessionNotes.trim() }, ...state.sessions].slice(
-        0,
-        250,
-      ),
+      sessions: state.sessions.some((session) => session.id === pendingSession.id)
+        ? state.sessions
+        : [{ ...pendingSession, notes: sessionNotes.trim() }, ...state.sessions].slice(0, 250),
+      pendingSession: state.pendingSession?.id === pendingSession.id ? null : state.pendingSession,
+      sessionNotes: state.pendingSession?.id === pendingSession.id ? "" : state.sessionNotes,
     }));
-    setPendingSession(null);
-    setSessionNotes("");
   }
 
   return (
@@ -517,7 +562,9 @@ export function FocusPage({
               ref={sessionNotesRef}
               maxLength={1000}
               value={sessionNotes}
-              onChange={(event) => setSessionNotes(event.target.value)}
+              onChange={(event) =>
+                setSaved((state) => ({ ...state, sessionNotes: event.target.value }))
+              }
               onKeyDown={(event) => {
                 if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                   event.preventDefault();
@@ -533,7 +580,13 @@ export function FocusPage({
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={() => setPendingSession(null)}
+                  onClick={() =>
+                    setSaved((state) => ({
+                      ...state,
+                      pendingSession: null,
+                      sessionNotes: "",
+                    }))
+                  }
                 >
                   Cancel
                 </button>

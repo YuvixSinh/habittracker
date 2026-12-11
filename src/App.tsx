@@ -21,7 +21,7 @@ import { capturesApi } from "./api/captures";
 import { habitsApi } from "./api/habits";
 import { journalApi, validateJournalContent } from "./api/journal";
 import { type MoodInput, moodApi } from "./api/mood";
-import { todosApi } from "./api/todos";
+import { TODO_ITEMS_CHANGED_EVENT, todosApi } from "./api/todos";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { DailyStudySummary } from "./components/DailyStudySummary";
 import { FocusTimerSettings } from "./components/FocusTimerSettings";
@@ -29,6 +29,7 @@ import { GoogleCalendarSettings } from "./components/GoogleCalendarSettings";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { PlannerPage } from "./components/PlannerPage";
 import { type QuickCommand, QuickCommandPalette } from "./components/QuickCommandPalette";
+import { WeeklyReviewCard } from "./components/WeeklyReviewCard";
 import {
   formatLocalDate,
   msUntilNextLocalDay,
@@ -43,6 +44,13 @@ import {
 } from "./domain/journal";
 import { getMonthDates } from "./domain/monthlyDashboard";
 import { moodAverages } from "./domain/mood";
+import {
+  loadStudySessions,
+  normalizeStudySessions,
+  STUDY_SESSIONS_EVENT,
+  STUDY_STORAGE_KEY,
+  type StudySession,
+} from "./domain/studySessions";
 import { useScrollReveal } from "./hooks/useScrollReveal";
 import type {
   DailyCapture,
@@ -192,6 +200,11 @@ export default function App() {
   const [entries, setEntries] = useState<HabitEntry[]>([]);
   const [monthEntries, setMonthEntries] = useState<HabitEntry[]>([]);
   const [monthMoodEntries, setMonthMoodEntries] = useState<MoodEntry[]>([]);
+  const [weeklyHabitEntries, setWeeklyHabitEntries] = useState<HabitEntry[]>([]);
+  const [weeklyMoodEntries, setWeeklyMoodEntries] = useState<MoodEntry[]>([]);
+  const [weeklyTasks, setWeeklyTasks] = useState<TodoItem[]>([]);
+  const [weeklyRefreshVersion, setWeeklyRefreshVersion] = useState(0);
+  const [studySessions, setStudySessions] = useState<StudySession[]>(loadStudySessions);
   const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([]);
   const [homeMoodEntries, setHomeMoodEntries] = useState<MoodEntry[]>([]);
   const [todoItems, setTodoItems] = useState<TodoItem[]>([]);
@@ -236,6 +249,11 @@ export default function App() {
   const monthIndex = selectedDate.getMonth();
   const today = useToday();
   const todayDate = formatLocalDate(today);
+  const weeklyStart = useMemo(() => {
+    const localToday = parseLocalDate(todayDate) ?? new Date();
+    return shiftLocalDate(localToday, -((localToday.getDay() + 6) % 7));
+  }, [todayDate]);
+  const weeklyStartDate = formatLocalDate(weeklyStart);
   function handleDashboardTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
     const order: DashboardSection[] = ["focus", "habits"];
     const currentIndex = order.indexOf(event.currentTarget.dataset.section as DashboardSection);
@@ -426,6 +444,56 @@ export default function App() {
   useEffect(() => {
     void reloadMonth();
   }, [reloadMonth]);
+  useEffect(() => {
+    // This version is an explicit refresh trigger for external task/restore changes.
+    void weeklyRefreshVersion;
+    let active = true;
+    const days: string[] = [];
+    for (
+      let cursor = weeklyStart;
+      formatLocalDate(cursor) <= todayDate;
+      cursor = shiftLocalDate(cursor, 1)
+    ) {
+      days.push(formatLocalDate(cursor));
+    }
+    void Promise.all([
+      habitsApi.entries(weeklyStartDate, todayDate),
+      moodApi.listRange(weeklyStartDate, todayDate),
+      Promise.all(days.map((day) => todosApi.list(day))),
+    ])
+      .then(([nextHabitEntries, nextMoodEntries, nextTasks]) => {
+        if (!active) return;
+        setWeeklyHabitEntries(nextHabitEntries);
+        setWeeklyMoodEntries(nextMoodEntries);
+        setWeeklyTasks(nextTasks.flat());
+      })
+      .catch((reason) => {
+        if (active) setError(errorMessage(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [todayDate, weeklyRefreshVersion, weeklyStart, weeklyStartDate]);
+  useEffect(() => {
+    const refreshFromEvent = (event: Event) => {
+      const detail = event instanceof CustomEvent ? event.detail : null;
+      setStudySessions(normalizeStudySessions(detail ?? loadStudySessions()));
+    };
+    const refreshFromStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === STUDY_STORAGE_KEY) {
+        setStudySessions(loadStudySessions());
+      }
+    };
+    const refreshWeeklyData = () => setWeeklyRefreshVersion((version) => version + 1);
+    window.addEventListener(STUDY_SESSIONS_EVENT, refreshFromEvent);
+    window.addEventListener("storage", refreshFromStorage);
+    window.addEventListener(TODO_ITEMS_CHANGED_EVENT, refreshWeeklyData);
+    return () => {
+      window.removeEventListener(STUDY_SESSIONS_EVENT, refreshFromEvent);
+      window.removeEventListener("storage", refreshFromStorage);
+      window.removeEventListener(TODO_ITEMS_CHANGED_EVENT, refreshWeeklyData);
+    };
+  }, []);
   useEffect(() => {
     void moodApi
       .list(todayDate)
@@ -684,6 +752,7 @@ export default function App() {
       else await habitsApi.saveToday(habit.id, targetDate, completed, value);
       await reloadMonth();
       if (targetDate === date) await reloadHabits();
+      setWeeklyRefreshVersion((version) => version + 1);
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -740,6 +809,7 @@ export default function App() {
       closeMoodForm();
       await reloadMoodForDate(targetDate);
       await reloadMonth();
+      setWeeklyRefreshVersion((version) => version + 1);
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -752,6 +822,7 @@ export default function App() {
       closeMoodForm();
       await reloadMoodForDate(targetDate);
       await reloadMonth();
+      setWeeklyRefreshVersion((version) => version + 1);
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -1054,6 +1125,7 @@ export default function App() {
                 await reload();
                 await reloadMonth();
                 await reloadMoodForDate(todayDate);
+                setWeeklyRefreshVersion((version) => version + 1);
               }}
             />
           </>
@@ -1207,6 +1279,14 @@ export default function App() {
                 </div>
               )}
             </div>
+            <WeeklyReviewCard
+              today={today}
+              habits={habits}
+              habitEntries={weeklyHabitEntries}
+              moodEntries={weeklyMoodEntries}
+              tasks={weeklyTasks}
+              studySessions={studySessions}
+            />
           </>
         ) : (
           <>

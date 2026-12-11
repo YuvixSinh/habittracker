@@ -1,12 +1,13 @@
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{State, async_runtime};
+use tauri::{async_runtime, State};
 use url::Url;
 use uuid::Uuid;
 
@@ -18,6 +19,22 @@ const AUTH_SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created 
 const CREDENTIAL_TARGET: &str = "Daymark.GoogleCalendar.OAuth";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_OAUTH_TOKEN_BLOB_BYTES: usize = 64 * 1024;
+
+/// Serializes Google account changes with calendar sync so a sync started with
+/// the previous account cannot write stale events or sync tokens after cleanup.
+pub(crate) static GOOGLE_CALENDAR_OPERATION_LOCK: async_runtime::Mutex<()> =
+    async_runtime::Mutex::const_new(());
+static GOOGLE_CALENDAR_ACCOUNT_ACTION_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn begin_google_calendar_account_action() -> u64 {
+    GOOGLE_CALENDAR_ACCOUNT_ACTION_GENERATION
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1)
+}
+
+fn is_current_google_calendar_account_action(generation: u64) -> bool {
+    GOOGLE_CALENDAR_ACCOUNT_ACTION_GENERATION.load(Ordering::Acquire) == generation
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,11 +126,16 @@ pub async fn google_calendar_connect(
     database: State<'_, Database>,
 ) -> Result<GoogleAuthStatus, String> {
     let client_id = validate_client_id(&client_id)?;
+    let operation_generation = begin_google_calendar_account_action();
     let oauth_client_id = client_id.clone();
     let pending = async_runtime::spawn_blocking(move || begin_oauth(&oauth_client_id))
         .await
         .map_err(|error| format!("Google sign-in could not start: {error}"))??;
     let tokens = exchange_code(pending, client_id.clone()).await?;
+    let _operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
+    if !is_current_google_calendar_account_action(operation_generation) {
+        return Err("Google Calendar sign-in was canceled by a newer account action.".into());
+    }
     clear_google_calendar_cache(&database)?;
     write_tokens(&tokens)?;
     Ok(GoogleAuthStatus {
@@ -128,6 +150,8 @@ pub async fn google_calendar_connect(
 pub async fn google_calendar_disconnect(
     database: State<'_, Database>,
 ) -> Result<GoogleAuthStatus, String> {
+    begin_google_calendar_account_action();
+    let _operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
     clear_google_calendar_cache(&database)?;
     let mut notice = None;
     match read_tokens() {
@@ -509,7 +533,7 @@ fn open_system_browser(_url: &str) -> Result<(), String> {
 fn read_tokens() -> Result<Option<OAuthTokens>, String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::Security::Credentials::{
-        CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
+        CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
     };
     let target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
@@ -559,8 +583,8 @@ fn read_tokens() -> Result<Option<OAuthTokens>, String> {
 fn write_tokens(tokens: &OAuthTokens) -> Result<(), String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
     use windows_sys::Win32::Security::Credentials::{
-        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW,
-        CredWriteW,
+        CredWriteW, CREDENTIALW, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE,
+        CRED_TYPE_GENERIC,
     };
     let mut target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
@@ -603,7 +627,7 @@ fn write_tokens(_tokens: &OAuthTokens) -> Result<(), String> {
 #[cfg(windows)]
 fn delete_tokens() -> Result<(), String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
-    use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
+    use windows_sys::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
     let target: Vec<u16> = OsStr::new(CREDENTIAL_TARGET)
         .encode_wide()
         .chain(Some(0))
@@ -637,13 +661,11 @@ mod tests {
         assert!((43..=128).contains(&verifier.len()));
         assert_eq!(challenge.len(), 43);
         assert!(!challenge.contains('='));
-        assert!(
-            challenge
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric()
-                    || character == '-'
-                    || character == '_')
-        );
+        assert!(challenge
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric()
+                || character == '-'
+                || character == '_'));
     }
 
     #[test]
@@ -709,6 +731,20 @@ mod tests {
         assert_eq!(token_to_revoke(&tokens), "refresh");
         tokens.refresh_token = None;
         assert_eq!(token_to_revoke(&tokens), "access");
+    }
+
+    #[test]
+    fn newer_disconnect_cancels_pending_google_connect() {
+        let connect_generation = begin_google_calendar_account_action();
+        let disconnect_generation = begin_google_calendar_account_action();
+
+        assert!(disconnect_generation > connect_generation);
+        assert!(!is_current_google_calendar_account_action(
+            connect_generation
+        ));
+        assert!(is_current_google_calendar_account_action(
+            disconnect_generation
+        ));
     }
 
     #[test]
