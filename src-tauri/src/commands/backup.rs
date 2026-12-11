@@ -1,4 +1,9 @@
-use std::{collections::HashSet, fs, io::Read, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
 
 use chrono::{DateTime, Local, NaiveDate, SecondsFormat, TimeZone, Utc};
 use rusqlite::{Connection, Transaction, params};
@@ -497,6 +502,50 @@ fn read_backup_text(reader: impl Read, max_bytes: u64) -> Result<String, AppErro
         .map_err(|_| validation_error("Backup file must contain UTF-8 encoded JSON."))
 }
 
+struct BoundedWriter {
+    bytes: Vec<u8>,
+    max_bytes: usize,
+    exceeded: bool,
+}
+
+impl Write for BoundedWriter {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        let remaining = self.max_bytes.saturating_sub(self.bytes.len());
+        if buffer.len() > remaining {
+            self.bytes.extend_from_slice(&buffer[..remaining]);
+            self.exceeded = true;
+            return Err(std::io::Error::other(
+                "backup exceeds configured size limit",
+            ));
+        }
+        self.bytes.extend_from_slice(buffer);
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode_backup(backup: &BackupEnvelope, max_bytes: u64) -> Result<Vec<u8>, AppError> {
+    let max_bytes = usize::try_from(max_bytes)
+        .map_err(|_| validation_error("Backup size limit is not supported on this device."))?;
+    let mut writer = BoundedWriter {
+        bytes: Vec::with_capacity(max_bytes.min(1024 * 1024)),
+        max_bytes,
+        exceeded: false,
+    };
+    if let Err(error) = serde_json::to_writer_pretty(&mut writer, backup) {
+        if writer.exceeded {
+            return Err(validation_error("Backup files must be 64 MB or smaller."));
+        }
+        return Err(AppError::Backup(format!(
+            "Could not encode backup JSON: {error}"
+        )));
+    }
+    Ok(writer.bytes)
+}
+
 fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
     let mut habits_statement = connection.prepare(
         "SELECT id, name, target, unit, color, created_at, updated_at, starts_on, ends_on, archived_at FROM habits ORDER BY id",
@@ -750,9 +799,8 @@ pub fn export_backup(
     let backup = create_backup(&transaction, study_data)?;
     transaction.commit()?;
     let backup_summary = summary(&backup);
-    let json = serde_json::to_string_pretty(&backup)
-        .map_err(|error| AppError::Backup(format!("Could not encode backup JSON: {error}")))?;
-    fs::write(destination_path, json).map_err(|error| file_error("write backup file", error))?;
+    let bytes = encode_backup(&backup, MAX_BACKUP_BYTES)?;
+    fs::write(destination_path, bytes).map_err(|error| file_error("write backup file", error))?;
     Ok(backup_summary)
 }
 
@@ -967,6 +1015,20 @@ mod tests {
             super::read_backup_text(std::io::Cursor::new(b"{}".to_vec()), 2).unwrap(),
             "{}"
         );
+    }
+
+    #[test]
+    fn backup_export_rejects_serialized_output_that_import_would_reject() {
+        let backup = sample_backup();
+        let expected = serde_json::to_vec_pretty(&backup).unwrap();
+        assert_eq!(
+            super::encode_backup(&backup, expected.len() as u64).unwrap(),
+            expected
+        );
+        let error = super::encode_backup(&backup, (expected.len() - 1) as u64)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("64 MB or smaller"));
     }
 
     #[test]

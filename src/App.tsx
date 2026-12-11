@@ -1968,7 +1968,7 @@ function MoodTrendChart({ entries, date }: { entries: MoodEntry[]; date: string 
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        role="img"
+        role="group"
         aria-label={`Mood and energy scores by hour for ${date}`}
       >
         {[1, 5, 10].map((score) => (

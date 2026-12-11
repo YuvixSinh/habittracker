@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MonthlyDashboard } from "../components/MonthlyDashboard";
@@ -158,8 +158,14 @@ describe("monthly dashboard numeric editing", () => {
       }),
     );
 
+    const dateLabel = new Intl.DateTimeFormat(undefined, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }).format(new Date("2026-11-03T12:00:00"));
     const numericCell = screen.getByRole("textbox", {
-      name: /Water, Tuesday, 3 November 2026 value/,
+      name: `Water, ${dateLabel} value; target 8 glasses`,
     });
     fireEvent.change(numericCell, { target: { value: "5" } });
     fireEvent.keyDown(numericCell, { key: "Escape" });
@@ -197,8 +203,59 @@ describe("monthly dashboard numeric editing", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Graph" }));
-    expect(screen.getByRole("img", { name: /Daily completion graph for 2 habits/ })).toBeTruthy();
+    const graph = screen.getByRole("group", { name: /Daily completion graph for 2 habits/ });
+    const point = within(graph).getByRole("button", { name: "Read: 100% on 2026-11-01" });
+    fireEvent.keyDown(point, { key: "Enter" });
+    expect(screen.getByText("Read · 100%")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     expect(screen.getByText("1 of 3 elapsed days")).toBeTruthy();
+  });
+
+  it("keeps mood chart points keyboard-accessible within the labelled graph", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const onSelectDate = vi.fn();
+    render(
+      createElement(MonthlyDashboard, {
+        month: new Date(2026, 10, 1),
+        today: new Date(2026, 10, 3),
+        habits,
+        entries: [],
+        moodEntries: [
+          {
+            id: "mood-1",
+            date: "2026-11-03",
+            hour: 9,
+            mood: 7,
+            energy: 6,
+            note: null,
+            activity: null,
+            createdAt: "2026-11-03T09:00:00.000Z",
+            updatedAt: "2026-11-03T09:00:00.000Z",
+          },
+        ],
+        onMonthChange: vi.fn(),
+        onToday: vi.fn(),
+        onAddHabit: vi.fn(),
+        onEditHabit: vi.fn(),
+        onSelectDate,
+        onSave: vi.fn(),
+        onClearNumeric: vi.fn(),
+        journalSlot: null,
+      }),
+    );
+
+    const graph = screen.getByRole("group", {
+      name: "Daily average mood and energy for this month",
+    });
+    const point = within(graph).getByRole("button", { name: /2026-11-03/ });
+    fireEvent.keyDown(point, { key: "Enter" });
+
+    expect(onSelectDate).toHaveBeenCalledWith("2026-11-03");
   });
 });

@@ -10,7 +10,10 @@ use crate::{
 };
 
 fn validate_date(date: &str) -> Result<(), AppError> {
-    if date.len() != 10 || NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+    let valid = date.len() == 10
+        && NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .is_ok_and(|parsed| parsed.format("%Y-%m-%d").to_string() == date);
+    if !valid {
         return Err(AppError::Validation(
             "Date must use YYYY-MM-DD format.".into(),
         ));
@@ -121,4 +124,17 @@ pub fn todo_item_delete(id: String, database: State<'_, Database>) -> Result<(),
     let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
     connection.execute("DELETE FROM todo_items WHERE id = ?1", [id])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_date;
+
+    #[test]
+    fn todo_dates_require_exact_valid_iso_dates() {
+        assert!(validate_date("2026-11-18").is_ok());
+        assert!(validate_date("2026-02-30").is_err());
+        assert!(validate_date("2026-1-018").is_err());
+        assert!(validate_date("2026/11/18").is_err());
+    }
 }

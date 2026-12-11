@@ -77,9 +77,3 @@
     grid-template-columns: 1fr;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .focus-panel button.focus-clock,
-  .pomodoro-duration-control button {
-    transition: none !important;
-  }
-}

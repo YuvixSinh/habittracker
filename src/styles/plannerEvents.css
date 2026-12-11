@@ -32,6 +32,17 @@
   color: var(--ink-subtle);
   font-weight: 400;
 }
+.planner-events-list .planner-events-heading > span {
+  display: grid;
+  min-width: 19px;
+  height: 19px;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  font-size: 10px;
+}
 .planner-event-form input {
   width: 100%;
   min-width: 0;
@@ -80,17 +91,6 @@
   margin: 0;
   font-size: 14px;
   font-weight: 580;
-}
-.planner-events-heading > span {
-  display: grid;
-  place-items: center;
-  min-width: 19px;
-  height: 19px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  color: var(--accent);
-  font-size: 10px;
 }
 .planner-event-row {
   display: grid;
@@ -145,11 +145,11 @@
   font-size: 12px;
   line-height: 1.45;
 }
-.planner-event-count {
-  color: var(--accent) !important;
+.planner-calendar .planner-day .planner-event-count {
+  color: var(--accent);
 }
-.planner-week-event {
-  color: var(--accent) !important;
+.planner-week-day > em.planner-week-event {
+  color: var(--accent);
 }
 .planner-sync-button .is-spinning {
   animation: planner-sync-spin 1s linear infinite;

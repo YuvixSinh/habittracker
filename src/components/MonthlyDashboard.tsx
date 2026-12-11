@@ -524,7 +524,7 @@ function MonthlyMoodChart({
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        role="img"
+        role="group"
         aria-label="Daily average mood and energy for this month"
       >
         {[1, 5, 10].map((value) => (
@@ -568,6 +568,7 @@ function MonthlyMoodChart({
               onBlur={() => setActiveDate(null)}
               role="button"
               tabIndex={0}
+              aria-label={`${day.date}: mood ${day.mood?.toFixed(1) ?? "—"}, energy ${day.energy?.toFixed(1) ?? "—"}`}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
@@ -655,7 +656,7 @@ function HabitProgressChart({
       ) : (
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          role="img"
+          role="group"
           aria-label={`Daily completion graph for ${habits.length} habits across ${dates.length} elapsed days`}
         >
           {[0, 50, 100].map((value) => (
