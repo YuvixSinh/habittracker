@@ -19,7 +19,7 @@ Example local `.env.local` entry:
 The desktop app opens the system browser and uses an ephemeral loopback redirect with PKCE. Required scopes:
 
 - `https://www.googleapis.com/auth/calendar.app.created` — create a secondary Daymark calendar and manage events on app-created calendars.
-- `https://www.googleapis.com/auth/calendar.calendarlist.readonly` — check calendar-list entries' IDs, names, and descriptions to locate the Daymark-marked calendar. Daymark fetches event details only from that dedicated calendar and does not change other calendars.
+- `https://www.googleapis.com/auth/calendar.calendarlist.readonly` — check calendar-list entries' IDs, names, and descriptions to locate the Daymark-marked calendar. The request asks Google to return only those fields plus the next-page token. Daymark fetches event details only from that dedicated calendar and does not change other calendars.
 
 Tokens are stored in Windows Credential Manager. They are not placed in the Daymark SQLite database or browser storage.
 

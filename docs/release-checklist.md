@@ -5,12 +5,14 @@ Treat a release as ready only when the full checklist has passed on the exact co
 ## Product and support
 
 - [ ] Confirm the product name, version, publisher, supported Windows versions, and release notes. The default target is Windows 11; only claim Windows 10 support for editions still covered by Microsoft's [support/ESU policy](https://learn.microsoft.com/en-us/lifecycle/products/windows-10-home-and-pro) and tested on a clean device.
+- [ ] Clear the “Daymark” product name and mark for commercial use in the intended markets, and document the search/decision before public launch.
 - [ ] Publish a privacy notice that matches the shipped data flows and Google scopes.
 - [ ] Publish a support contact and clear installation, backup, and data-removal guidance.
 - [ ] Confirm the repository license and any third-party asset/dependency notices are suitable for the distribution plan.
 - [ ] Complete third-party notices for all distributed components, then include the complete notice file in the installed app or alongside every distributed installer. `THIRD-PARTY-NOTICES.md` currently inventories production JavaScript packages and the x64 Windows Rust runtime graph; the WebView2 bootstrapper/runtime and NSIS toolchain remain under review, as do the app icon's redistribution rights. Do not treat the current inventory as complete notice coverage for the final installer.
 - [ ] Confirm and document the creator/rightsholder and redistribution permission for the Daymark icon artwork; retain any required attribution.
 - [ ] Verify every advertised feature is present and working in the release build; label optional or unavailable integrations accurately.
+- [ ] Verify the Google OAuth request uses only the documented Calendar scopes, CalendarList discovery requests only `items(id,summary,description),nextPageToken`, and event reads/writes target only the dedicated Daymark calendar.
 
 ## Verification
 

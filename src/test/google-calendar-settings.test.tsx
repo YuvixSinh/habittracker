@@ -101,10 +101,14 @@ describe("Google Calendar connection settings", () => {
     expect(screen.getByText(/Tasks and study sessions stay local\./)).toBeTruthy();
     expect(
       screen.getByText(
-        /checks entries in your Google Calendar list \(ID, name, and description\) until it finds its dedicated calendar/i,
+        /checks IDs, names, and descriptions in your Google Calendar list, requesting only those fields and the page token/i,
       ),
     ).toBeTruthy();
-    expect(screen.getByText(/fetches event details only from that calendar/i)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /reads event details only from Daymark and never changes your other calendars/i,
+      ),
+    ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Google Calendar" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("google_calendar_disconnect"));

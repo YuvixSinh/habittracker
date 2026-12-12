@@ -353,7 +353,10 @@ async fn ensure_calendar(api: &CalendarApi, database: &Database) -> Result<Strin
     loop {
         let mut request = api
             .request(reqwest::Method::GET, &["users", "me", "calendarList"])?
-            .query(&[("maxResults", "250")]);
+            .query(&[
+                ("maxResults", "250"),
+                ("fields", "items(id,summary,description),nextPageToken"),
+            ]);
         if let Some(page) = page_token.as_deref() {
             request = request.query(&[("pageToken", page)]);
         }
@@ -1330,6 +1333,15 @@ mod tests {
         assert_eq!(id, "daymark-calendar");
         assert!(requests[0].contains("maxResults=250"));
         assert!(requests[1].contains("pageToken=page-2"));
+        for request in &requests {
+            let target = request.split_whitespace().nth(1).unwrap();
+            let url = url::Url::parse(&format!("http://localhost{target}")).unwrap();
+            let fields = url
+                .query_pairs()
+                .find_map(|(key, value)| (key == "fields").then(|| value.into_owned()))
+                .unwrap();
+            assert_eq!(fields, "items(id,summary,description),nextPageToken");
+        }
         assert_eq!(requests.len(), 2);
     }
 
