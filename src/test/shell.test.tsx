@@ -45,6 +45,24 @@ describe("Daymark shell", () => {
     expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
   });
 
+  it("shows the saved-name greeting on a returning launch before the dashboard", () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem("daymark.name", "Maya");
+
+    render(<App />);
+
+    expect(screen.getByRole("heading", { name: /Hey, Maya/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Plan & study" })).toBeNull();
+    expect(document.querySelector(".welcome-hand-glyph")?.textContent).toBe("🖐️");
+
+    act(() => vi.advanceTimersByTime(4499));
+    expect(screen.queryByRole("heading", { name: "Plan & study" })).toBeNull();
+
+    act(() => vi.advanceTimersByTime(1));
+    expect(document.querySelector(".welcome-hand-glyph")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
+  });
+
   it("skips the welcome hold when reduced motion is enabled", () => {
     vi.useFakeTimers();
     vi.spyOn(window, "matchMedia").mockImplementation((query) => ({

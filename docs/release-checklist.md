@@ -19,7 +19,10 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Run `npm test`, `npm run check`, and `npm run build`.
 - [ ] Run `cargo fmt --check --manifest-path src-tauri/Cargo.toml`, `cargo test --manifest-path src-tauri/Cargo.toml`, and `cargo check --manifest-path src-tauri/Cargo.toml`.
 - [ ] Run the release tests in CI or a clean Windows developer environment; include the localhost mock-server permission needed by Rust sync tests.
-- [ ] Verify first launch, onboarding, dashboard navigation, date navigation, habit create/edit/archive, mood and energy check-in, journal save/restore, daily captures, tasks (including moving an unfinished task to tomorrow), timer controls/session notes, planner views, backups, and restore.
+- [ ] Verify a first launch with no saved name asks for a name, then verify a returning launch shows the saved-name greeting before the dashboard for about 4.5 seconds.
+- [ ] Verify changing the saved name from the dashboard updates the next greeting, the D logo returns to the dashboard, and reduced-motion preference skips the greeting hold.
+- [ ] Visually review the unchanged welcome emoji hand and subtle page-edge glow in the Windows build, including its lower-right entrance, waving motion, and transition to the dashboard. Record any difference from the accepted design before release.
+- [ ] Verify dashboard navigation, date navigation, habit create/edit/archive, mood and energy check-in, journal save/restore, daily captures, tasks (including moving an unfinished task to tomorrow), timer controls/session notes, planner views, backups, and restore.
 - [ ] Verify weekly study target set/edit/clear and week-to-date progress; confirm the target is local and is not included in JSON backup/restore.
 - [ ] Verify the activity/mood insight uses distinct check-in dates, appears only when both comparison groups have at least three dates, and describes association without implying cause.
 - [ ] Test light/dark/system themes, keyboard-only navigation, visible focus, reduced-motion settings, narrow windows, and Windows display scaling.
