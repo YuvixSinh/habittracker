@@ -12,6 +12,26 @@ The product direction is a local-first daily workspace covering habit tracking, 
 
 ## Verification record
 
+### Latest verification for pushed code commit `eb3032c`
+
+The following results apply to code commit `eb3032c`, which has been pushed to `main`. Documentation updates after that commit are pending locally:
+
+- Frontend verification: `npm test` passed **242 tests across 27 files**; `npm run check` passed with TypeScript clean and **124 existing Biome warnings**; `npm run build` passed with **1,626 modules transformed**.
+- `cargo fmt --check --manifest-path src-tauri/Cargo.toml`, `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`, and `cargo test` passed; Rust tests passed **70 unit and 3 integration tests** with localhost access enabled.
+- CI and dependency audit results for `f459946` below are historical. Current CI/audit results for `eb3032c` are not recorded here.
+- The Tauri no-bundle build succeeded using an alternate in-repo target. Its output was copied to `src-tauri/target/latest-desktop/release/daymark.exe` (9,707,008 bytes; SHA-256 `A4CD8BBC69A8D7E2A087BA63DCB4B9A4E34D3247353A445651CE8D4191F80C24`). The Desktop `Daymark.lnk` now targets that existing file. The accidental nested `src-tauri/src-tauri` build folder was safely removed. CI for `eb3032c` remains unverified; no NSIS installer was produced.
+
+### Historical verification for prior committed source (`f459946`, not current)
+
+These audit, CI, Rust, and packaging results apply only to `f459946a907811a0a57afbaf110d044b609bb1e2`; they do not verify code commit `eb3032c`:
+
+- GitHub Actions [run 48900105278](https://github.com/YuvixSinh/habittracker/actions/runs/48900105278) completed successfully for `main` at `f459946`.
+- `npm audit` passed with **0 vulnerabilities** across 278 dependencies. `cargo audit --file src-tauri/Cargo.lock` exited successfully with three allowed warnings: `chrono 0.4.45` (`RUSTSEC-2026-0543`), `proc-macro-error 1.0.4` (`RUSTSEC-2024-0370`), and `glib 0.18.5` (`RUSTSEC-2024-0429`).
+- Rust verification on the prior source passed 67 unit and 3 integration tests when localhost mock-server access was allowed. Six HTTP-mock Calendar tests could not connect in the restricted sandbox (`EACCES` / `error sending request`); repeat the suite for the current source with localhost access enabled.
+- The prior `npm run tauri build -- --no-bundle` produced a Windows executable. An NSIS build attempt failed in this environment with Windows error 623 (`makensis.exe` DLL relocation); no new installer is claimed.
+
+These checks verify source and automated tests, **not commercial release readiness**. Prior CI is documented separately and does not yet establish the status of `eb3032c`. The release blockers below remain open: signing/publisher identity, icon redistribution rights, complete third-party notices, public privacy/support details, clean-account installer tests, and live Google OAuth validation. The current workflow creates unsigned draft artifacts only. No OAuth Actions variable or Google test-account result is claimed as verified.
+
 Local source-code verification on 2026-12-11 for commit `e135cf20ea959704d6c4e3c058e94553c47828e9` (the app source is unchanged in the later `6f380374cc3c5d3d61f736d4c91f8cbad1e77966` release-hardening commit):
 
 - `npm audit`: passed with no reported vulnerabilities.

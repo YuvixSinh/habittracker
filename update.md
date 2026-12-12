@@ -25,8 +25,7 @@ This file summarizes the major changes on the v2 `main` branch for review. It is
 
 ## Verification and packaging
 
-- Frontend tests: 210 passed across 26 files. `npm run check` passed; TypeScript is clean and Biome reports 124 existing stylesheet warnings. `npm run build` passed (1,626 modules). `git diff --check` passed.
-- Rust verification: 67 unit tests and 3 integration tests passed earlier in this session; no Rust source changed in this update.
-- The previous pushed checkpoint was `5cf7ba0`; its GitHub Actions run passed: https://github.com/YuvixSinh/habittracker/actions/runs/48892416360. The new checkpoint’s run can be followed from the repository Actions page after push.
-- The final Windows executable build succeeded locally. The NSIS packaging step hit Windows error 623 (`makensis.exe` DLL relocation) in the sandbox, so no new installer is claimed. After that build, the desktop shortcut was refreshed and verified to target `src-tauri/target/release/daymark.exe` in this checkout.
+- Latest code commit `eb3032c` has been pushed to `main`. Frontend tests passed: 242 across 27 files. `npm run check` passed with TypeScript clean and 124 existing Biome warnings. `npm run build` passed with 1,626 modules transformed. `cargo fmt --check`, `cargo clippy`, and `cargo test` passed; the Rust suite had 70 unit and 3 integration tests with localhost access enabled.
+- CI and dependency audit results previously recorded for `f459946` are historical and do not establish the CI/audit status of `eb3032c`.
+- The Tauri no-bundle build succeeded using an alternate in-repo target. Its output was copied to `src-tauri/target/latest-desktop/release/daymark.exe` (9,707,008 bytes; SHA-256 `A4CD8BBC69A8D7E2A087BA63DCB4B9A4E34D3247353A445651CE8D4191F80C24`). The Desktop `Daymark.lnk` now targets that file and it exists. The accidental nested `src-tauri/src-tauri` build folder was safely removed. CI for `eb3032c` remains unverified. No NSIS installer was produced; an earlier NSIS packaging attempt hit Windows error 623 (`makensis.exe` DLL relocation).
 - Daymark is still a development build, not a sell-ready release. The release checklist still covers signing, clean-machine install testing, complete third-party notices and icon rights, support/privacy/sales details, and live Google OAuth validation.
