@@ -6,27 +6,37 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: daymark-release-${{ github.ref }}
+  group: daymark-release
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build and draft Windows installer
+  build:
+    name: Verify and build Windows installer
     runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release_metadata.outputs.version }}
+      tag: ${{ steps.release_metadata.outputs.tag }}
+      installer_name: ${{ steps.release_metadata.outputs.installer_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Check release tag matches the app version
+        id: release_metadata
         shell: pwsh
         run: |
           $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           $cargoVersion = [regex]::Match((Get-Content src-tauri/Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if ($config.version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+            throw "Invalid semantic version in tauri.conf.json: $($config.version)"
+          }
           if ($config.version -ne $package.version -or $config.version -ne $cargoVersion) {
             throw "Version mismatch: tauri.conf=$($config.version), package.json=$($package.version), Cargo.toml=$cargoVersion."
           }
@@ -37,6 +47,22 @@ jobs:
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF_NAME -ne 'main') {
             throw "Manual releases must be dispatched from main, not '$env:GITHUB_REF_NAME'."
           }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $remoteTag = git ls-remote origin "refs/tags/$expectedTag" "refs/tags/${expectedTag}^{}"
+            if ($LASTEXITCODE -ne 0) { throw "Could not check whether tag '$expectedTag' already exists." }
+            if ($remoteTag) {
+              $peeledTag = $remoteTag | Where-Object { $_ -match '\srefs/tags/.+\^\{\}$' } | Select-Object -First 1
+              $tagLine = if ($peeledTag) { $peeledTag } else { $remoteTag | Select-Object -First 1 }
+              $tagSha = ($tagLine -split '\s+')[0]
+              if ($tagSha -ne $env:GITHUB_SHA) {
+                throw "Tag '$expectedTag' points to $tagSha, not this main commit $env:GITHUB_SHA. Bump the app version before dispatching another release."
+              }
+            }
+          }
+          $installerName = "Daymark_$($config.version)_x64-setup.exe"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "version=$($config.version)" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tag=$expectedTag" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "installer_name=$installerName" -Encoding utf8
       - name: Require tagged releases to come from main
         if: github.ref_type == 'tag'
         shell: pwsh
@@ -70,15 +96,107 @@ jobs:
         working-directory: src-tauri
       - run: cargo check --locked
         working-directory: src-tauri
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+      - name: Build NSIS installer
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VITE_GOOGLE_CALENDAR_CLIENT_ID: ${{ vars.VITE_GOOGLE_CALENDAR_CLIENT_ID }}
+        run: npm run tauri build -- --bundles nsis
+      - name: Create installer SHA-256 manifest
+        shell: pwsh
+        run: |
+          $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $installerName = "Daymark_$($config.version)_x64-setup.exe"
+          $installerPath = Join-Path "src-tauri/target/release/bundle/nsis" $installerName
+          if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+            throw "Expected NSIS installer not found: $installerPath"
+          }
+
+          $hash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifestPath = "$installerPath.sha256"
+          Set-Content -LiteralPath $manifestPath -Value "$hash  $installerName" -NoNewline -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tagName: v__VERSION__
-          releaseName: Daymark v__VERSION__
-          releaseBody: >-
-            UNSIGNED TEST BUILD. Do not publish until the Windows installer is code-signed, installed and tested on a clean account, and the release checklist and complete third-party notices are finished. Google Calendar sync is unavailable unless this build was configured with the public OAuth client ID.
-          releaseDraft: true
-          prerelease: false
-          args: --bundles nsis
+          name: daymark-windows-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            src-tauri/target/release/bundle/nsis/${{ steps.release_metadata.outputs.installer_name }}
+            src-tauri/target/release/bundle/nsis/${{ steps.release_metadata.outputs.installer_name }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish draft release assets
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: daymark-windows-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-assets
+      - name: Verify installer and checksum manifest
+        shell: pwsh
+        env:
+          INSTALLER_NAME: ${{ needs.build.outputs.installer_name }}
+        run: |
+          $installerPath = Join-Path "release-assets" $env:INSTALLER_NAME
+          $manifestPath = "$installerPath.sha256"
+          if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+            throw "Downloaded installer not found: $installerPath"
+          }
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            throw "Downloaded checksum manifest not found: $manifestPath"
+          }
+
+          $manifest = (Get-Content -LiteralPath $manifestPath -Raw).Trim()
+          $parts = $manifest -split '\s+', 2
+          $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($parts.Count -ne 2 -or $parts[0] -ne $actualHash -or $parts[1] -ne $env:INSTALLER_NAME) {
+            throw "Installer checksum manifest does not match $env:INSTALLER_NAME."
+          }
+      - name: Create or update draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          INSTALLER_NAME: ${{ needs.build.outputs.installer_name }}
+        run: |
+          function Assert-ReleaseTagCommit {
+            if ($env:GITHUB_REF_TYPE -ne 'tag') { return }
+
+            $tagRefJson = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:RELEASE_TAG"
+            if ($LASTEXITCODE -ne 0) { throw "Could not resolve release tag $env:RELEASE_TAG from GitHub." }
+            $target = ($tagRefJson | ConvertFrom-Json).object
+            for ($depth = 0; $target.type -eq 'tag'; $depth++) {
+              if ($depth -ge 8) { throw "Release tag $env:RELEASE_TAG exceeds the annotated-tag nesting limit." }
+              $tagObjectJson = gh api "repos/$env:GITHUB_REPOSITORY/git/tags/$($target.sha)"
+              if ($LASTEXITCODE -ne 0) { throw "Could not dereference release tag $env:RELEASE_TAG." }
+              $target = ($tagObjectJson | ConvertFrom-Json).object
+            }
+            if ($target.type -ne 'commit' -or $target.sha -ne $env:GITHUB_SHA) {
+              throw "Release tag $env:RELEASE_TAG no longer points to this verified commit ($env:GITHUB_SHA)."
+            }
+          }
+
+          Assert-ReleaseTagCommit
+          $existingDraft = gh release view $env:RELEASE_TAG --json isDraft --jq '.isDraft' 2>$null
+          $viewExitCode = $LASTEXITCODE
+          if ($viewExitCode -eq 0) {
+            if ($existingDraft -ne 'true') {
+              throw "Release $env:RELEASE_TAG is already published; refusing to replace its assets."
+            }
+          } else {
+            $releaseNotes = 'UNSIGNED TEST BUILD. Do not publish until the Windows installer is code-signed, installed and tested on a clean account, and the release checklist and complete third-party notices are finished. Google Calendar sync is unavailable unless this build was configured with the public OAuth client ID.'
+            Assert-ReleaseTagCommit
+            gh release create $env:RELEASE_TAG --draft --title "Daymark $env:RELEASE_VERSION" --notes $releaseNotes --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "Could not create draft release $env:RELEASE_TAG." }
+          }
+
+          foreach ($asset in @($env:INSTALLER_NAME, "$env:INSTALLER_NAME.sha256")) {
+            Assert-ReleaseTagCommit
+            $assetPath = Join-Path "release-assets" $asset
+            gh release upload $env:RELEASE_TAG $assetPath --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Could not upload release asset $asset." }
+          }
