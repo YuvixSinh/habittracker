@@ -1106,6 +1106,13 @@ footer {
   border-color: var(--accent);
   background: var(--surface-raised);
 }
+.numeric-cell:focus-visible {
+  position: relative;
+  z-index: 1;
+  border-color: var(--focus);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
 .numeric-cell.is-done {
   color: var(--accent);
   font-weight: 700;
@@ -5949,6 +5956,13 @@ button:not(:disabled):active {
 @media (forced-colors: active) {
   .planner-task-postpone:focus-visible {
     outline-color: Highlight;
+  }
+  .todo-add-form input:focus-visible,
+  .numeric-cell:focus-visible {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
   }
 }
 
