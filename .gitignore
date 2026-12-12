@@ -6,6 +6,7 @@ test-results/
 .env
 .env.*
 !.env.example
+/GOOGLE_CLOUD_AND_API_GUIDE.md
 src-tauri/target/
 *.db
 *.db-shm
