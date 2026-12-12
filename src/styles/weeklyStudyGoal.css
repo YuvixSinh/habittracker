@@ -2,10 +2,10 @@
   display: grid;
   min-width: 0;
   gap: 12px;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-  border-radius: var(--radius-panel, 16px);
-  background: color-mix(in srgb, var(--surface) 74%, var(--canvas));
+  padding: 18px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--ink);
 }
 
@@ -79,10 +79,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--surface-raised) 42%, transparent);
+  padding: 12px 0;
 }
 
 .weekly-study-goal-empty p,
@@ -174,7 +171,7 @@
 @media (max-width: 480px) {
   .weekly-study-goal {
     gap: 10px;
-    padding: 13px;
+    padding: 14px 0;
   }
 
   .weekly-study-goal-empty {
@@ -218,12 +215,19 @@
 }
 
 @media (forced-colors: active) {
-  .weekly-study-goal,
-  .weekly-study-goal-empty,
+  .weekly-study-goal {
+    background: Canvas;
+    color: CanvasText;
+  }
+
   .weekly-study-goal button,
   .weekly-study-goal-input-row input {
     border-color: CanvasText;
     background: Canvas;
+    color: CanvasText;
+  }
+
+  .weekly-study-goal-empty {
     color: CanvasText;
   }
 

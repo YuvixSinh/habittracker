@@ -3,10 +3,10 @@
   display: grid;
   gap: 12px;
   min-width: 0;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-  border-radius: var(--radius-panel, 16px);
-  background: color-mix(in srgb, var(--surface) 74%, var(--canvas));
+  padding: 18px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--ink);
 }
 
@@ -47,10 +47,7 @@
   min-width: 0;
   align-content: start;
   gap: 6px;
-  padding: 11px 12px;
-  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--surface-raised) 68%, var(--surface));
+  padding: 10px 4px;
 }
 
 .weekly-review-label {
@@ -114,7 +111,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 16px;
-  padding-block: 12px;
+  padding-block: 10px;
 }
 
 .weekly-review-study .weekly-review-value {
@@ -133,10 +130,7 @@
   display: grid;
   min-width: 0;
   gap: 7px;
-  padding: 11px 12px 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--surface-raised) 42%, var(--surface));
+  padding: 10px 0 0;
 }
 
 .weekly-review-rhythm-header {
@@ -247,10 +241,7 @@
   min-height: 74px;
   place-content: center;
   margin: 0;
-  padding: 14px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--surface-raised) 42%, transparent);
+  padding: 12px 0;
   color: var(--ink-muted);
   font-size: 12px;
   line-height: 1.5;
@@ -279,14 +270,14 @@
   }
 
   .weekly-review-metric {
-    padding: 10px;
+    padding: 9px 2px;
   }
 }
 
 @media (max-width: 560px) {
   .weekly-review {
     gap: 10px;
-    padding: 13px;
+    padding: 14px 0;
   }
 
   .weekly-review-grid {
@@ -305,11 +296,14 @@
 }
 
 @media (forced-colors: active) {
-  .weekly-review,
+  .weekly-review {
+    background: Canvas;
+    color: CanvasText;
+  }
+
   .weekly-review-metric,
   .weekly-review-empty,
   .weekly-review-rhythm {
-    border-color: CanvasText;
     background: Canvas;
     color: CanvasText;
   }

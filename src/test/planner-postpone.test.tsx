@@ -207,7 +207,9 @@ describe("Planner active study blocks", () => {
             endedAt: endedAt.toISOString(),
             durationSeconds: 30,
             notes: "Quick review",
-            activeSegments: [{ startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString() }],
+            activeSegments: [
+              { startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString() },
+            ],
           },
         ],
       }),

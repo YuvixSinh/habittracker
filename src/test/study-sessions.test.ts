@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   normalizeStudySessions,
   normalizeStudySubjects,
@@ -35,6 +35,31 @@ describe("study session normalization", () => {
     ]);
 
     expect(session.startedAt).toBe(startedAt);
+  });
+
+  it("uses JavaScript's compatible DST-gap interpretation for legacy local timestamps", () => {
+    vi.stubEnv("TZ", "Europe/London");
+    try {
+      const [session] = normalizeStudySessions([
+        {
+          id: "legacy-local-gap",
+          startedAt: "2026-03-29T01:10:00",
+          endedAt: "2026-03-29T01:30:00",
+          durationSeconds: 1200,
+        },
+      ]);
+
+      expect(session).toMatchObject({
+        id: "legacy-local-gap",
+        startedAt: "2026-03-29T01:10:00",
+        endedAt: "2026-03-29T01:30:00",
+        durationSeconds: 1200,
+      });
+      expect(Date.parse(session.startedAt)).toBe(Date.parse("2026-03-29T01:10:00Z"));
+      expect(Date.parse(session.endedAt)).toBe(Date.parse("2026-03-29T01:30:00Z"));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("repairs malformed session metadata without discarding a valid session", () => {
