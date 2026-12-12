@@ -12,8 +12,7 @@ const REVEAL_TARGETS = [
 /** Reveal major content blocks as they enter the viewport, including later mounts. */
 export function useScrollReveal() {
   useEffect(() => {
-    const root = document.querySelector<HTMLElement>("main.main-content");
-    if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     if (!("IntersectionObserver" in window) || !("MutationObserver" in window)) return;
 
     const observedTargets = new Set<Element>();
@@ -42,34 +41,54 @@ export function useScrollReveal() {
 
     const forgetWithin = (node: Node) => {
       if (!(node instanceof Element)) return;
-      const targets: Element[] = [];
-      if (node.matches(REVEAL_TARGETS)) targets.push(node);
-      node.querySelectorAll(REVEAL_TARGETS).forEach((target) => {
-        targets.push(target);
-      });
-      for (const target of targets) {
+      for (const target of observedTargets) {
+        if (node !== target && !node.contains(target)) continue;
         intersectionObserver.unobserve(target);
         target.classList.remove("scroll-reveal", "is-revealed");
         observedTargets.delete(target);
       }
     };
 
-    observeWithin(root);
+    let currentRoot: HTMLElement | null = null;
+    let rootMutationObserver: MutationObserver | null = null;
 
-    const mutationObserver = new MutationObserver((records) => {
-      for (const record of records) {
-        record.removedNodes.forEach(forgetWithin);
-        record.addedNodes.forEach(observeWithin);
-      }
-    });
-    mutationObserver.observe(root, { childList: true, subtree: true });
+    const setRoot = (nextRoot: HTMLElement | null) => {
+      if (nextRoot === currentRoot) return;
+      rootMutationObserver?.disconnect();
+      rootMutationObserver = null;
+      if (currentRoot) forgetWithin(currentRoot);
+      currentRoot = nextRoot;
+      if (!currentRoot) return;
+
+      observeWithin(currentRoot);
+      rootMutationObserver = new MutationObserver((records) => {
+        for (const record of records) {
+          record.removedNodes.forEach(forgetWithin);
+          record.addedNodes.forEach(observeWithin);
+        }
+      });
+      rootMutationObserver.observe(currentRoot, { childList: true, subtree: true });
+    };
+
+    const syncRoot = () => {
+      setRoot(document.querySelector<HTMLElement>("main.main-content"));
+    };
+
+    // The main page is absent during the welcome flow and is replaced on page
+    // navigation, so watch the stable React mount point for root changes.
+    syncRoot();
+    const appMount = document.getElementById("root") ?? document.body;
+    const appMutationObserver = new MutationObserver(() => syncRoot());
+    appMutationObserver.observe(appMount, { childList: true, subtree: true });
 
     return () => {
-      mutationObserver.disconnect();
-      intersectionObserver.disconnect();
+      appMutationObserver.disconnect();
+      rootMutationObserver?.disconnect();
       for (const target of observedTargets) {
+        intersectionObserver.unobserve(target);
         target.classList.remove("scroll-reveal", "is-revealed");
       }
+      intersectionObserver.disconnect();
     };
   }, []);
 }
