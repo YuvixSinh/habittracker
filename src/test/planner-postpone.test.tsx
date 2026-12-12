@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: () => false }));
 
+import { FocusPage } from "../components/FocusPage";
 import { PlannerPage } from "../components/PlannerPage";
 import { formatLocalDate, shiftLocalDate } from "../domain/dates";
 import { STUDY_SESSIONS_EVENT, STUDY_STORAGE_KEY } from "../domain/studySessions";
@@ -61,6 +62,32 @@ afterEach(() => {
 });
 
 describe("Planner task postponing", () => {
+  it("saves expanded task details and reloads the saved note", async () => {
+    const firstRender = render(<PlannerPage />);
+    const detailsToggle = await screen.findByRole("button", {
+      name: "View or edit details for Finish notes",
+    });
+
+    fireEvent.click(detailsToggle);
+    const detailsInput = screen.getByLabelText(/A note for this task/);
+    expect((detailsInput as HTMLTextAreaElement).value).toBe("Review the lecture");
+    fireEvent.change(detailsInput, { target: { value: "Read chapter three" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+
+    await waitFor(() => expect(tasks[0].details).toBe("Read chapter three"));
+    expect(invokeMock).toHaveBeenCalledWith("todo_item_update", {
+      input: { id: "task-open", details: "Read chapter three" },
+    });
+    expect(screen.getByText("Read chapter three")).toBeTruthy();
+
+    firstRender.unmount();
+    render(<PlannerPage />);
+    expect(
+      await screen.findByRole("button", { name: "View or edit details for Finish notes" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Read chapter three")).toBeTruthy();
+  });
+
   it("moves an open task to tomorrow and opens the refreshed destination day", async () => {
     const tomorrow = localTomorrow();
     render(<PlannerPage />);
@@ -266,6 +293,62 @@ describe("Planner active study blocks", () => {
     expect(
       within(screen.getByRole("dialog")).getByText("Session notes", { selector: "p" }),
     ).toBeTruthy();
+  });
+
+  it("keeps a custom subject colour on a saved session in day, week, and month views", async () => {
+    const date = localToday();
+    const colour = "#123456";
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(`${date}T09:00:00`));
+    const focused = render(<FocusPage tasks={[]} onSessionsChange={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Add subject" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Subject name" }), {
+      target: { value: "Biology" },
+    });
+    fireEvent.change(screen.getByLabelText("Choose subject colour"), {
+      target: { value: colour },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add subject" }));
+    const subjectSelect = screen.getByRole("combobox", { name: "Study subject" });
+    expect((subjectSelect as HTMLSelectElement).value).not.toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: /Start stopwatch/ }));
+    act(() => vi.advanceTimersByTime(60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save session" }));
+
+    const saved = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");
+    expect(saved.sessions).toHaveLength(1);
+    expect(saved.sessions[0]).toMatchObject({
+      subjectId: (subjectSelect as HTMLSelectElement).value,
+      subjectName: "Biology",
+      subjectColor: colour,
+    });
+
+    focused.unmount();
+    vi.useRealTimers();
+    const { container } = render(<PlannerPage />);
+    await act(async () => {});
+    const expectedStyle = document.createElement("span");
+    expectedStyle.style.color = colour;
+
+    const weekSubject = container.querySelector(
+      '.planner-week-day[aria-pressed="true"] em',
+    ) as HTMLElement | null;
+    expect(weekSubject?.textContent).toContain("Biology");
+    expect(weekSubject?.style.color).toBe(expectedStyle.style.color);
+
+    fireEvent.click(screen.getByRole("button", { name: "Day" }));
+    const dayBlock = container.querySelector(".study-block") as HTMLButtonElement | null;
+    expect(dayBlock?.getAttribute("aria-label")).toContain("Biology");
+    expect(dayBlock?.style.borderColor).toBe(expectedStyle.style.color);
+
+    fireEvent.click(screen.getByRole("button", { name: "Month" }));
+    const monthDot = container.querySelector(
+      '.planner-calendar.month-view .planner-day[aria-pressed="true"] .planner-subject-dots i',
+    ) as HTMLElement | null;
+    expect(monthDot?.style.backgroundColor).toBe(expectedStyle.style.color);
   });
 });
 

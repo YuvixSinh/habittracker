@@ -30,6 +30,21 @@ describe("Daymark shell", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("keeps the original welcome hand for the greeting hold", () => {
+    vi.useFakeTimers();
+    render(<App />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), {
+      target: { value: "Alex" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(document.querySelector(".welcome-hand-glyph")?.textContent).toBe("🖐️");
+
+    act(() => vi.advanceTimersByTime(4500));
+    expect(document.querySelector(".welcome-hand-glyph")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
+  });
+
   it("skips the welcome hold when reduced motion is enabled", () => {
     vi.useFakeTimers();
     vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
@@ -76,6 +91,19 @@ describe("Daymark shell", () => {
     expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("uses the brand mark to return home and lets the user edit their name", () => {
+    renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to homepage" }));
+    expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Alex" }));
+    const nameInput = screen.getByRole("textbox", { name: "Your name" }) as HTMLInputElement;
+    expect(nameInput.value).toBe("Alex");
   });
 
   it("opens quick actions with the keyboard shortcut and navigates from a result", () => {

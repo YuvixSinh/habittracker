@@ -86,8 +86,16 @@ describe("journal page save and restore flow", () => {
   it("saves only on request and restores the entry after navigating away and back", async () => {
     await renderReadyApp();
     const editor = await openJournalEditor();
+    editor.focus();
     fireEvent.change(editor, { target: { value: "A note to remember" } });
 
+    // Journal drafts stay in the editor while the user pauses; idle time must
+    // neither blur the textarea nor silently persist the draft.
+    expect(document.activeElement).toBe(editor);
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(document.activeElement).toBe(editor);
     expect(savedEntry).toBeNull();
     expect(invokeMock.mock.calls.some(([command]) => command === "journal_entry_upsert")).toBe(
       false,
@@ -119,6 +127,12 @@ describe("journal page save and restore flow", () => {
 
     expect(savedEntry?.content).toBe("Saved while changing pages");
     expect(screen.getByRole("main").getAttribute("data-page")).toBe("dashboard");
+
+    fireEvent.click(screen.getByRole("button", { name: "Journal" }));
+    await act(async () => {});
+    expect(
+      (screen.getByRole("textbox", { name: "Daily journal entry" }) as HTMLTextAreaElement).value,
+    ).toBe("Saved while changing pages");
   });
 
   it("keeps the journal open with the draft when saving before navigation fails", async () => {
