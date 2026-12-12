@@ -103,6 +103,25 @@ describe("Daymark shell", () => {
     expect(screen.getByRole("heading", { name: "Start with one small habit." })).toBeTruthy();
   });
 
+  it("marks dashboard sections and a secondary-page header for scroll reveal", () => {
+    renderReadyApp();
+
+    expect(document.querySelector(".dashboard-greeting")?.hasAttribute("data-scroll-reveal")).toBe(
+      true,
+    );
+    expect(
+      screen
+        .getByRole("tablist", { name: "Dashboard sections" })
+        .hasAttribute("data-scroll-reveal"),
+    ).toBe(true);
+    expect(document.querySelector(".weekly-study-goal")?.hasAttribute("data-scroll-reveal")).toBe(
+      true,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(document.querySelector("header.topbar")?.hasAttribute("data-scroll-reveal")).toBe(true);
+  });
+
   it("opens Settings and changes the selected theme", () => {
     renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
