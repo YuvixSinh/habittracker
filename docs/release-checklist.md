@@ -34,7 +34,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 ## Windows packaging and signing
 
 - [ ] Build the NSIS installer with `npm run tauri build` on Windows.
-- [ ] On the exact release candidate, confirm the GitHub Actions Windows `smoke-test` job has run and passed. The job added in commit `6b2192c` installs, launches, and uninstalls the checksum-verified installer before publish; it has not yet run for the current candidate.
+- [ ] On the exact release candidate, confirm the GitHub Actions Windows `smoke-test` job has run and passed. The job verifies the installer checksum, installs it, waits for a native window titled `Daymark`, confirms the process stays alive for ten more seconds, and uninstalls it before publish. This gate has not yet run for the current candidate; it does not replace the clean-account and visual checks below.
 - [ ] Keep the GitHub Actions release draft unpublished until it is signed and the rest of this checklist is complete; the current workflow intentionally produces unsigned artifacts.
 - [ ] Sign the installer and executable with the release publisher's code-signing certificate; verify the signature and SmartScreen publisher identity.
 - [ ] Test install, launch, uninstall, and reinstall. Confirm where data is kept and whether uninstall preserves or removes it.

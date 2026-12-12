@@ -110,13 +110,35 @@ try {
     }
 
     $applicationProcess = Start-Process -FilePath $applicationPath -WorkingDirectory $installDirectory -PassThru
+    $windowDeadline = [DateTime]::UtcNow.AddSeconds(45)
+    $windowReady = $false
+    do {
+        $applicationProcess.Refresh()
+        if ($applicationProcess.HasExited) {
+            throw "Installed Daymark exited during its launch smoke test (exit code $($applicationProcess.ExitCode))."
+        }
+        if (
+            $applicationProcess.MainWindowHandle -ne [IntPtr]::Zero -and
+            $applicationProcess.MainWindowTitle -ceq "Daymark"
+        ) {
+            $windowReady = $true
+            break
+        }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $windowDeadline)
+
+    if (-not $windowReady) {
+        $applicationProcess.Refresh()
+        throw "Daymark remained running but did not show a main window titled 'Daymark' within 45 seconds (handle: $($applicationProcess.MainWindowHandle); title: '$($applicationProcess.MainWindowTitle)')."
+    }
+
     Start-Sleep -Seconds 10
     $applicationProcess.Refresh()
     if ($applicationProcess.HasExited) {
-        throw "Installed Daymark exited during its launch smoke test (exit code $($applicationProcess.ExitCode))."
+        throw "Installed Daymark exited after showing its main window (exit code $($applicationProcess.ExitCode))."
     }
 
-    Write-Host "Verified checksum, current-user install, app launch, and installed notice file."
+    Write-Host "Verified checksum, current-user install, visible Daymark main window, continued process, and installed notice file."
 }
 finally {
     if ($null -ne $applicationProcess) {

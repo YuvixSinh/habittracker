@@ -99,6 +99,12 @@ describe("Google Calendar connection settings", () => {
     );
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(screen.getByText(/Tasks and study sessions stay local\./)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /checks calendar names, IDs, and descriptions to find its dedicated calendar/i,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/fetches event details only from that calendar/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Google Calendar" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("google_calendar_disconnect"));
