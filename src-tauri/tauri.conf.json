@@ -28,6 +28,7 @@
     "shortDescription": "Private habit, mood, and journal workspace",
     "longDescription": "A local-first personal reflection workspace.",
     "windows": {
+      "allowDowngrades": false,
       "nsis": { "displayLanguageSelector": false, "installMode": "currentUser" },
       "webviewInstallMode": { "type": "embedBootstrapper" }
     }
