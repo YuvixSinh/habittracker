@@ -71,6 +71,7 @@ const backupSession: StudySession = {
 const backupStudyData = { sessions: [backupSession], subjects: [backupSubject] };
 const summary = {
   exportedAt: "2026-12-03T12:00:00.000Z",
+  sourceSha256: "c".repeat(64),
   habitsCount: 2,
   habitEntriesCount: 4,
   moodEntriesCount: 3,
@@ -196,6 +197,7 @@ describe("study data in backups", () => {
       "Daymark data, study sessions, and subjects were restored from the selected backup.",
     );
     await waitFor(() => expect(onRestoredMock).toHaveBeenCalledTimes(1));
+    expect(replaceMock).toHaveBeenCalledWith("C:/backups/daymark.json", summary.sourceSha256);
     const restored = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");
     expect(restored.sessions).toEqual([backupSession]);
     expect(restored.subjects).toEqual([backupSubject]);

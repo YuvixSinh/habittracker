@@ -185,7 +185,10 @@ export function BackupRestorePanel({ onRestored }: BackupRestorePanelProps) {
         cancelLabel: "Cancel",
       });
       if (!accepted) return;
-      const result = await backupApi.replaceWith(pendingPath);
+      if (!summary?.sourceSha256) {
+        throw new Error("Select the backup file again so Daymark can verify it has not changed.");
+      }
+      const result = await backupApi.replaceWith(pendingPath, summary.sourceSha256);
       const studyDataSaved = result.studyData ? restoreStudyData(result.studyData) : null;
       setSummary(result);
       setPendingPath(null);

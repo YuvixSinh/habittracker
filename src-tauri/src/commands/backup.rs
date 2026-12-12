@@ -6,9 +6,10 @@ use std::{
     path::Path,
 };
 
-use chrono::{DateTime, Local, NaiveDate, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::State;
 use uuid::Uuid;
 
@@ -20,6 +21,8 @@ const BACKUP_VERSION: u32 = 6;
 const MAX_JOURNAL_CHARS: usize = 100_000;
 const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_STUDY_DATA_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+const MAX_DATE_MILLISECONDS: i64 = 8_640_000_000_000_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -169,7 +172,14 @@ pub struct BackupSummary {
     pub journal_entries_count: usize,
     pub calendar_events_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub study_data: Option<serde_json::Value>,
+}
+
+struct LoadedBackup {
+    backup: BackupEnvelope,
+    source_sha256: String,
 }
 
 fn validation_error(message: impl Into<String>) -> AppError {
@@ -426,7 +436,223 @@ fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<(), App
             "Backup study data must be 16 MB or smaller.",
         ));
     }
+
+    let object = value.as_object().ok_or_else(invalid_study_data_error)?;
+    if !only_study_fields(object, &["sessions", "subjects"]) {
+        return Err(invalid_study_data_error());
+    }
+    let sessions = object
+        .get("sessions")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(invalid_study_data_error)?;
+    let subjects = object
+        .get("subjects")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(invalid_study_data_error)?;
+
+    for session in sessions {
+        let session = session.as_object().ok_or_else(invalid_study_data_error)?;
+        if !only_study_fields(
+            session,
+            &[
+                "id",
+                "startedAt",
+                "endedAt",
+                "durationSeconds",
+                "durationMinutes",
+                "taskId",
+                "taskTitle",
+                "notes",
+                "subjectId",
+                "subjectName",
+                "subjectColor",
+                "activeSegments",
+            ],
+        ) {
+            return Err(invalid_study_data_error());
+        }
+        if let Some(id) = session.get("id") {
+            id.as_str()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(invalid_study_data_error)?;
+        }
+
+        for (field, limit) in [
+            ("taskId", 160),
+            ("taskTitle", 160),
+            ("subjectId", 160),
+            ("subjectName", 36),
+            ("notes", 1_000),
+        ] {
+            if !valid_optional_study_text(session.get(field), limit) {
+                return Err(invalid_study_data_error());
+            }
+        }
+        if !valid_optional_study_color(session.get("subjectColor")) {
+            return Err(invalid_study_data_error());
+        }
+
+        let ended_at = session
+            .get("endedAt")
+            .and_then(serde_json::Value::as_str)
+            .and_then(parse_study_timestamp)
+            .ok_or_else(invalid_study_data_error)?;
+        let zero_duration = serde_json::Value::from(0);
+        let (raw_duration, multiplier) = match session
+            .get("durationSeconds")
+            .filter(|duration| !duration.is_null())
+        {
+            Some(duration) => (duration, 1.0),
+            None => (
+                session
+                    .get("durationMinutes")
+                    .filter(|duration| !duration.is_null())
+                    .unwrap_or(&zero_duration),
+                60.0,
+            ),
+        };
+        let raw_duration = raw_duration
+            .as_f64()
+            .filter(|duration| duration.is_finite() && *duration >= 0.0)
+            .ok_or_else(invalid_study_data_error)?;
+        let duration_seconds = (raw_duration * multiplier).floor();
+        if !duration_seconds.is_finite() || duration_seconds > MAX_SAFE_INTEGER {
+            return Err(invalid_study_data_error());
+        }
+        let duration_seconds = duration_seconds as i64;
+
+        let start_at = session
+            .get("startedAt")
+            .and_then(serde_json::Value::as_str)
+            .and_then(parse_study_timestamp)
+            .filter(|start| *start <= ended_at)
+            .unwrap_or_else(|| ended_at.saturating_sub(duration_seconds.saturating_mul(1_000)));
+        if !(-MAX_DATE_MILLISECONDS..=MAX_DATE_MILLISECONDS).contains(&start_at)
+            || duration_seconds
+                > (ended_at.saturating_sub(start_at) / 1_000).saturating_add(
+                    if session.contains_key("activeSegments") {
+                        1
+                    } else {
+                        0
+                    },
+                )
+        {
+            return Err(invalid_study_data_error());
+        }
+
+        if let Some(raw_segments) = session.get("activeSegments") {
+            let segments = raw_segments
+                .as_array()
+                .ok_or_else(invalid_study_data_error)?;
+            let mut previous_end = i64::MIN;
+            let mut active_milliseconds = 0_i64;
+            for segment in segments {
+                let segment = segment.as_object().ok_or_else(invalid_study_data_error)?;
+                if !only_study_fields(segment, &["startedAt", "endedAt"]) {
+                    return Err(invalid_study_data_error());
+                }
+                let start = segment
+                    .get("startedAt")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(parse_study_timestamp)
+                    .ok_or_else(invalid_study_data_error)?;
+                let end = segment
+                    .get("endedAt")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(parse_study_timestamp)
+                    .ok_or_else(invalid_study_data_error)?;
+                if start < start_at || end > ended_at || start >= end || start < previous_end {
+                    return Err(invalid_study_data_error());
+                }
+                previous_end = end;
+                active_milliseconds = active_milliseconds.saturating_add(end - start);
+            }
+            if (duration_seconds > 0 && segments.is_empty())
+                || (duration_seconds - active_milliseconds / 1_000).abs() > 1
+            {
+                return Err(invalid_study_data_error());
+            }
+        }
+    }
+
+    let mut subject_ids = HashSet::new();
+    for subject in subjects {
+        let subject = subject.as_object().ok_or_else(invalid_study_data_error)?;
+        if !only_study_fields(subject, &["id", "name", "color"]) {
+            return Err(invalid_study_data_error());
+        }
+        let id = subject
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| !id.trim().is_empty());
+        let name = subject
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(invalid_study_data_error)?;
+        let color = subject
+            .get("color")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(invalid_study_data_error)?;
+        if name.trim().is_empty()
+            || js_string_length(name.trim()) > 36
+            || !valid_study_color(color)
+            || id.is_some_and(|id| !subject_ids.insert(id))
+        {
+            return Err(invalid_study_data_error());
+        }
+    }
     Ok(())
+}
+
+fn invalid_study_data_error() -> AppError {
+    validation_error("Backup contains invalid study timer data. Choose another backup file.")
+}
+
+fn only_study_fields(
+    object: &serde_json::Map<String, serde_json::Value>,
+    allowed: &[&str],
+) -> bool {
+    object.keys().all(|key| allowed.contains(&key.as_str()))
+}
+
+fn js_string_length(value: &str) -> usize {
+    value.encode_utf16().count()
+}
+
+fn valid_optional_study_text(value: Option<&serde_json::Value>, maximum: usize) -> bool {
+    value.is_none_or(|value| {
+        value.is_null()
+            || value
+                .as_str()
+                .is_some_and(|text| js_string_length(text) <= maximum)
+    })
+}
+
+fn valid_optional_study_color(value: Option<&serde_json::Value>) -> bool {
+    value.is_none_or(|value| value.is_null() || value.as_str().is_some_and(valid_study_color))
+}
+
+fn valid_study_color(color: &str) -> bool {
+    color.len() == 7
+        && color.starts_with('#')
+        && color
+            .chars()
+            .skip(1)
+            .all(|character| character.is_ascii_hexdigit())
+}
+
+fn parse_study_timestamp(value: &str) -> Option<i64> {
+    if let Ok(timestamp) = DateTime::parse_from_rfc3339(value) {
+        return Some(timestamp.timestamp_millis());
+    }
+    let local = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S"))
+        .ok()?;
+    Local
+        .from_local_datetime(&local)
+        .single()
+        .or_else(|| Local.from_local_datetime(&local).earliest())
+        .map(|timestamp| timestamp.timestamp_millis())
 }
 
 fn contains_auth_material(value: &serde_json::Value) -> bool {
@@ -467,6 +693,7 @@ fn summary(backup: &BackupEnvelope) -> BackupSummary {
         mood_entries_count: backup.data.mood_entries.len(),
         journal_entries_count: backup.data.journal_entries.len(),
         calendar_events_count: backup.data.calendar_events.len(),
+        source_sha256: None,
         study_data: backup.data.study_data.clone(),
     }
 }
@@ -487,11 +714,19 @@ fn parse_backup(json: &str) -> Result<BackupEnvelope, AppError> {
     Ok(backup)
 }
 
-fn load_backup(path: &str) -> Result<BackupEnvelope, AppError> {
+fn load_backup(path: &str) -> Result<LoadedBackup, AppError> {
     validate_json_path(path)?;
     let file = fs::File::open(path).map_err(|error| file_error("read backup file", error))?;
     let json = read_backup_text(file, MAX_BACKUP_BYTES)?;
-    parse_backup(&json)
+    let backup = parse_backup(&json)?;
+    let source_sha256 = Sha256::digest(json.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Ok(LoadedBackup {
+        backup,
+        source_sha256,
+    })
 }
 
 fn read_backup_text(reader: impl Read, max_bytes: u64) -> Result<String, AppError> {
@@ -817,6 +1052,7 @@ fn backup_date_ms(value: &str) -> Result<i64, AppError> {
 }
 
 fn replace_data(connection: &mut Connection, data: &BackupData) -> Result<(), AppError> {
+    validate_rows(data)?;
     let transaction = connection.transaction()?;
     transaction.execute("DELETE FROM habit_entries", [])?;
     transaction.execute("DELETE FROM mood_entries", [])?;
@@ -856,19 +1092,33 @@ pub fn export_backup(
 
 #[tauri::command]
 pub fn validate_backup(path: String) -> Result<BackupSummary, AppError> {
-    let backup = load_backup(&path)?;
-    Ok(summary(&backup))
+    let loaded = load_backup(&path)?;
+    let mut backup_summary = summary(&loaded.backup);
+    backup_summary.source_sha256 = Some(loaded.source_sha256);
+    Ok(backup_summary)
 }
 
 #[tauri::command]
 pub async fn import_backup_replace(
     path: String,
+    expected_sha256: String,
     database: State<'_, Database>,
 ) -> Result<BackupSummary, AppError> {
-    let backup = load_backup(&path)?;
-    let backup_summary = summary(&backup);
-    replace_backup_data(&database, &backup.data).await?;
+    let loaded = load_backup(&path)?;
+    verify_source_sha256(&loaded.source_sha256, &expected_sha256)?;
+    let mut backup_summary = summary(&loaded.backup);
+    backup_summary.source_sha256 = Some(loaded.source_sha256);
+    replace_backup_data(&database, &loaded.backup.data).await?;
     Ok(backup_summary)
+}
+
+fn verify_source_sha256(actual: &str, expected: &str) -> Result<(), AppError> {
+    if actual != expected {
+        return Err(validation_error(
+            "The backup file changed after review. Select and validate it again before replacing data.",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -890,8 +1140,9 @@ mod tests {
     };
 
     use super::{
-        BackupData, BackupEnvelope, create_backup, parse_backup, read_backup_data,
-        replace_backup_data, replace_data, summary, write_backup_file_atomically,
+        BackupData, BackupEnvelope, create_backup, load_backup, parse_backup, read_backup_data,
+        replace_backup_data, replace_data, summary, verify_source_sha256,
+        write_backup_file_atomically,
     };
 
     const STAMP: &str = "2026-11-18T10:00:00Z";
@@ -978,6 +1229,24 @@ mod tests {
         }
     }
 
+    fn valid_study_data() -> serde_json::Value {
+        serde_json::json!({
+            "sessions": [{
+                "id": "session-1",
+                "startedAt": "2026-11-18T10:00:00Z",
+                "endedAt": "2026-11-18T10:25:00Z",
+                "durationSeconds": 1500,
+                "taskId": null,
+                "taskTitle": null,
+                "notes": "Reading",
+                "subjectId": "subject-1",
+                "subjectName": "Reading",
+                "subjectColor": "#aabbcc"
+            }],
+            "subjects": [{"id": "subject-1", "name": "Reading", "color": "#aabbcc"}]
+        })
+    }
+
     #[test]
     fn failed_backup_write_preserves_existing_file_and_success_replaces_it() {
         let directory = BackupTestDirectory::new();
@@ -1058,6 +1327,7 @@ mod tests {
                 mood_entries_count: 1,
                 journal_entries_count: 1,
                 calendar_events_count: 1,
+                source_sha256: None,
                 study_data: None,
             }
         );
@@ -1066,10 +1336,7 @@ mod tests {
     #[test]
     fn backup_round_trip_preserves_optional_study_data_for_frontend_restore() {
         let connection = database();
-        let study_data = serde_json::json!({
-            "sessions": [{"id": "session-1", "duration": 1500}],
-            "subjects": [{"id": "subject-1", "name": "Reading"}]
-        });
+        let study_data = valid_study_data();
         let backup = create_backup(&connection, Some(study_data.clone())).unwrap();
         let json = serde_json::to_string(&backup).unwrap();
         let parsed = parse_backup(&json).unwrap();
@@ -1082,7 +1349,8 @@ mod tests {
         assert!(super::validate_study_data(Some(&serde_json::json!([1, 2]))).is_err());
         let oversized = serde_json::json!({"value": "x".repeat(super::MAX_STUDY_DATA_BYTES)});
         assert!(super::validate_study_data(Some(&oversized)).is_err());
-        assert!(super::validate_study_data(Some(&serde_json::json!({"sessions": []}))).is_ok());
+        assert!(super::validate_study_data(Some(&valid_study_data())).is_ok());
+        assert!(super::validate_study_data(Some(&serde_json::json!({"sessions": []}))).is_err());
         assert!(
             super::validate_study_data(Some(&serde_json::json!({
                 "subjects": [],
@@ -1111,13 +1379,108 @@ mod tests {
             );
         }
 
-        assert!(
-            super::validate_study_data(Some(&serde_json::json!({
-                "sessions": [],
-                "subjects": []
-            })))
-            .is_ok()
+        assert!(super::validate_study_data(Some(&valid_study_data())).is_ok());
+    }
+
+    #[test]
+    fn overlong_study_backup_text_is_rejected_before_import() {
+        let mut study_data = valid_study_data();
+        study_data["sessions"][0]["notes"] = serde_json::json!("n".repeat(1_001));
+        assert!(super::validate_study_data(Some(&study_data)).is_err());
+
+        let mut study_data = valid_study_data();
+        study_data["sessions"][0]["taskTitle"] = serde_json::json!("t".repeat(161));
+        assert!(super::validate_study_data(Some(&study_data)).is_err());
+
+        let mut study_data = valid_study_data();
+        study_data["subjects"][0]["name"] = serde_json::json!("s".repeat(37));
+        assert!(super::validate_study_data(Some(&study_data)).is_err());
+    }
+
+    #[test]
+    fn study_backup_allows_recoverable_missing_ids_but_rejects_ambiguous_subject_ids() {
+        let mut recoverable = valid_study_data();
+        recoverable["sessions"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("id");
+        recoverable["subjects"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("id");
+        assert!(super::validate_study_data(Some(&recoverable)).is_ok());
+
+        let mut ambiguous = valid_study_data();
+        let duplicate_subject = ambiguous["subjects"][0].clone();
+        ambiguous["subjects"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate_subject);
+        assert!(super::validate_study_data(Some(&ambiguous)).is_err());
+    }
+
+    #[test]
+    fn unknown_study_backup_fields_are_rejected_instead_of_being_dropped() {
+        let mut study_data = valid_study_data();
+        study_data["futureMetadata"] = serde_json::json!("must not disappear");
+        assert!(super::validate_study_data(Some(&study_data)).is_err());
+
+        let mut study_data = valid_study_data();
+        study_data["sessions"][0]["futureMetadata"] = serde_json::json!("must not disappear");
+        assert!(super::validate_study_data(Some(&study_data)).is_err());
+
+        let mut study_data = valid_study_data();
+        study_data["subjects"][0]["futureMetadata"] = serde_json::json!("must not disappear");
+        assert!(super::validate_study_data(Some(&study_data)).is_err());
+
+        let mut study_data = valid_study_data();
+        study_data["sessions"][0]["activeSegments"] = serde_json::json!([
+            {
+                "startedAt": "2026-11-18T10:00:00Z",
+                "endedAt": "2026-11-18T10:25:00Z",
+                "futureMetadata": "must not disappear"
+            }
+        ]);
+        assert!(super::validate_study_data(Some(&study_data)).is_err());
+    }
+
+    #[test]
+    fn replacement_rejects_invalid_study_data_before_deleting_existing_records() {
+        let mut connection = database();
+        insert_current_records(&connection);
+        let mut backup = sample_backup();
+        backup.data.study_data = Some(serde_json::json!({
+            "sessions": [{"endedAt": "invalid"}],
+            "subjects": []
+        }));
+
+        assert!(replace_data(&mut connection, &backup.data).is_err());
+        assert_eq!(count(&connection, "habits"), 1);
+        assert_eq!(
+            connection
+                .query_row("SELECT id FROM habits", [], |row| row.get::<_, String>(0))
+                .unwrap(),
+            "old-habit"
         );
+    }
+
+    #[test]
+    fn backup_import_requires_the_exact_content_that_was_reviewed() {
+        let directory = BackupTestDirectory::new();
+        let path = directory.0.join("daymark-backup.json");
+        fs::write(&path, sample_json()).unwrap();
+        let reviewed = load_backup(path.to_str().unwrap()).unwrap();
+        assert_eq!(reviewed.source_sha256.len(), 64);
+        assert!(verify_source_sha256(&reviewed.source_sha256, &reviewed.source_sha256).is_ok());
+
+        let mut changed_backup = sample_backup();
+        changed_backup.data.journal_entries[0].content = "Changed after preview".into();
+        fs::write(&path, serde_json::to_string(&changed_backup).unwrap()).unwrap();
+        let changed = load_backup(path.to_str().unwrap()).unwrap();
+        let error = verify_source_sha256(&changed.source_sha256, &reviewed.source_sha256)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("changed after review"));
     }
 
     #[test]

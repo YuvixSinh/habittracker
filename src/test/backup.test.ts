@@ -26,6 +26,19 @@ describe("backup summary validation", () => {
     });
   });
 
+  it("preserves a validated source hash and rejects malformed hashes", () => {
+    const valid = {
+      exportedAt: "2026-11-18T10:00:00Z",
+      habitsCount: 0,
+      habitEntriesCount: 0,
+      moodEntriesCount: 0,
+      journalEntriesCount: 0,
+      sourceSha256: "a".repeat(64),
+    };
+    expect(parseBackupSummary(valid).sourceSha256).toBe("a".repeat(64));
+    expect(() => parseBackupSummary({ ...valid, sourceSha256: "not-a-hash" })).toThrow();
+  });
+
   it("keeps legacy backups valid and defaults missing optional study data", () => {
     expect(
       parseBackupSummary({
@@ -121,6 +134,110 @@ describe("backup summary validation", () => {
         },
       }),
     ).toThrow("invalid sessions or subjects");
+  });
+
+  it("recovers missing legacy IDs but rejects ambiguous duplicate subject IDs", () => {
+    const base = {
+      exportedAt: "2026-11-18T10:00:00Z",
+      habitsCount: 0,
+      habitEntriesCount: 0,
+      moodEntriesCount: 0,
+      journalEntriesCount: 0,
+    };
+    const legacyStudyData = {
+      sessions: [
+        {
+          startedAt: "2026-11-18T10:00:00Z",
+          endedAt: "2026-11-18T10:30:00Z",
+          durationSeconds: 1800,
+        },
+      ],
+      subjects: [{ name: "Biology", color: "#aabbcc" }],
+    };
+    const recovered = parseBackupSummary({ ...base, studyData: legacyStudyData }).studyData;
+    expect(recovered?.sessions[0].id).toBe("2026-11-18T10:30:00Z-1800");
+    expect(recovered?.subjects[0].id).toBe("recovered-subject-1");
+
+    expect(() =>
+      parseBackupSummary({
+        ...base,
+        studyData: {
+          sessions: [],
+          subjects: [
+            { id: "bio", name: "Biology", color: "#aabbcc" },
+            { id: "bio", name: "Biology II", color: "#ccbbaa" },
+          ],
+        },
+      }),
+    ).toThrow("duplicate subject IDs");
+  });
+
+  it("rejects overlong study notes and subject names instead of truncating them", () => {
+    const validSummary = {
+      exportedAt: "2026-11-18T10:00:00Z",
+      habitsCount: 0,
+      habitEntriesCount: 0,
+      moodEntriesCount: 0,
+      journalEntriesCount: 0,
+    };
+    const baseSession = {
+      id: "session-1",
+      startedAt: "2026-11-18T10:00:00Z",
+      endedAt: "2026-11-18T10:30:00Z",
+      durationSeconds: 1800,
+    };
+
+    expect(() =>
+      parseBackupSummary({
+        ...validSummary,
+        studyData: {
+          sessions: [{ ...baseSession, notes: "n".repeat(1001) }],
+          subjects: [],
+        },
+      }),
+    ).toThrow("invalid session details");
+    expect(() =>
+      parseBackupSummary({
+        ...validSummary,
+        studyData: {
+          sessions: [],
+          subjects: [{ id: "subject-1", name: "s".repeat(37), color: "#aabbcc" }],
+        },
+      }),
+    ).toThrow("subject name that is too long");
+  });
+
+  it("rejects unsupported study fields that the restore normalizer would drop", () => {
+    const base = {
+      exportedAt: "2026-11-18T10:00:00Z",
+      habitsCount: 0,
+      habitEntriesCount: 0,
+      moodEntriesCount: 0,
+      journalEntriesCount: 0,
+    };
+    expect(() =>
+      parseBackupSummary({
+        ...base,
+        studyData: { sessions: [], subjects: [], futureMetadata: "preserve me" },
+      }),
+    ).toThrow("unsupported fields");
+    expect(() =>
+      parseBackupSummary({
+        ...base,
+        studyData: {
+          sessions: [
+            {
+              id: "session-1",
+              startedAt: "2026-11-18T10:00:00Z",
+              endedAt: "2026-11-18T10:30:00Z",
+              durationSeconds: 1800,
+              futureMetadata: "preserve me",
+            },
+          ],
+          subjects: [],
+        },
+      }),
+    ).toThrow("unsupported fields");
   });
 
   it.each([
@@ -235,6 +352,41 @@ describe("backup export API", () => {
         subjects: [],
       }),
     ).rejects.toThrow("invalid sessions or subjects");
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("backup import file binding", () => {
+  it("requires and sends the hash returned by validation before replacing", async () => {
+    const sourceSha256 = "b".repeat(64);
+    invokeMock.mockResolvedValue({
+      exportedAt: "2026-11-18T10:00:00Z",
+      habitsCount: 1,
+      habitEntriesCount: 2,
+      moodEntriesCount: 0,
+      journalEntriesCount: 0,
+      sourceSha256,
+    });
+
+    await expect(backupApi.validate("C:/backups/daymark.json")).resolves.toMatchObject({
+      sourceSha256,
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith("validate_backup", {
+      path: "C:/backups/daymark.json",
+    });
+
+    await backupApi.replaceWith("C:/backups/daymark.json", sourceSha256);
+    expect(invokeMock).toHaveBeenLastCalledWith("import_backup_replace", {
+      path: "C:/backups/daymark.json",
+      expectedSha256: sourceSha256,
+    });
+  });
+
+  it("does not replace a backup without a valid review hash", async () => {
+    invokeMock.mockClear();
+    await expect(backupApi.replaceWith("C:/backups/daymark.json", "invalid")).rejects.toThrow(
+      "verify it has not changed",
+    );
     expect(invokeMock).not.toHaveBeenCalled();
   });
 });
