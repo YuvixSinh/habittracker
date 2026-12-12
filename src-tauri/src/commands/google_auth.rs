@@ -19,6 +19,8 @@ const AUTH_SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created 
 const CREDENTIAL_TARGET: &str = "Daymark.GoogleCalendar.OAuth";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_OAUTH_TOKEN_BLOB_BYTES: usize = 64 * 1024;
+const AUTH_STATUS_READ_ERROR: &str =
+    "Could not check Google Calendar sign-in status. Retry the status check.";
 
 /// Serializes Google account changes with calendar sync so a sync started with
 /// the previous account cannot write stale events or sync tokens after cleanup.
@@ -99,9 +101,16 @@ struct PendingOAuth {
 }
 
 #[tauri::command]
-pub async fn google_calendar_auth_status() -> GoogleAuthStatus {
-    match read_tokens() {
-        Ok(Some(tokens)) => {
+pub async fn google_calendar_auth_status() -> Result<GoogleAuthStatus, String> {
+    google_auth_status_from_tokens(read_tokens())
+}
+
+fn google_auth_status_from_tokens(
+    tokens_result: Result<Option<OAuthTokens>, String>,
+) -> Result<GoogleAuthStatus, String> {
+    let tokens = tokens_result.map_err(|_| AUTH_STATUS_READ_ERROR.to_owned())?;
+    Ok(match tokens {
+        Some(tokens) => {
             let now = unix_now();
             GoogleAuthStatus {
                 connected: true,
@@ -111,13 +120,13 @@ pub async fn google_calendar_auth_status() -> GoogleAuthStatus {
                 notice: None,
             }
         }
-        _ => GoogleAuthStatus {
+        None => GoogleAuthStatus {
             connected: false,
             expires_at: None,
             needs_reconnect: false,
             notice: None,
         },
-    }
+    })
 }
 
 #[tauri::command]
@@ -722,6 +731,19 @@ mod tests {
         let token =
             parse_token_blob(br#"{"accessToken":"access","expiresAt":1,"clientId":"id"}"#).unwrap();
         assert_eq!(token.access_token, "access");
+    }
+
+    #[test]
+    fn auth_status_distinguishes_missing_credentials_from_store_failures() {
+        let disconnected = google_auth_status_from_tokens(Ok(None)).unwrap();
+        assert!(!disconnected.connected);
+        assert!(!disconnected.needs_reconnect);
+
+        let error =
+            google_auth_status_from_tokens(Err("internal credential store detail".to_owned()))
+                .unwrap_err();
+        assert_eq!(error, AUTH_STATUS_READ_ERROR);
+        assert!(!error.contains("internal credential store detail"));
     }
 
     #[test]

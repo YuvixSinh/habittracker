@@ -12,33 +12,43 @@ const clientId = import.meta.env.VITE_GOOGLE_CALENDAR_CLIENT_ID?.trim() ?? "";
 
 /** Connects Google Calendar for the Planner's manual event sync. */
 export function GoogleCalendarSettings() {
-  const [status, setStatus] = useState<GoogleAuthStatus>({
-    connected: false,
-    expiresAt: null,
-    needsReconnect: false,
-  });
-  const [busy, setBusy] = useState(false);
+  const desktopAvailable = isTauri();
+  const [status, setStatus] = useState<GoogleAuthStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState("");
+  const [busyAction, setBusyAction] = useState<"connect" | "disconnect" | null>(null);
+  const busy = busyAction !== null;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const refreshStatus = useCallback(async () => {
-    if (!isTauri()) return;
+    setStatusLoading(true);
+    setStatusError("");
+    if (!desktopAvailable) {
+      setStatus(null);
+      setStatusError("Google Calendar connection status is available in the Windows desktop app.");
+      setStatusLoading(false);
+      return;
+    }
     try {
       const next = await invoke<GoogleAuthStatus>("google_calendar_auth_status");
       setStatus(next);
       setNotice(next.notice ?? "");
     } catch {
-      setStatus({ connected: false, expiresAt: null, needsReconnect: false });
+      setStatus(null);
+      setStatusError("Could not check Google Calendar sign-in status. Retry the status check.");
+    } finally {
+      setStatusLoading(false);
     }
-  }, []);
+  }, [desktopAvailable]);
 
   useEffect(() => {
     void refreshStatus();
   }, [refreshStatus]);
 
   async function connect() {
-    if (!clientId || busy || !isTauri()) return;
-    setBusy(true);
+    if (!clientId || busy || statusLoading || statusError || !status || !desktopAvailable) return;
+    setBusyAction("connect");
     setError("");
     setNotice("");
     try {
@@ -46,13 +56,13 @@ export function GoogleCalendarSettings() {
     } catch (cause) {
       setError(typeof cause === "string" ? cause : "Could not connect to Google Calendar.");
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
   async function disconnect() {
-    if (busy || !isTauri()) return;
-    setBusy(true);
+    if (busy || statusLoading || statusError || !status || !desktopAvailable) return;
+    setBusyAction("disconnect");
     setError("");
     setNotice("");
     try {
@@ -62,7 +72,7 @@ export function GoogleCalendarSettings() {
     } catch (cause) {
       setError(typeof cause === "string" ? cause : "Could not disconnect Google Calendar.");
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -74,48 +84,83 @@ export function GoogleCalendarSettings() {
           <h2 id="google-calendar-title">Google Calendar</h2>
         </div>
         <span
-          className={`google-calendar-status ${status.connected && !status.needsReconnect ? "is-connected" : ""}`}
+          className={`google-calendar-status ${status?.connected && !status.needsReconnect ? "is-connected" : ""}`}
           role="status"
         >
-          {status.needsReconnect
-            ? "Reconnect required"
-            : status.connected
-              ? "Connected"
-              : "Not connected"}
+          {statusLoading
+            ? "Checking…"
+            : statusError
+              ? "Status unavailable"
+              : status?.needsReconnect
+                ? "Reconnect required"
+                : status?.connected
+                  ? "Connected"
+                  : "Not connected"}
         </span>
       </div>
       <p className="google-calendar-copy">
         {!clientId
           ? "Google sign-in is not configured for this build. Add a Google OAuth desktop client ID to enable event sync from the Planner. Tasks and study sessions stay local."
-          : status.needsReconnect
-            ? "Your Google sign-in expired. Reconnect to sync events from the Planner. Tasks and study sessions stay local."
-            : status.connected
-              ? "Your Google account is connected securely. Import events and send events you create from the Planner. Tasks and study sessions stay local."
-              : "Connect your Google account to import events and send events you create from the Planner. Tasks and study sessions stay local."}
+          : statusLoading
+            ? "Checking your Google Calendar sign-in status…"
+            : statusError
+              ? desktopAvailable
+                ? "We couldn’t confirm whether Google Calendar is connected. Retry the status check below. Tasks and study sessions stay local."
+                : statusError
+              : status?.needsReconnect
+                ? "Your Google sign-in expired. Reconnect to sync events from the Planner. Tasks and study sessions stay local."
+                : status?.connected
+                  ? "Your Google account is connected securely. Import events and send events you create from the Planner. Tasks and study sessions stay local."
+                  : "Connect your Google account to import events and send events you create from the Planner. Tasks and study sessions stay local."}
       </p>
       <button
         className="secondary-button"
         type="button"
-        disabled={!clientId || busy || !isTauri()}
-        onClick={() => void (status.connected && !status.needsReconnect ? disconnect() : connect())}
+        disabled={
+          !clientId || busy || statusLoading || Boolean(statusError) || !status || !desktopAvailable
+        }
+        onClick={() =>
+          void (status?.connected && !status.needsReconnect ? disconnect() : connect())
+        }
         aria-describedby="google-calendar-requirement"
       >
-        {busy
-          ? "Connecting…"
-          : status.needsReconnect
-            ? "Reconnect Google Calendar"
-            : status.connected
-              ? "Disconnect Google Calendar"
-              : "Connect Google Calendar"}
+        {statusLoading
+          ? "Checking status…"
+          : statusError
+            ? "Status unavailable"
+            : busyAction
+              ? busyAction === "disconnect"
+                ? "Disconnecting…"
+                : "Connecting…"
+              : status?.needsReconnect
+                ? "Reconnect Google Calendar"
+                : status?.connected
+                  ? "Disconnect Google Calendar"
+                  : "Connect Google Calendar"}
       </button>
+      {statusError && desktopAvailable && (
+        <div className="google-calendar-status-error">
+          <p className="error-message" role="alert">
+            {statusError}
+          </p>
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={statusLoading || busy}
+            onClick={() => void refreshStatus()}
+          >
+            {statusLoading ? "Checking…" : "Retry status check"}
+          </button>
+        </div>
+      )}
       {error && (
         <p className="error-message" role="alert">
           {error}
         </p>
       )}
-      {(notice || status.notice) && (
+      {(notice || status?.notice) && (
         <p className="google-calendar-notice" role="status">
-          {notice || status.notice}
+          {notice || status?.notice}
         </p>
       )}
       <small id="google-calendar-requirement" className="google-calendar-requirement">

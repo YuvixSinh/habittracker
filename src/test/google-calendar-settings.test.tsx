@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
@@ -32,6 +32,60 @@ afterEach(() => {
 });
 
 describe("Google Calendar connection settings", () => {
+  it("shows a checking state instead of claiming disconnected while loading", async () => {
+    let resolveStatus:
+      | ((value: { connected: boolean; expiresAt: number | null; needsReconnect: boolean }) => void)
+      | undefined;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "google_calendar_auth_status")
+        return new Promise((resolve) => {
+          resolveStatus = resolve;
+        });
+      return Promise.resolve(undefined);
+    });
+    const { GoogleCalendarSettings } = await import("../components/GoogleCalendarSettings");
+    render(<GoogleCalendarSettings />);
+
+    expect(screen.getByRole("status").textContent).toBe("Checking…");
+    expect(screen.queryByText("Not connected")).toBeNull();
+    expect(screen.getByRole("button", { name: "Checking status…" }).hasAttribute("disabled")).toBe(
+      true,
+    );
+
+    await act(async () => {
+      resolveStatus?.({ connected: false, expiresAt: null, needsReconnect: false });
+    });
+    expect(screen.getByRole("status").textContent).toBe("Not connected");
+  });
+
+  it("shows status lookup failure and permits retry before declaring disconnected", async () => {
+    let statusAttempts = 0;
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "google_calendar_auth_status") return undefined;
+      statusAttempts += 1;
+      if (statusAttempts === 1) throw "credential-store-read-failed";
+      return { connected: false, expiresAt: null, needsReconnect: false };
+    });
+    const { GoogleCalendarSettings } = await import("../components/GoogleCalendarSettings");
+    render(<GoogleCalendarSettings />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Could not check Google Calendar sign-in status. Retry the status check.",
+    );
+    expect(screen.getByRole("status").textContent).toBe("Status unavailable");
+    expect(screen.queryByText("Not connected")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Status unavailable" }).hasAttribute("disabled"),
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry status check" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Not connected"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Connect Google Calendar" }).hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
   it("connects and disconnects through the configured public client id", async () => {
     const { GoogleCalendarSettings } = await import("../components/GoogleCalendarSettings");
     render(<GoogleCalendarSettings />);
@@ -49,6 +103,36 @@ describe("Google Calendar connection settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Google Calendar" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("google_calendar_disconnect"));
     expect(await screen.findByText("Not connected")).toBeTruthy();
+  });
+
+  it("labels a pending disconnect as Disconnecting", async () => {
+    let finishDisconnect: (() => void) | undefined;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "google_calendar_auth_status")
+        return Promise.resolve({
+          connected: true,
+          expiresAt: Date.now() + 60_000,
+          needsReconnect: false,
+        });
+      if (command === "google_calendar_disconnect")
+        return new Promise((resolve) => {
+          finishDisconnect = () =>
+            resolve({ connected: false, expiresAt: null, needsReconnect: false });
+        });
+      return Promise.resolve(undefined);
+    });
+    const { GoogleCalendarSettings } = await import("../components/GoogleCalendarSettings");
+    render(<GoogleCalendarSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Google Calendar" }));
+    expect(screen.getByRole("button", { name: "Disconnecting…" }).hasAttribute("disabled")).toBe(
+      true,
+    );
+
+    await act(async () => {
+      finishDisconnect?.();
+    });
+    expect(screen.getByRole("button", { name: "Connect Google Calendar" })).toBeTruthy();
   });
 
   it("surfaces connection failures and leaves the connection unavailable", async () => {
