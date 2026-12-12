@@ -9,6 +9,8 @@ const DAILY_CAPTURES_SCHEMA: &str = include_str!("../../migrations/006_daily_cap
 const HABIT_SCHEDULE_SCHEMA: &str = include_str!("../../migrations/007_habit_schedule.sql");
 const TODO_DETAILS_SCHEMA: &str = include_str!("../../migrations/008_todo_details.sql");
 const CALENDAR_EVENTS_SCHEMA: &str = include_str!("../../migrations/009_calendar_events.sql");
+const HABIT_HISTORY_FLOOR_SCHEMA: &str =
+    include_str!("../../migrations/010_habit_history_floor.sql");
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA),
@@ -20,6 +22,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (7, HABIT_SCHEDULE_SCHEMA),
     (8, TODO_DETAILS_SCHEMA),
     (9, CALENDAR_EVENTS_SCHEMA),
+    (10, HABIT_HISTORY_FLOOR_SCHEMA),
 ];
 
 pub fn apply_migrations(connection: &Connection) -> rusqlite::Result<()> {
@@ -159,6 +162,120 @@ mod tests {
                     |row| row.get::<_, String>(0),
                 )
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn habit_history_floor_upgrade_preserves_entries_near_utc_local_boundary() {
+        let connection = Connection::open_in_memory().unwrap();
+        for &(version, schema) in MIGRATIONS.iter().filter(|(version, _)| *version <= 6) {
+            connection.execute_batch(schema).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                    (version, "2026-12-11T00:00:00Z"),
+                )
+                .unwrap();
+        }
+
+        connection
+            .execute(
+                "INSERT INTO habits (id,name,color,created_at,updated_at) VALUES ('boundary','Boundary habit','#EFB366','2026-12-12T07:30:00Z','2026-12-12T07:30:00Z')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO habit_entries (id,habit_id,date,completed,value,updated_at) VALUES ('boundary-entry','boundary','2026-12-11',1,NULL,'2026-12-11T23:30:00-08:00')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO habits (id,name,color,created_at,updated_at) VALUES ('later-entry','Later entry habit','#EFB366','2026-11-01T12:00:00Z','2026-11-01T12:00:00Z')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO habit_entries (id,habit_id,date,completed,value,updated_at) VALUES ('later-entry-checkin','later-entry','2026-11-05',1,NULL,'2026-11-05T12:00:00Z')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO habits (id,name,color,created_at,updated_at) VALUES ('no-entry','No entry habit','#EFB366','2026-12-12T07:30:00Z','2026-12-12T07:30:00Z')",
+                [],
+            )
+            .unwrap();
+
+        for &(version, schema) in MIGRATIONS
+            .iter()
+            .filter(|(version, _)| (7..=9).contains(version))
+        {
+            connection.execute_batch(schema).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                    (version, "2026-12-11T00:00:00Z"),
+                )
+                .unwrap();
+        }
+
+        let legacy_start: String = connection
+            .query_row(
+                "SELECT starts_on FROM habits WHERE id='boundary'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_start, "2026-12-12");
+        let original_entry: (String, String, bool, Option<f64>) = connection
+            .query_row(
+                "SELECT id,date,completed,value FROM habit_entries WHERE id='boundary-entry'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+
+        apply_migrations(&connection).unwrap();
+
+        let corrected_start: String = connection
+            .query_row(
+                "SELECT starts_on FROM habits WHERE id='boundary'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(corrected_start, "2026-12-11");
+        assert!(original_entry.1 >= corrected_start);
+        let restored_entry: (String, String, bool, Option<f64>) = connection
+            .query_row(
+                "SELECT id,date,completed,value FROM habit_entries WHERE id='boundary-entry'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(restored_entry, original_entry);
+
+        let starts: Vec<(String, String)> = ["later-entry", "no-entry"]
+            .into_iter()
+            .map(|habit_id| {
+                connection
+                    .query_row(
+                        "SELECT id,starts_on FROM habits WHERE id=?1",
+                        [habit_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            vec![
+                ("later-entry".into(), "2026-11-01".into()),
+                ("no-entry".into(), "2026-12-12".into())
+            ]
         );
     }
 }

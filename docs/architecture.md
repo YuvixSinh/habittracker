@@ -10,7 +10,7 @@ Daymark is a Tauri 2 desktop application. Vite builds the React and TypeScript i
 - `src/api/` contains typed frontend wrappers around Tauri commands, including calendar event list/create/sync.
 - `src-tauri/src/commands/` exposes validated commands for habits, mood, journal, captures, to-dos, calendar events, Google OAuth, and backups.
 - `src-tauri/src/database/` opens the app-owned SQLite connection and applies migrations.
-- `src-tauri/migrations/` contains versioned SQL schemas. The current schema version is 9.
+- `src-tauri/migrations/` contains versioned SQL schemas. The current schema version is 10.
 
 ## Data flow
 
