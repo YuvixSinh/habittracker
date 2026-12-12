@@ -254,29 +254,9 @@ pub async fn calendar_event_delete(
         });
     }
     match sync_events(&database).await {
-        Ok(_) => {
-            let Some((still_deleted, synced)) = local_event_delete_state(&database, &id)? else {
-                return Err("The event could not be checked after deletion.".into());
-            };
-            if !still_deleted && synced {
-                return Ok(DeleteCalendarEventResult {
-                    deleted: false,
-                    remote_event: true,
-                    synced: true,
-                    sync_error: Some(
-                        "A newer Google Calendar change kept this event in Planner. Review it before trying again.".to_owned(),
-                    ),
-                });
-            }
-            Ok(DeleteCalendarEventResult {
-                deleted: true,
-                remote_event: true,
-                synced,
-                sync_error: (!synced).then(|| {
-                    "The event was deleted in Daymark, but Google has not confirmed the removal yet.".to_owned()
-                }),
-            })
-        }
+        Ok(_) => Ok(delete_result_from_state(local_event_delete_state(
+            &database, &id,
+        )?)),
         Err(error) => Ok(DeleteCalendarEventResult {
             deleted: true,
             remote_event: true,
@@ -284,6 +264,37 @@ pub async fn calendar_event_delete(
             sync_error: Some(format!(
                 "Deleted in Daymark; Google removal is pending. {error}"
             )),
+        }),
+    }
+}
+
+fn delete_result_from_state(state: Option<(bool, bool)>) -> DeleteCalendarEventResult {
+    let Some((still_deleted, synced)) = state else {
+        return DeleteCalendarEventResult {
+            deleted: true,
+            remote_event: true,
+            synced: true,
+            sync_error: None,
+        };
+    };
+    if !still_deleted && synced {
+        return DeleteCalendarEventResult {
+            deleted: false,
+            remote_event: true,
+            synced: true,
+            sync_error: Some(
+                "A newer Google Calendar change kept this event in Planner. Review it before trying again."
+                    .to_owned(),
+            ),
+        };
+    }
+    DeleteCalendarEventResult {
+        deleted: true,
+        remote_event: true,
+        synced,
+        sync_error: (!synced).then(|| {
+            "The event was deleted in Daymark, but Google has not confirmed the removal yet."
+                .to_owned()
         }),
     }
 }
@@ -1757,6 +1768,7 @@ async fn push_local_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::google_auth::GOOGLE_CALENDAR_OPERATION_TEST_LOCK;
     use crate::database::migrations::apply_migrations;
     use rusqlite::Connection;
     use std::{
@@ -1787,6 +1799,7 @@ mod tests {
 
     #[test]
     fn calendar_sync_and_account_changes_share_one_exclusive_lock() {
+        let _test_guard = GOOGLE_CALENDAR_OPERATION_TEST_LOCK.lock().unwrap();
         tauri::async_runtime::block_on(async {
             let sync_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().unwrap();
             assert!(GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().is_err());
@@ -2312,9 +2325,19 @@ mod tests {
                 .to_ascii_lowercase()
                 .contains("if-match: \"created-v1\"")
         );
+        let remaining_rows: i64 = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE id=?1",
+                [&id],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(
-            local_event_delete_state(&database, &id).unwrap(),
-            Some((true, true))
+            remaining_rows, 0,
+            "confirmed remote deletion removes the local row"
         );
     }
 
@@ -3601,6 +3624,16 @@ mod tests {
     }
 
     #[test]
+    fn deletion_reports_success_when_sync_removed_the_tombstone() {
+        let result = delete_result_from_state(None);
+
+        assert!(result.deleted);
+        assert!(result.remote_event);
+        assert!(result.synced);
+        assert!(result.sync_error.is_none());
+    }
+
+    #[test]
     fn offline_google_push_keeps_local_event_pending_for_retry() {
         let (base, server) = mock_http_server(vec![
             (404, r#"{"error":{"message":"Not found"}}"#),
@@ -3633,7 +3666,7 @@ mod tests {
             )
             .unwrap();
 
-        assert!(error.contains("Could not add an event to Google Calendar"));
+        assert!(error.contains("Could not sync a Daymark event"));
         assert_eq!(requests.len(), 2);
         assert!(requests[0].starts_with(
             "GET /calendar/v3/calendars/daymark@group.calendar.google.com/events/offline-event"

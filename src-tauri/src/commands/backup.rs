@@ -1451,7 +1451,9 @@ mod tests {
     use uuid::Uuid;
 
     use crate::{
-        commands::google_auth::GOOGLE_CALENDAR_OPERATION_LOCK,
+        commands::google_auth::{
+            GOOGLE_CALENDAR_OPERATION_LOCK, GOOGLE_CALENDAR_OPERATION_TEST_LOCK,
+        },
         database::{Database, migrations::apply_migrations},
     };
 
@@ -2121,6 +2123,7 @@ mod tests {
 
     #[test]
     fn replacement_import_waits_for_active_calendar_sync() {
+        let _test_guard = GOOGLE_CALENDAR_OPERATION_TEST_LOCK.lock().unwrap();
         let database = Database(Mutex::new(database()));
         let backup = parse_backup(&sample_json()).unwrap();
 
@@ -2156,6 +2159,7 @@ mod tests {
 
     #[test]
     fn backup_export_waits_for_active_calendar_sync() {
+        let _test_guard = GOOGLE_CALENDAR_OPERATION_TEST_LOCK.lock().unwrap();
         let database = Database(Mutex::new(database()));
 
         tauri::async_runtime::block_on(async {

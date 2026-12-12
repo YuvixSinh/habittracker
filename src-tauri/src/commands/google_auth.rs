@@ -26,6 +26,9 @@ const AUTH_STATUS_READ_ERROR: &str =
 /// the previous account cannot write stale events or sync tokens after cleanup.
 pub(crate) static GOOGLE_CALENDAR_OPERATION_LOCK: async_runtime::Mutex<()> =
     async_runtime::Mutex::const_new(());
+#[cfg(test)]
+pub(crate) static GOOGLE_CALENDAR_OPERATION_TEST_LOCK: std::sync::Mutex<()> =
+    std::sync::Mutex::new(());
 static GOOGLE_CALENDAR_ACCOUNT_ACTION_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn begin_google_calendar_account_action() -> u64 {
