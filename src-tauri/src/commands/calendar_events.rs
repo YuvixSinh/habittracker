@@ -2067,7 +2067,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_an_unsynced_local_event_removes_it_without_queueing_a_remote_delete() {
+    fn deleting_an_unsynced_local_event_queues_a_tombstone_for_its_deterministic_id() {
         let database = test_calendar_database();
         let id = create_local_event(
             &database,
@@ -2080,7 +2080,46 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(!delete_local_event(&database, &id).unwrap());
+        assert!(delete_local_event(&database, &id).unwrap());
+        let connection = database.0.lock().unwrap();
+        let row: (i64, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT is_deleted,google_event_id,last_synced_at FROM calendar_events WHERE id=?1",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (1, None, None));
+    }
+
+    #[test]
+    fn unsynced_tombstone_with_missing_deterministic_id_is_removed_without_remote_delete() {
+        let (base, server) = mock_http_server(vec![(404, r#"{"error":{"message":"Not found"}}"#)]);
+        let api = CalendarApi::with_base("test-token".into(), base).unwrap();
+        let database = test_calendar_database();
+        let id = create_local_event(
+            &database,
+            CreateCalendarEventInput {
+                title: "Offline draft".into(),
+                details: None,
+                location: None,
+                start_at: "2026-12-15T09:00:00Z".into(),
+                end_at: "2026-12-15T10:00:00Z".into(),
+            },
+        )
+        .unwrap();
+        assert!(delete_local_event(&database, &id).unwrap());
+
+        assert_eq!(
+            tauri::async_runtime::block_on(push_local_events(&api, &database, "daymark-calendar",))
+                .unwrap(),
+            1
+        );
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with(&format!(
+            "GET /calendar/v3/calendars/daymark-calendar/events/{id}"
+        )));
         let connection = database.0.lock().unwrap();
         let count: i64 = connection
             .query_row(
@@ -3167,10 +3206,17 @@ mod tests {
 
         let event = get_event(&database, id).unwrap();
         assert_eq!(event.title, "Keep newer Daymark edit");
-        assert!(!event.is_deleted);
         assert!(!event.synced);
         assert_eq!(event.google_event_id.as_deref(), Some(id));
         let connection = database.0.lock().unwrap();
+        let is_deleted: i64 = connection
+            .query_row(
+                "SELECT is_deleted FROM calendar_events WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(is_deleted, 0);
         let deleted_copy_count: i64 = connection
             .query_row(
                 "SELECT COUNT(*) FROM calendar_events WHERE id='legacy-google-copy'",

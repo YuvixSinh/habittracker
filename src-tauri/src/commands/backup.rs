@@ -1439,7 +1439,7 @@ fn verify_source_sha256(actual: &str, expected: &str) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use chrono::{Local, LocalResult, NaiveDate, TimeZone};
-    use rusqlite::Connection;
+    use rusqlite::{Connection, params};
     use std::{
         fs,
         future::Future,
