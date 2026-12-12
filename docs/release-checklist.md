@@ -25,6 +25,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Verify dashboard navigation, date navigation, habit create/edit/archive, mood and energy check-in, journal save/restore, daily captures, tasks (including moving an unfinished task to tomorrow), timer controls/session notes, planner views, backups, and restore.
 - [ ] Verify weekly study target set/edit/clear and week-to-date progress; confirm the target is local and is not included in JSON backup/restore.
 - [ ] Verify the activity/mood insight uses distinct check-in dates, appears only when both comparison groups have at least three dates, and describes association without implying cause.
+- [ ] Manually review scroll reveal page by page: after greeting completion, inspect each page's topbar, main sections, and controls; scroll down repeatedly to confirm reveal replays, scroll up to confirm reverse behavior, and navigate away/back to confirm it survives page-root replacement. Verify reduced-motion behavior and visible keyboard focus while doing this pass.
 - [ ] Test light/dark/system themes, keyboard-only navigation, visible focus, reduced-motion settings, narrow windows, and Windows display scaling.
 - [ ] Test backup export and restore with representative data, including optional study sessions/subjects and Daymark-created events; confirm the weekly study target, Google-imported events, and account/sync state remain excluded.
 - [ ] Install and launch the installer on a clean Windows account and a supported Windows version. Verify upgrade behavior and that local data is neither unexpectedly lost nor exposed.
@@ -33,6 +34,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 ## Windows packaging and signing
 
 - [ ] Build the NSIS installer with `npm run tauri build` on Windows.
+- [ ] On the exact release candidate, confirm the GitHub Actions Windows `smoke-test` job has run and passed. The job added in commit `6b2192c` installs, launches, and uninstalls the checksum-verified installer before publish; it has not yet run for the current candidate.
 - [ ] Keep the GitHub Actions release draft unpublished until it is signed and the rest of this checklist is complete; the current workflow intentionally produces unsigned artifacts.
 - [ ] Sign the installer and executable with the release publisher's code-signing certificate; verify the signature and SmartScreen publisher identity.
 - [ ] Test install, launch, uninstall, and reinstall. Confirm where data is kept and whether uninstall preserves or removes it.

@@ -12,25 +12,25 @@ The product direction is a local-first daily workspace covering habit tracking, 
 
 ## Verification record
 
-### Latest verification for pushed code commit `eb3032c`
+### Latest verification for pushed code commit `22848af`
 
-The following results apply to code commit `eb3032c`, which has been pushed to `main`. Documentation updates after that commit are pending locally:
+The following results apply to code commit `22848af`, pushed to `main`. The working tree has pending documentation changes only. GitHub Actions [run 48970137290](https://github.com/YuvixSinh/habittracker/actions/runs/48970137290) completed successfully on 2026-12-12; frontend and Rust checks passed, including `cargo test --locked` and `cargo check --locked`.
 
-- Frontend verification: `npm test` passed **242 tests across 27 files**; `npm run check` passed with TypeScript clean and **124 existing Biome warnings**; `npm run build` passed with **1,626 modules transformed**.
-- `cargo fmt --check --manifest-path src-tauri/Cargo.toml`, `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`, and `cargo test` passed; Rust tests passed **70 unit and 3 integration tests** with localhost access enabled.
-- CI and dependency audit results for `f459946` below are historical. Current CI/audit results for `eb3032c` are not recorded here.
-- The Tauri no-bundle build succeeded using an alternate in-repo target. Its output was copied to `src-tauri/target/latest-desktop/release/daymark.exe` (9,707,008 bytes; SHA-256 `A4CD8BBC69A8D7E2A087BA63DCB4B9A4E34D3247353A445651CE8D4191F80C24`). The Desktop `Daymark.lnk` now targets that existing file. The accidental nested `src-tauri/src-tauri` build folder was safely removed. CI for `eb3032c` remains unverified; no NSIS installer was produced.
+- Frontend verification: `npm test` passed **249 tests across 27 files**; `npm run check` passed with TypeScript clean and **124 existing Biome warnings**; `npm run build` passed with **1,626 modules transformed**.
+- Rust verification (`cargo fmt --check`, `cargo clippy`, and `cargo test`) passed on `eb3032c`: **70 unit and 3 integration tests** with localhost access enabled. No later Rust changes are present through `22848af`.
+- The Windows `smoke-test` job added in `6b2192c` gates publishing but has not run for this candidate. No local NSIS installer is available.
+- The Desktop `Daymark.lnk` targets `src-tauri/target/latest-desktop/release/daymark.exe` (9,707,008 bytes; SHA-256 `0787E6B032A2A62A01F5F176160301880545DDD8F9CB023591F18E9F2B6BDDE3`). Do not claim a runtime launch of this executable; an old-path Daymark window remains open.
 
 ### Historical verification for prior committed source (`f459946`, not current)
 
-These audit, CI, Rust, and packaging results apply only to `f459946a907811a0a57afbaf110d044b609bb1e2`; they do not verify code commit `eb3032c`:
+These audit, CI, Rust, and packaging results apply only to `f459946a907811a0a57afbaf110d044b609bb1e2`; they do not verify code commit `22848af`:
 
 - GitHub Actions [run 48900105278](https://github.com/YuvixSinh/habittracker/actions/runs/48900105278) completed successfully for `main` at `f459946`.
 - `npm audit` passed with **0 vulnerabilities** across 278 dependencies. `cargo audit --file src-tauri/Cargo.lock` exited successfully with three allowed warnings: `chrono 0.4.45` (`RUSTSEC-2026-0543`), `proc-macro-error 1.0.4` (`RUSTSEC-2024-0370`), and `glib 0.18.5` (`RUSTSEC-2024-0429`).
-- Rust verification on the prior source passed 67 unit and 3 integration tests when localhost mock-server access was allowed. Six HTTP-mock Calendar tests could not connect in the restricted sandbox (`EACCES` / `error sending request`); repeat the suite for the current source with localhost access enabled.
+- Rust verification on the prior source passed 67 unit and 3 integration tests when localhost mock-server access was allowed. Six HTTP-mock Calendar tests could not connect in the restricted sandbox (`EACCES` / `error sending request`). Separate Rust verification for `eb3032c` passed 70 unit and 3 integration tests with localhost access enabled, as recorded above; there are no later Rust changes through `22848af`.
 - The prior `npm run tauri build -- --no-bundle` produced a Windows executable. An NSIS build attempt failed in this environment with Windows error 623 (`makensis.exe` DLL relocation); no new installer is claimed.
 
-These checks verify source and automated tests, **not commercial release readiness**. Prior CI is documented separately and does not yet establish the status of `eb3032c`. The release blockers below remain open: signing/publisher identity, icon redistribution rights, complete third-party notices, public privacy/support details, clean-account installer tests, and live Google OAuth validation. The current workflow creates unsigned draft artifacts only. No OAuth Actions variable or Google test-account result is claimed as verified.
+These checks verify source and automated tests, **not commercial release readiness**. GitHub Actions run `48970137290` passed for this code commit. The release blockers below remain open: signing/publisher identity, icon redistribution rights, complete third-party notices, public privacy/support details, clean-account installer tests, and live Google OAuth validation. The workflow creates unsigned draft artifacts; the `smoke-test` job added in `6b2192c` gates publishing but has not run for this candidate. No local NSIS installer, OAuth Actions variable, or Google test-account result is claimed as verified.
 
 Local source-code verification on 2026-12-11 for commit `e135cf20ea959704d6c4e3c058e94553c47828e9` (the app source is unchanged in the later `6f380374cc3c5d3d61f736d4c91f8cbad1e77966` release-hardening commit):
 
@@ -50,6 +50,7 @@ This is a development verification record, not a release sign-off. Test counts a
 - Rust unit and integration tests, including database migration and backup round-trip coverage.
 - Windows Tauri packaging and a launch test on a clean Windows account.
 - Keyboard navigation, reduced-motion preferences, theme contrast, and common display sizes.
+- Manual page-by-page scroll reveal review: repeat downward scrolling, scroll back up to verify reverse behavior, navigate away and return, check the greeting and every page topbar/section, confirm reduced-motion behavior, and verify visible keyboard focus.
 - Any enabled network feature using a real test account; mocks do not validate live OAuth or Google API behavior.
 
 This record must be repeated or confirmed on the exact v2 commit intended for distribution. The visual, clean-account install, and live Google OAuth checks remain outstanding.

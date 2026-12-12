@@ -16,6 +16,7 @@ This file summarizes the major changes on the v2 `main` branch for review. It is
 - Fixed chart point selection near month ends, planner date-arrow alignment, short study-session calendar blocks, and partial Google-sync failures that previously left imported events hidden.
 - Hardened local study-history, backup, timer, database migration, and calendar-sync validation. When parseable Focus data needs repair, Daymark now saves the untouched value locally before using normalized records. If the original cannot be backed up, it pauses writes instead of replacing it.
 - Improved CI/release checks and documented the data boundaries, privacy behavior, OAuth setup, and release blockers.
+- Added page-wide scroll reveal coverage for the dashboard greeting and Focus/Habits tabs, every page topbar, the weekly study goal, and page sections. The reveal lifecycle reattaches after welcome completion and page changes, replays on repeated downward scrolling, reverses while scrolling up, and respects reduced-motion preferences. Targeted keyboard-focus visibility is covered for task entry and numeric cells.
 
 ## Google Calendar setup status
 
@@ -25,7 +26,7 @@ This file summarizes the major changes on the v2 `main` branch for review. It is
 
 ## Verification and packaging
 
-- Latest code commit `eb3032c` has been pushed to `main`. Frontend tests passed: 242 across 27 files. `npm run check` passed with TypeScript clean and 124 existing Biome warnings. `npm run build` passed with 1,626 modules transformed. `cargo fmt --check`, `cargo clippy`, and `cargo test` passed; the Rust suite had 70 unit and 3 integration tests with localhost access enabled.
-- CI and dependency audit results previously recorded for `f459946` are historical and do not establish the CI/audit status of `eb3032c`.
-- The Tauri no-bundle build succeeded using an alternate in-repo target. Its output was copied to `src-tauri/target/latest-desktop/release/daymark.exe` (9,707,008 bytes; SHA-256 `A4CD8BBC69A8D7E2A087BA63DCB4B9A4E34D3247353A445651CE8D4191F80C24`). The Desktop `Daymark.lnk` now targets that file and it exists. The accidental nested `src-tauri/src-tauri` build folder was safely removed. CI for `eb3032c` remains unverified. No NSIS installer was produced; an earlier NSIS packaging attempt hit Windows error 623 (`makensis.exe` DLL relocation).
+- Latest pushed code/UI commit is `22848af` on `main`. Frontend tests passed: **249 across 27 files**. `npm run check` passed with TypeScript clean and **124 existing Biome warnings**. `npm run build` passed with **1,626 modules transformed**. Rust fmt, clippy, and 70 unit + 3 integration tests were verified on `eb3032c`; there are no later Rust changes through `22848af`.
+- GitHub Actions [run 48970137290](https://github.com/YuvixSinh/habittracker/actions/runs/48970137290) passed for `22848af`, including frontend and Rust checks. The Windows `smoke-test` job added in `6b2192c` gates publish but has not run for this candidate. No local NSIS installer is available.
+- The Desktop `Daymark.lnk` targets `src-tauri/target/latest-desktop/release/daymark.exe` (9,707,008 bytes; SHA-256 `0787E6B032A2A62A01F5F176160301880545DDD8F9CB023591F18E9F2B6BDDE3`). Do not claim a runtime launch of this executable; an old-path Daymark window remains open.
 - Daymark is still a development build, not a sell-ready release. The release checklist still covers signing, clean-machine install testing, complete third-party notices and icon rights, support/privacy/sales details, and live Google OAuth validation.
