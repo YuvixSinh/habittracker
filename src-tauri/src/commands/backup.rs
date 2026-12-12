@@ -440,6 +440,7 @@ fn contains_auth_material(value: &serde_json::Value) -> bool {
         "credential",
         "oauth",
     ];
+    const FORBIDDEN_KEY_MARKERS: [&str; 4] = ["token", "apikey", "password", "passphrase"];
     match value {
         serde_json::Value::Object(object) => object.iter().any(|(key, child)| {
             let normalized = key
@@ -447,7 +448,11 @@ fn contains_auth_material(value: &serde_json::Value) -> bool {
                 .filter(|character| character.is_ascii_alphanumeric())
                 .flat_map(char::to_lowercase)
                 .collect::<String>();
-            FORBIDDEN_KEYS.contains(&normalized.as_str()) || contains_auth_material(child)
+            FORBIDDEN_KEYS.contains(&normalized.as_str())
+                || FORBIDDEN_KEY_MARKERS
+                    .iter()
+                    .any(|marker| normalized.contains(marker))
+                || contains_auth_material(child)
         }),
         serde_json::Value::Array(array) => array.iter().any(contains_auth_material),
         _ => false,
@@ -1084,6 +1089,34 @@ mod tests {
                 "sync_token": "never export"
             })))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn study_data_rejects_credential_shaped_keys_recursively() {
+        let credential_fields = [
+            serde_json::json!({"token": "private"}),
+            serde_json::json!({"TOKEN": "private"}),
+            serde_json::json!({"metadata": {"apiKey": "private"}}),
+            serde_json::json!({"metadata": [{"API_KEY": "private"}]}),
+            serde_json::json!({"account": {"passwordHash": "private"}}),
+            serde_json::json!({"account": [{"PASSWORD": "private"}]}),
+            serde_json::json!({"account": {"passphrase": "private"}}),
+        ];
+
+        for value in credential_fields {
+            assert!(
+                super::validate_study_data(Some(&value)).is_err(),
+                "accepted credential-shaped data: {value}"
+            );
+        }
+
+        assert!(
+            super::validate_study_data(Some(&serde_json::json!({
+                "sessions": [],
+                "subjects": []
+            })))
+            .is_ok()
         );
     }
 
