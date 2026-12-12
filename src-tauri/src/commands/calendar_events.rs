@@ -140,7 +140,7 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarEvent> {
     })
 }
 
-const EVENT_COLUMNS: &str = "id,title,details,location,start_at,end_at,all_day,start_date,end_date,google_event_id,source,(last_synced_at IS NOT NULL)";
+const EVENT_COLUMNS: &str = "id,title,details,location,start_at,end_at,all_day,start_date,end_date,google_event_id,source,(google_event_id IS NOT NULL AND last_synced_at IS NOT NULL)";
 
 #[tauri::command]
 pub fn calendar_events_list(
@@ -463,7 +463,7 @@ async fn sync_events(database: &Database) -> Result<CalendarSyncResult, String> 
     let mut active_google_ids = std::collections::HashSet::new();
     for remote in &events {
         if remote.status.as_deref() == Some("cancelled") {
-            removed += mark_deleted_by_google_id(database, &remote.id)?;
+            removed += mark_deleted_by_google_id(database, &remote.id, remote.updated.as_deref())?;
         } else {
             active_google_ids.insert(remote.id.clone());
             if let Some(fields) = convert_google_event(remote)? {
@@ -631,22 +631,104 @@ fn upsert_google_event(
     remote: &GoogleEvent,
     fields: EventFields,
 ) -> Result<(), String> {
-    let connection = database
+    let mut connection = database
         .0
         .lock()
         .map_err(|_| "Local database is unavailable.".to_owned())?;
-    let existing: Option<String> = connection
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let existing: Option<(String, String)> = transaction
         .query_row(
-            "SELECT id FROM calendar_events WHERE google_event_id=?1",
+            "SELECT id,source FROM calendar_events WHERE google_event_id=?1",
             [&remote.id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?;
+
+    // Reconnect clears account-specific Google IDs before a full snapshot. A
+    // Daymark event's custom Google ID is its local ID, so reattach that row
+    // instead of importing a duplicate. When Google accepted an insert but the
+    // local sync marker was not saved, timestamps decide which copy is newer.
+    // The same reconciliation also repairs duplicates left by an older build.
+    let detached_daymark_event = if existing
+        .as_ref()
+        .is_none_or(|(_, source)| source == "google")
+    {
+        transaction
+            .query_row(
+                "SELECT id,updated_at FROM calendar_events WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
+                [&remote.id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+    } else {
+        None
+    };
+
+    if let Some((id, local_updated_at)) = detached_daymark_event {
+        let remote_updated_at = remote
+            .updated
+            .as_deref()
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&Utc));
+        let local_updated_at_parsed = DateTime::parse_from_rfc3339(&local_updated_at)
+            .ok()
+            .map(|value| value.with_timezone(&Utc));
+        // Google wins an exact timestamp tie; only a strictly newer local edit
+        // is kept for the subsequent PUT retry.
+        let local_is_newer = match (local_updated_at_parsed.as_ref(), remote_updated_at.as_ref()) {
+            (Some(local), Some(remote)) => local > remote,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+
+        // Old versions could import a duplicate Google row before failing to
+        // mark the pending local row synced. Delete that copy and rebind the
+        // existing Daymark row in this same transaction so the unique Google
+        // ID constraint is never temporarily violated.
+        if let Some((google_row_id, source)) = existing.as_ref()
+            && source == "google"
+            && google_row_id != &id
+        {
+            transaction
+                .execute(
+                    "DELETE FROM calendar_events WHERE id=?1 AND source='google' AND google_event_id=?2",
+                    params![google_row_id,remote.id],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+
+        if local_is_newer {
+            transaction
+                .execute(
+                    "UPDATE calendar_events SET google_event_id=?1,last_synced_at=?2,updated_at=?3 WHERE id=?4 AND source='daymark' AND google_event_id IS NULL",
+                    params![remote.id,remote_updated_at.map(|value| value.to_rfc3339()),local_updated_at_parsed.map(|value| value.to_rfc3339()).unwrap_or(local_updated_at),id],
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            let last_synced = remote_updated_at
+                .map(|value| value.to_rfc3339())
+                .unwrap_or_else(|| Utc::now().to_rfc3339());
+            transaction
+                .execute(
+                    "UPDATE calendar_events SET title=?1,details=?2,location=?3,start_at=?4,end_at=?5,all_day=?6,start_ms=?7,end_ms=?8,start_date=?9,end_date=?10,google_event_id=?11,is_deleted=0,updated_at=?12,last_synced_at=?13 WHERE id=?14 AND source='daymark' AND google_event_id IS NULL",
+                    params![fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.all_day,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,remote.id,last_synced,last_synced,id],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        transaction.commit().map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+
     // Google permits clients to provide event IDs, so a remote ID can collide
     // with a local Daymark primary key. Keep the Google ID only in its own
     // unique column and use a fresh local ID for newly imported rows.
-    let id = existing.unwrap_or_else(|| Uuid::new_v4().simple().to_string());
+    let id = existing
+        .map(|(id, _)| id)
+        .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
     let last_synced = remote
         .updated
         .clone()
@@ -655,16 +737,182 @@ fn upsert_google_event(
         .updated
         .clone()
         .unwrap_or_else(|| Utc::now().to_rfc3339());
-    connection.execute("INSERT INTO calendar_events (id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'google',0,?13,?14,?15) ON CONFLICT(id) DO UPDATE SET title=excluded.title,details=excluded.details,location=excluded.location,start_at=excluded.start_at,end_at=excluded.end_at,all_day=excluded.all_day,start_ms=excluded.start_ms,end_ms=excluded.end_ms,start_date=excluded.start_date,end_date=excluded.end_date,google_event_id=excluded.google_event_id,is_deleted=0,updated_at=excluded.updated_at,last_synced_at=excluded.last_synced_at", params![id,fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.all_day,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,remote.id,last_synced,updated,last_synced]).map_err(|error| error.to_string())?;
+    transaction.execute("INSERT INTO calendar_events (id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'google',0,?13,?14,?15) ON CONFLICT(id) DO UPDATE SET title=excluded.title,details=excluded.details,location=excluded.location,start_at=excluded.start_at,end_at=excluded.end_at,all_day=excluded.all_day,start_ms=excluded.start_ms,end_ms=excluded.end_ms,start_date=excluded.start_date,end_date=excluded.end_date,google_event_id=excluded.google_event_id,is_deleted=0,updated_at=excluded.updated_at,last_synced_at=excluded.last_synced_at", params![id,fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.all_day,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,remote.id,last_synced,updated,last_synced]).map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())?;
     Ok(())
 }
 
-fn mark_deleted_by_google_id(database: &Database, google_id: &str) -> Result<usize, String> {
-    let connection = database
+fn reconcile_persisted_google_duplicates(database: &Database) -> Result<(), String> {
+    let duplicates = {
+        let connection = database
+            .0
+            .lock()
+            .map_err(|_| "Local database is unavailable.".to_owned())?;
+        let mut statement = connection
+            .prepare(
+                "SELECT google.google_event_id,google.title,google.details,google.location,google.start_at,google.end_at,google.all_day,google.start_ms,google.end_ms,google.start_date,google.end_date,google.updated_at,google.last_synced_at,google.is_deleted FROM calendar_events AS daymark JOIN calendar_events AS google ON google.google_event_id=daymark.id WHERE daymark.source='daymark' AND daymark.google_event_id IS NULL AND daymark.is_deleted=0 AND google.source='google'",
+            )
+            .map_err(|error| error.to_string())?;
+        statement
+            .query_map([], |row| {
+                let google_id = row.get::<_, String>(0)?;
+                let title = row.get::<_, String>(1)?;
+                let details = row.get::<_, Option<String>>(2)?;
+                let location = row.get::<_, Option<String>>(3)?;
+                let start_at = row.get::<_, String>(4)?;
+                let end_at = row.get::<_, String>(5)?;
+                let all_day = row.get::<_, i64>(6)? != 0;
+                let start_ms = row.get::<_, i64>(7)?;
+                let end_ms = row.get::<_, i64>(8)?;
+                let start_date = row.get::<_, String>(9)?;
+                let end_date = row.get::<_, String>(10)?;
+                let updated_at = row.get::<_, String>(11)?;
+                let last_synced_at = row.get::<_, Option<String>>(12)?;
+                let is_deleted = row.get::<_, i64>(13)? != 0;
+                Ok((
+                    GoogleEvent {
+                        id: google_id,
+                        summary: Some(title.clone()),
+                        description: details.clone(),
+                        location: location.clone(),
+                        status: None,
+                        updated: Some(updated_at.clone()),
+                        start: None,
+                        end: None,
+                    },
+                    EventFields {
+                        title,
+                        details,
+                        location,
+                        start_at,
+                        end_at,
+                        all_day,
+                        start_ms,
+                        end_ms,
+                        start_date,
+                        end_date,
+                    },
+                    updated_at,
+                    last_synced_at,
+                    is_deleted,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+
+    for (remote, fields, updated_at, last_synced_at, is_deleted) in duplicates {
+        if is_deleted {
+            reconcile_deleted_google_duplicate(
+                database,
+                &remote.id,
+                &updated_at,
+                last_synced_at.as_deref(),
+            )?;
+        } else {
+            upsert_google_event(database, &remote, fields)?;
+        }
+    }
+    Ok(())
+}
+
+fn reconcile_deleted_google_duplicate(
+    database: &Database,
+    google_id: &str,
+    updated_at: &str,
+    last_synced_at: Option<&str>,
+) -> Result<(), String> {
+    let mut connection = database
         .0
         .lock()
         .map_err(|_| "Local database is unavailable.".to_owned())?;
-    connection.execute("UPDATE calendar_events SET is_deleted=1,updated_at=?1,last_synced_at=?1 WHERE google_event_id=?2 AND is_deleted=0", params![Utc::now().to_rfc3339(),google_id]).map_err(|error| error.to_string())
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let imported_row: Option<String> = transaction
+        .query_row(
+            "SELECT id FROM calendar_events WHERE google_event_id=?1 AND source='google' AND is_deleted=1",
+            [google_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some(imported_row) = imported_row else {
+        return Ok(());
+    };
+    transaction
+        .execute(
+            "DELETE FROM calendar_events WHERE id=?1 AND google_event_id=?2 AND source='google' AND is_deleted=1",
+            params![imported_row,google_id],
+        )
+        .map_err(|error| error.to_string())?;
+    let updated = transaction
+        .execute(
+            "UPDATE calendar_events SET google_event_id=?1,is_deleted=1,updated_at=?2,last_synced_at=?3 WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
+            params![google_id,updated_at,last_synced_at.unwrap_or(updated_at)],
+        )
+        .map_err(|error| error.to_string())?;
+    if updated != 1 {
+        return Err(
+            "Could not reconcile a deleted Google event with its local Daymark row.".into(),
+        );
+    }
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+fn mark_deleted_by_google_id(
+    database: &Database,
+    google_id: &str,
+    remote_updated_at: Option<&str>,
+) -> Result<usize, String> {
+    let deleted_at = remote_updated_at
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.with_timezone(&Utc).to_rfc3339())
+        .unwrap_or_else(|| Utc::now().to_rfc3339());
+    let mut connection = database
+        .0
+        .lock()
+        .map_err(|_| "Local database is unavailable.".to_owned())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let detached_daymark: Option<String> = transaction
+        .query_row(
+            "SELECT id FROM calendar_events WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
+            [google_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    if detached_daymark.is_some() {
+        transaction
+            .execute(
+                "DELETE FROM calendar_events WHERE google_event_id=?1 AND source='google'",
+                [google_id],
+            )
+            .map_err(|error| error.to_string())?;
+        let updated = transaction
+            .execute(
+                "UPDATE calendar_events SET google_event_id=?1,is_deleted=1,updated_at=?2,last_synced_at=?2 WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
+                params![google_id,deleted_at],
+            )
+            .map_err(|error| error.to_string())?;
+        if updated != 1 {
+            return Err("Could not mark a cancelled Google event in Daymark.".into());
+        }
+        transaction.commit().map_err(|error| error.to_string())?;
+        return Ok(1);
+    }
+
+    let updated = transaction
+        .execute(
+            "UPDATE calendar_events SET is_deleted=1,updated_at=?1,last_synced_at=?1 WHERE google_event_id=?2 AND is_deleted=0",
+            params![deleted_at,google_id],
+        )
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(updated)
 }
 
 fn remove_missing_google_events(
@@ -740,6 +988,7 @@ async fn push_local_events(
     database: &Database,
     calendar_id: &str,
 ) -> Result<usize, String> {
+    reconcile_persisted_google_duplicates(database)?;
     let pending = pending_local_events(database)?;
     let mut sent = 0;
     for event in pending {
@@ -750,10 +999,11 @@ async fn push_local_events(
             .google_event_id
             .clone()
             .unwrap_or_else(|| event.id.clone());
-        if event
-            .last_synced_at
-            .as_deref()
-            .is_some_and(|last| last >= event.updated_at.as_str())
+        if event.google_event_id.is_some()
+            && event
+                .last_synced_at
+                .as_deref()
+                .is_some_and(|last| last >= event.updated_at.as_str())
         {
             continue;
         }
@@ -940,6 +1190,25 @@ mod tests {
         (format!("http://{address}/calendar/v3"), server)
     }
 
+    fn pending_daymark_with_imported_google_copy() -> Database {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        let id = "0123456789abcdef0123456789abcdef";
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Daymark meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                [id],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('legacy-google-copy','Google meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01',?1,'google',0,'2026-12-01T08:00:00Z','2026-12-01T08:05:00Z','2026-12-01T08:05:00Z')",
+                [id],
+            )
+            .unwrap();
+        Database(Mutex::new(connection))
+    }
+
     #[test]
     fn calendar_events_migration_is_persistent_and_idempotent() {
         let connection = Connection::open_in_memory().unwrap();
@@ -1007,7 +1276,7 @@ mod tests {
     }
 
     #[test]
-    fn imported_google_id_collision_does_not_overwrite_local_event() {
+    fn matching_google_id_with_newer_remote_timestamp_updates_pending_daymark_event() {
         let connection = Connection::open_in_memory().unwrap();
         apply_migrations(&connection).unwrap();
         let collision_id = "0123456789abcdef0123456789abcdef";
@@ -1044,27 +1313,633 @@ mod tests {
         upsert_google_event(&database, &remote, fields).unwrap();
 
         let connection = database.0.lock().unwrap();
-        let local: (String, Option<String>, String) = connection
+        let local: (String, Option<String>, String, i64, Option<String>) = connection
             .query_row(
-                "SELECT title,google_event_id,source FROM calendar_events WHERE id=?1",
+                "SELECT title,google_event_id,source,start_ms,last_synced_at FROM calendar_events WHERE id=?1",
                 [collision_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
             .unwrap();
-        assert_eq!(local.0, "Local note");
-        assert_eq!(local.1, None);
+        assert_eq!(local.0, "Remote event");
+        assert_eq!(local.1.as_deref(), Some(collision_id));
         assert_eq!(local.2, "daymark");
-
-        let imported: (String, String, String) = connection
+        assert_eq!(local.3, 1796122800000);
+        assert_eq!(local.4.as_deref(), Some("2026-12-01T08:30:00+00:00"));
+        let row_count: i64 = connection
             .query_row(
-                "SELECT id,title,source FROM calendar_events WHERE google_event_id=?1",
+                "SELECT COUNT(*) FROM calendar_events WHERE id=?1 OR google_event_id=?1",
                 [collision_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(row_count, 1);
+    }
+
+    #[test]
+    fn matching_google_id_uses_google_on_equal_timestamp_conflict() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        let id = "0123456789abcdef0123456789abcdef";
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Local tie title','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:30:00+00:00')",
+                [id],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+        let remote = GoogleEvent {
+            id: id.into(),
+            summary: Some("Google tie title".into()),
+            description: None,
+            location: None,
+            status: None,
+            updated: Some("2026-12-01T08:30:00Z".into()),
+            start: None,
+            end: None,
+        };
+        let fields = EventFields {
+            title: "Google tie title".into(),
+            details: None,
+            location: None,
+            start_at: "2026-12-01T11:00:00+00:00".into(),
+            end_at: "2026-12-01T12:00:00+00:00".into(),
+            all_day: false,
+            start_ms: 1796122800000,
+            end_ms: 1796126400000,
+            start_date: "2026-12-01".into(),
+            end_date: "2026-12-01".into(),
+        };
+
+        upsert_google_event(&database, &remote, fields).unwrap();
+
+        let connection = database.0.lock().unwrap();
+        let row_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE id=?1 OR google_event_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let row: (String, String, Option<String>, i64, Option<String>) = connection
+            .query_row(
+                "SELECT title,source,google_event_id,start_ms,last_synced_at FROM calendar_events WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row_count, 1);
+        assert_eq!(row.0, "Google tie title");
+        assert_eq!(row.1, "daymark");
+        assert_eq!(row.2.as_deref(), Some(id));
+        assert_eq!(row.3, 1796122800000);
+        assert_eq!(row.4.as_deref(), Some("2026-12-01T08:30:00+00:00"));
+    }
+
+    #[test]
+    fn reconnect_reuses_previously_synced_daymark_event_on_repeated_syncs() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        let event_id = "0123456789abcdef0123456789abcdef";
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at,last_synced_at) VALUES (?1,'Original title','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z','2026-12-01T08:05:00Z')",
+                [event_id],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+        {
+            let connection = database.0.lock().unwrap();
+            let sql = format!("SELECT {EVENT_COLUMNS} FROM calendar_events WHERE id=?1");
+            let detached = connection
+                .query_row(&sql, [event_id], row_to_event)
+                .unwrap();
+            assert!(!detached.synced);
+        }
+        let remote = GoogleEvent {
+            id: event_id.into(),
+            summary: Some("Edited while disconnected".into()),
+            description: Some("Keep this event attached to its Daymark row".into()),
+            location: None,
+            status: Some("confirmed".into()),
+            updated: Some("2026-12-01T11:00:00Z".into()),
+            start: Some(GoogleEventDate {
+                date_time: Some("2026-12-01T11:30:00+00:00".into()),
+                date: None,
+            }),
+            end: Some(GoogleEventDate {
+                date_time: Some("2026-12-01T12:30:00+00:00".into()),
+                date: None,
+            }),
+        };
+        let fields = convert_google_event(&remote).unwrap().unwrap();
+
+        upsert_google_event(&database, &remote, fields).unwrap();
+        let fields = convert_google_event(&remote).unwrap().unwrap();
+        upsert_google_event(&database, &remote, fields).unwrap();
+
+        let api = CalendarApi::with_base("test-token".into(), "http://127.0.0.1:1".into()).unwrap();
+        for _ in 0..2 {
+            let sent = tauri::async_runtime::block_on(push_local_events(
+                &api,
+                &database,
+                "daymark-calendar",
+            ))
+            .unwrap();
+            assert_eq!(sent, 0);
+        }
+
+        let connection = database.0.lock().unwrap();
+        let row_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE id=?1 OR google_event_id=?1",
+                [event_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let row: (String, String, String, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT id,title,source,google_event_id,last_synced_at FROM calendar_events WHERE id=?1",
+                [event_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+
+        assert_eq!(row_count, 1);
+        assert_eq!(row.0, event_id);
+        assert_eq!(row.1, "Edited while disconnected");
+        assert_eq!(row.2, "daymark");
+        assert_eq!(row.3.as_deref(), Some(event_id));
+        assert_eq!(row.4.as_deref(), Some("2026-12-01T11:00:00Z"));
+    }
+
+    #[test]
+    fn reconnect_recovers_pending_local_event_after_interrupted_google_insert() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let (base, server) = mock_http_server(vec![(
+            200,
+            r#"{"items":[{"id":"0123456789abcdef0123456789abcdef","summary":"Recovered meeting","updated":"2026-12-01T08:05:00Z","start":{"dateTime":"2026-12-01T09:00:00Z"},"end":{"dateTime":"2026-12-01T10:00:00Z"}}],"nextSyncToken":"reconnect-token"}"#,
+        )]);
+        let api = CalendarApi::with_base("token".into(), base).unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Recovered meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                [id],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('legacy-google-copy','Recovered meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01',?1,'google',0,'2026-12-01T08:00:00Z','2026-12-01T08:05:00Z','2026-12-01T08:05:00Z')",
+                [id],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+
+        let (events, next_sync_token, full_snapshot) =
+            tauri::async_runtime::block_on(fetch_changes(&api, "daymark-calendar", None)).unwrap();
+        assert!(full_snapshot);
+        assert_eq!(next_sync_token.as_deref(), Some("reconnect-token"));
+        for remote in &events {
+            if let Some(fields) = convert_google_event(remote).unwrap() {
+                upsert_google_event(&database, remote, fields).unwrap();
+            }
+        }
+        {
+            let connection = database.0.lock().unwrap();
+            let linkage: (i64, Option<String>) = connection
+                .query_row(
+                    "SELECT COUNT(*),google_event_id FROM calendar_events WHERE id=?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(linkage, (1, Some(id.to_owned())));
+        }
+        save_calendar_state(&database, "daymark-calendar", next_sync_token.as_deref()).unwrap();
+
+        // A normal post-snapshot sync retries pending rows. The recovered row
+        // must already be linked, so it makes no duplicate POST.
+        let sent =
+            tauri::async_runtime::block_on(push_local_events(&api, &database, "daymark-calendar"))
+                .unwrap();
+        let requests = server.join().unwrap();
+
+        assert_eq!(sent, 0);
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("GET /calendar/v3/calendars/daymark-calendar/events"));
+        let connection = database.0.lock().unwrap();
+        let row_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE id=?1 OR google_event_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let row: (String, String, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT id,source,google_event_id,last_synced_at FROM calendar_events WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row_count, 1);
+        assert_eq!(row.0, id);
+        assert_eq!(row.1, "daymark");
+        assert_eq!(row.2.as_deref(), Some(id));
+        assert_eq!(row.3.as_deref(), Some("2026-12-01T08:05:00+00:00"));
+    }
+
+    #[test]
+    fn reconnect_duplicate_cleanup_rolls_back_if_daymark_rebind_fails() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Pending meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                [id],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('legacy-google-copy','Pending meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01',?1,'google',0,'2026-12-01T08:00:00Z','2026-12-01T08:05:00Z','2026-12-01T08:05:00Z')",
+                [id],
+            )
+            .unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER fail_daymark_rebind BEFORE UPDATE ON calendar_events WHEN OLD.id='0123456789abcdef0123456789abcdef' BEGIN SELECT RAISE(ABORT, 'test rebind failure'); END;",
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+        let remote = GoogleEvent {
+            id: id.to_owned(),
+            summary: Some("Newer remote title".into()),
+            description: None,
+            location: None,
+            status: None,
+            updated: Some("2026-12-01T08:10:00Z".into()),
+            start: Some(GoogleEventDate {
+                date_time: Some("2026-12-01T09:00:00Z".into()),
+                date: None,
+            }),
+            end: Some(GoogleEventDate {
+                date_time: Some("2026-12-01T10:00:00Z".into()),
+                date: None,
+            }),
+        };
+        let fields = convert_google_event(&remote).unwrap().unwrap();
+
+        assert!(upsert_google_event(&database, &remote, fields).is_err());
+
+        let connection = database.0.lock().unwrap();
+        let row_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM calendar_events", [], |row| row.get(0))
+            .unwrap();
+        let pending_google_id: Option<String> = connection
+            .query_row(
+                "SELECT google_event_id FROM calendar_events WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let old_copy: Option<String> = connection
+            .query_row(
+                "SELECT google_event_id FROM calendar_events WHERE id='legacy-google-copy' AND source='google'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(row_count, 2);
+        assert_eq!(pending_google_id, None);
+        assert_eq!(old_copy.as_deref(), Some(id));
+    }
+
+    #[test]
+    fn retry_repairs_persisted_google_duplicate_without_another_snapshot() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Recovered meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                [id],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('legacy-google-copy','Recovered meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01',?1,'google',0,'2026-12-01T08:00:00Z','2026-12-01T08:05:00Z','2026-12-01T08:05:00Z')",
+                [id],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+        let api = CalendarApi::with_base("token".into(), "http://127.0.0.1:1".into()).unwrap();
+
+        let sent =
+            tauri::async_runtime::block_on(push_local_events(&api, &database, "daymark-calendar"))
+                .unwrap();
+
+        assert_eq!(sent, 0);
+        let connection = database.0.lock().unwrap();
+        let row_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE id=?1 OR google_event_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let row: (String, String, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT id,source,google_event_id,last_synced_at FROM calendar_events WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row_count, 1);
+        assert_eq!(row.0, id);
+        assert_eq!(row.1, "daymark");
+        assert_eq!(row.2.as_deref(), Some(id));
+        assert_eq!(row.3.as_deref(), Some("2026-12-01T08:05:00+00:00"));
+    }
+
+    #[test]
+    fn live_cancellation_marks_detached_daymark_event_deleted_without_posting() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Canceled meeting','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                [id],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+        let api = CalendarApi::with_base("token".into(), "http://127.0.0.1:1".into()).unwrap();
+
+        assert_eq!(
+            mark_deleted_by_google_id(&database, id, Some("2026-12-01T08:10:00Z")).unwrap(),
+            1
+        );
+        let sent =
+            tauri::async_runtime::block_on(push_local_events(&api, &database, "daymark-calendar"))
+                .unwrap();
+
+        assert_eq!(sent, 0);
+        let connection = database.0.lock().unwrap();
+        let row: (String, Option<String>, i64, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT source,google_event_id,is_deleted,updated_at,last_synced_at FROM calendar_events WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "daymark");
+        assert_eq!(row.1.as_deref(), Some(id));
+        assert_eq!(row.2, 1);
+        assert_eq!(row.3.as_deref(), Some("2026-12-01T08:10:00+00:00"));
+        assert_eq!(row.4.as_deref(), Some("2026-12-01T08:10:00+00:00"));
+    }
+
+    #[test]
+    fn pre_push_reconciles_persisted_cancellation_tombstone_without_resurrection() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let database = pending_daymark_with_imported_google_copy();
+        database
+            .0
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE calendar_events SET is_deleted=1,updated_at='2026-12-01T08:10:00Z',last_synced_at='2026-12-01T08:10:05Z' WHERE id='legacy-google-copy' AND source='google'",
+                [],
+            )
+            .unwrap();
+        let api = CalendarApi::with_base("token".into(), "http://127.0.0.1:1".into()).unwrap();
+
+        let sent =
+            tauri::async_runtime::block_on(push_local_events(&api, &database, "daymark-calendar"))
+                .unwrap();
+
+        assert_eq!(sent, 0);
+        let connection = database.0.lock().unwrap();
+        let row_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE id=?1 OR google_event_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let row: (String, Option<String>, i64, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT source,google_event_id,is_deleted,updated_at,last_synced_at FROM calendar_events WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row_count, 1);
+        assert_eq!(row.0, "daymark");
+        assert_eq!(row.1.as_deref(), Some(id));
+        assert_eq!(row.2, 1);
+        assert_eq!(row.3.as_deref(), Some("2026-12-01T08:10:00Z"));
+        assert_eq!(row.4.as_deref(), Some("2026-12-01T08:10:05Z"));
+    }
+
+    #[test]
+    fn pre_push_reconciles_full_snapshot_missing_event_tombstone() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let database = pending_daymark_with_imported_google_copy();
+        assert_eq!(
+            remove_missing_google_events(&database, &std::collections::HashSet::new()).unwrap(),
+            1
+        );
+        let timestamps: (String, Option<String>) = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT updated_at,last_synced_at FROM calendar_events WHERE id='legacy-google-copy'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let api = CalendarApi::with_base("token".into(), "http://127.0.0.1:1".into()).unwrap();
+
+        let sent =
+            tauri::async_runtime::block_on(push_local_events(&api, &database, "daymark-calendar"))
+                .unwrap();
+
+        assert_eq!(sent, 0);
+        let connection = database.0.lock().unwrap();
+        let row: (String, Option<String>, i64, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT source,google_event_id,is_deleted,updated_at,last_synced_at FROM calendar_events WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "daymark");
+        assert_eq!(row.1.as_deref(), Some(id));
+        assert_eq!(row.2, 1);
+        assert_eq!(row.3, Some(timestamps.0));
+        assert_eq!(row.4, timestamps.1);
+    }
+
+    #[test]
+    fn reconnect_keeps_newer_local_edit_and_puts_it_to_google() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let retained_marker_id = "abcdef0123456789abcdef0123456789";
+        let (base, server) = mock_http_server(vec![
+            (
+                200,
+                r#"{"items":[{"id":"0123456789abcdef0123456789abcdef","summary":"Old Google title","updated":"2026-12-01T08:05:00Z","start":{"dateTime":"2026-12-01T09:00:00Z"},"end":{"dateTime":"2026-12-01T10:00:00Z"}},{"id":"abcdef0123456789abcdef0123456789","summary":"Old Google title for marked row","updated":"2026-12-01T08:05:00Z","start":{"dateTime":"2026-12-01T10:00:00Z"},"end":{"dateTime":"2026-12-01T11:00:00Z"}}],"nextSyncToken":"reconnect-token"}"#,
+            ),
+            (
+                200,
+                r#"{"id":"0123456789abcdef0123456789abcdef","status":"confirmed"}"#,
+            ),
+            (
+                200,
+                r#"{"id":"abcdef0123456789abcdef0123456789","status":"confirmed"}"#,
+            ),
+        ]);
+        let api = CalendarApi::with_base("token".into(), base).unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Newer local title','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:10:00Z')",
+                [id],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at,last_synced_at) VALUES (?1,'Newer local title for marked row','2026-12-01T10:00:00+00:00','2026-12-01T11:00:00+00:00',0,1796119200000,1796122800000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:10:00Z','2026-12-01T08:00:00Z')",
+                [retained_marker_id],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+
+        let (events, sync_token, full_snapshot) =
+            tauri::async_runtime::block_on(fetch_changes(&api, "daymark-calendar", None)).unwrap();
+        assert!(full_snapshot);
+        for remote in &events {
+            if let Some(fields) = convert_google_event(remote).unwrap() {
+                upsert_google_event(&database, remote, fields).unwrap();
+            }
+        }
+        save_calendar_state(&database, "daymark-calendar", sync_token.as_deref()).unwrap();
+        let sent =
+            tauri::async_runtime::block_on(push_local_events(&api, &database, "daymark-calendar"))
+                .unwrap();
+        let requests = server.join().unwrap();
+
+        assert_eq!(sent, 2);
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].starts_with("GET /calendar/v3/calendars/daymark-calendar/events"));
+        let put_requests = &requests[1..];
+        assert!(put_requests.iter().all(|request| {
+            request.starts_with("PUT /calendar/v3/calendars/daymark-calendar/events/")
+        }));
+        assert!(
+            put_requests
+                .iter()
+                .any(|request| request.contains(&format!("/events/{id}")))
+        );
+        assert!(
+            put_requests
+                .iter()
+                .any(|request| request.contains(&format!("/events/{retained_marker_id}")))
+        );
+        let requests_text = put_requests.join("\n");
+        assert!(requests_text.contains("\"summary\":\"Newer local title\""));
+        assert!(requests_text.contains("\"summary\":\"Newer local title for marked row\""));
+        let connection = database.0.lock().unwrap();
+        let row_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE source='daymark' AND google_event_id IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let local: (String, String, Option<String>) = connection
+            .query_row(
+                "SELECT title,source,google_event_id FROM calendar_events WHERE id=?1",
+                [id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_ne!(imported.0, collision_id);
-        assert_eq!(imported.1, "Remote event");
-        assert_eq!(imported.2, "google");
+        let retained: (String, String, Option<String>) = connection
+            .query_row(
+                "SELECT title,source,google_event_id FROM calendar_events WHERE id=?1",
+                [retained_marker_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row_count, 2);
+        assert_eq!(local.0, "Newer local title");
+        assert_eq!(local.1, "daymark");
+        assert_eq!(local.2.as_deref(), Some(id));
+        assert_eq!(retained.0, "Newer local title for marked row");
+        assert_eq!(retained.1, "daymark");
+        assert_eq!(retained.2.as_deref(), Some(retained_marker_id));
+    }
+
+    #[test]
+    fn reconnect_applies_newer_google_edit_without_duplicate_push() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let (base, server) = mock_http_server(vec![(
+            200,
+            r#"{"items":[{"id":"0123456789abcdef0123456789abcdef","summary":"Newer Google title","updated":"2026-12-01T08:10:00Z","start":{"dateTime":"2026-12-01T09:30:00Z"},"end":{"dateTime":"2026-12-01T10:30:00Z"}}],"nextSyncToken":"reconnect-token"}"#,
+        )]);
+        let api = CalendarApi::with_base("token".into(), base).unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,'Older local title','2026-12-01T09:00:00+00:00','2026-12-01T10:00:00+00:00',0,1796115600000,1796119200000,'2026-12-01','2026-12-01','daymark','2026-12-01T08:00:00Z','2026-12-01T08:05:00Z')",
+                [id],
+            )
+            .unwrap();
+        let database = Database(Mutex::new(connection));
+
+        let (events, sync_token, full_snapshot) =
+            tauri::async_runtime::block_on(fetch_changes(&api, "daymark-calendar", None)).unwrap();
+        assert!(full_snapshot);
+        for remote in &events {
+            if let Some(fields) = convert_google_event(remote).unwrap() {
+                upsert_google_event(&database, remote, fields).unwrap();
+            }
+        }
+        save_calendar_state(&database, "daymark-calendar", sync_token.as_deref()).unwrap();
+        let sent =
+            tauri::async_runtime::block_on(push_local_events(&api, &database, "daymark-calendar"))
+                .unwrap();
+        let requests = server.join().unwrap();
+
+        assert_eq!(sent, 0);
+        assert_eq!(requests.len(), 1);
+        let connection = database.0.lock().unwrap();
+        let row_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE id=?1 OR google_event_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let local: (String, String, Option<String>, Option<String>, i64) = connection
+            .query_row(
+                "SELECT title,source,google_event_id,last_synced_at,start_ms FROM calendar_events WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row_count, 1);
+        assert_eq!(local.0, "Newer Google title");
+        assert_eq!(local.1, "daymark");
+        assert_eq!(local.2.as_deref(), Some(id));
+        assert_eq!(local.3.as_deref(), Some("2026-12-01T08:10:00+00:00"));
+        assert_eq!(local.4, 1796117400000);
     }
 
     #[test]
@@ -1211,11 +2086,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            mark_deleted_by_google_id(&database, &original.id).unwrap(),
+            mark_deleted_by_google_id(&database, &original.id, None).unwrap(),
             1
         );
         assert_eq!(
-            mark_deleted_by_google_id(&database, &original.id).unwrap(),
+            mark_deleted_by_google_id(&database, &original.id, None).unwrap(),
             0
         );
 

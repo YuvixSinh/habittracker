@@ -200,9 +200,12 @@ fn clear_google_calendar_cache(database: &Database) -> Result<(), String> {
     transaction
         .execute("DELETE FROM calendar_events WHERE source='google'", [])
         .map_err(|error| format!("Could not clear imported Google events: {error}"))?;
+    // Keep last_synced_at as a local marker for app-created events. On the next
+    // full sync it lets the calendar importer reattach an unchanged event from
+    // this account without confusing it with an unrelated local-ID collision.
     transaction
         .execute(
-            "UPDATE calendar_events SET google_event_id=NULL,last_synced_at=NULL WHERE source='daymark'",
+            "UPDATE calendar_events SET google_event_id=NULL WHERE source='daymark'",
             [],
         )
         .map_err(|error| format!("Could not reset local event sync state: {error}"))?;
@@ -785,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn account_cleanup_removes_imported_events_and_detaches_local_events() {
+    fn account_cleanup_removes_imported_events_and_detaches_local_events_but_keeps_marker() {
         let connection = Connection::open_in_memory().unwrap();
         apply_migrations(&connection).unwrap();
         connection.execute(
@@ -816,7 +819,7 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_eq!(local, (None, None, "Daymark event".into()));
+        assert_eq!(local, (None, Some("now".into()), "Daymark event".into()));
         let imported_count: i64 = connection
             .query_row(
                 "SELECT COUNT(*) FROM calendar_events WHERE source='google'",

@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,8 +21,16 @@ const BACKUP_VERSION: u32 = 6;
 const MAX_JOURNAL_CHARS: usize = 100_000;
 const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_STUDY_DATA_BYTES: usize = 16 * 1024 * 1024;
+const MAX_BACKUP_RECORDS_PER_COLLECTION: usize = 250_000;
+const MAX_BACKUP_RECORDS_TOTAL: usize = 500_000;
+const MAX_STUDY_SESSIONS: usize = 100_000;
+const MAX_STUDY_SUBJECTS: usize = 10_000;
+const MAX_STUDY_SEGMENTS: usize = 250_000;
+const MAX_BACKUP_ID_LENGTH: usize = 160;
+const MAX_STUDY_ID_LENGTH: usize = MAX_BACKUP_ID_LENGTH;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const MAX_DATE_MILLISECONDS: i64 = 8_640_000_000_000_000;
+const MAX_LOCAL_GAP_SEARCH_MINUTES: i64 = 48 * 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -170,6 +178,8 @@ pub struct BackupSummary {
     pub habit_entries_count: usize,
     pub mood_entries_count: usize,
     pub journal_entries_count: usize,
+    pub todo_items_count: usize,
+    pub daily_captures_count: usize,
     pub calendar_events_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_sha256: Option<String>,
@@ -219,7 +229,7 @@ fn valid_timestamp(value: &str) -> bool {
 fn check_ids<'a>(ids: impl Iterator<Item = &'a str>, kind: &str) -> Result<(), AppError> {
     let mut seen = HashSet::new();
     for id in ids {
-        if id.trim().is_empty() || !seen.insert(id) {
+        if id.trim().is_empty() || js_string_length(id) > MAX_BACKUP_ID_LENGTH || !seen.insert(id) {
             return Err(validation_error(format!(
                 "Backup contains a missing or duplicate {kind} id."
             )));
@@ -229,7 +239,19 @@ fn check_ids<'a>(ids: impl Iterator<Item = &'a str>, kind: &str) -> Result<(), A
 }
 
 fn validate_rows(data: &BackupData) -> Result<(), AppError> {
-    validate_study_data(data.study_data.as_ref())?;
+    let study_records = validate_study_data(data.study_data.as_ref())?;
+    validate_record_counts(
+        &[
+            data.habits.len(),
+            data.habit_entries.len(),
+            data.mood_entries.len(),
+            data.journal_entries.len(),
+            data.todo_items.len(),
+            data.daily_captures.len(),
+            data.calendar_events.len(),
+        ],
+        study_records,
+    )?;
     check_ids(data.habits.iter().map(|row| row.id.as_str()), "habit")?;
     check_ids(
         data.habit_entries.iter().map(|row| row.id.as_str()),
@@ -417,9 +439,35 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
     Ok(())
 }
 
-fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<(), AppError> {
+fn validate_record_counts(
+    collection_counts: &[usize],
+    additional_study_records: usize,
+) -> Result<(), AppError> {
+    if collection_counts
+        .iter()
+        .any(|count| *count > MAX_BACKUP_RECORDS_PER_COLLECTION)
+    {
+        return Err(validation_error(
+            "Backup contains more records in a collection than Daymark can safely restore.",
+        ));
+    }
+    let total = collection_counts
+        .iter()
+        .try_fold(additional_study_records, |total, count| {
+            total.checked_add(*count)
+        })
+        .ok_or_else(|| validation_error("Backup contains too many records to restore safely."))?;
+    if total > MAX_BACKUP_RECORDS_TOTAL {
+        return Err(validation_error(
+            "Backup contains more than 500,000 records or study intervals.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<usize, AppError> {
     let Some(value) = study_data else {
-        return Ok(());
+        return Ok(0);
     };
     if !value.is_object() {
         return Err(validation_error("Backup study data must be a JSON object."));
@@ -449,7 +497,33 @@ fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<(), App
         .get("subjects")
         .and_then(serde_json::Value::as_array)
         .ok_or_else(invalid_study_data_error)?;
+    if sessions.len() > MAX_STUDY_SESSIONS || subjects.len() > MAX_STUDY_SUBJECTS {
+        return Err(invalid_study_data_error());
+    }
 
+    let mut total_segments = 0_usize;
+    for session in sessions {
+        let session = session.as_object().ok_or_else(invalid_study_data_error)?;
+        if let Some(segments) = session.get("activeSegments") {
+            let segments = segments.as_array().ok_or_else(invalid_study_data_error)?;
+            total_segments = total_segments
+                .checked_add(segments.len())
+                .ok_or_else(invalid_study_data_error)?;
+            if total_segments > MAX_STUDY_SEGMENTS {
+                return Err(invalid_study_data_error());
+            }
+        }
+    }
+    let study_record_count = sessions
+        .len()
+        .checked_add(subjects.len())
+        .and_then(|count| count.checked_add(total_segments))
+        .ok_or_else(invalid_study_data_error)?;
+    if study_record_count > MAX_BACKUP_RECORDS_TOTAL {
+        return Err(invalid_study_data_error());
+    }
+
+    let mut used_session_ids = HashSet::new();
     for session in sessions {
         let session = session.as_object().ok_or_else(invalid_study_data_error)?;
         if !only_study_fields(
@@ -472,15 +546,19 @@ fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<(), App
             return Err(invalid_study_data_error());
         }
         if let Some(id) = session.get("id") {
-            id.as_str()
+            let id = id
+                .as_str()
                 .filter(|id| !id.trim().is_empty())
                 .ok_or_else(invalid_study_data_error)?;
+            if js_string_length(id) > MAX_STUDY_ID_LENGTH {
+                return Err(invalid_study_data_error());
+            }
         }
 
         for (field, limit) in [
-            ("taskId", 160),
+            ("taskId", MAX_STUDY_ID_LENGTH),
             ("taskTitle", 160),
-            ("subjectId", 160),
+            ("subjectId", MAX_STUDY_ID_LENGTH),
             ("subjectName", 36),
             ("notes", 1_000),
         ] {
@@ -492,11 +570,11 @@ fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<(), App
             return Err(invalid_study_data_error());
         }
 
-        let ended_at = session
+        let ended_at_text = session
             .get("endedAt")
             .and_then(serde_json::Value::as_str)
-            .and_then(parse_study_timestamp)
             .ok_or_else(invalid_study_data_error)?;
+        let ended_at = parse_study_timestamp(ended_at_text).ok_or_else(invalid_study_data_error)?;
         let zero_duration = serde_json::Value::from(0);
         let (raw_duration, multiplier) = match session
             .get("durationSeconds")
@@ -520,6 +598,21 @@ fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<(), App
             return Err(invalid_study_data_error());
         }
         let duration_seconds = duration_seconds as i64;
+
+        let id_base = session
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{ended_at_text}-{duration_seconds}"));
+        let mut normalized_id = id_base.clone();
+        let mut suffix = 2;
+        while !used_session_ids.insert(normalized_id.clone()) {
+            normalized_id = format!("{id_base}-{suffix}");
+            suffix += 1;
+        }
+        if js_string_length(&normalized_id) > MAX_STUDY_ID_LENGTH {
+            return Err(invalid_study_data_error());
+        }
 
         let start_at = session
             .get("startedAt")
@@ -581,10 +674,13 @@ fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<(), App
         if !only_study_fields(subject, &["id", "name", "color"]) {
             return Err(invalid_study_data_error());
         }
-        let id = subject
+        let raw_id = subject
             .get("id")
             .and_then(serde_json::Value::as_str)
             .filter(|id| !id.trim().is_empty());
+        if raw_id.is_some_and(|id| js_string_length(id) > MAX_STUDY_ID_LENGTH) {
+            return Err(invalid_study_data_error());
+        }
         let name = subject
             .get("name")
             .and_then(serde_json::Value::as_str)
@@ -596,12 +692,12 @@ fn validate_study_data(study_data: Option<&serde_json::Value>) -> Result<(), App
         if name.trim().is_empty()
             || js_string_length(name.trim()) > 36
             || !valid_study_color(color)
-            || id.is_some_and(|id| !subject_ids.insert(id))
+            || raw_id.is_some_and(|id| !subject_ids.insert(id))
         {
             return Err(invalid_study_data_error());
         }
     }
-    Ok(())
+    Ok(study_record_count)
 }
 
 fn invalid_study_data_error() -> AppError {
@@ -648,11 +744,81 @@ fn parse_study_timestamp(value: &str) -> Option<i64> {
     let local = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
         .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S"))
         .ok()?;
+    resolve_compatible_local_datetime(local).map(|timestamp| timestamp.timestamp_millis())
+}
+
+/// Resolve a timezone-less timestamp like JavaScript Date.parse: choose the
+/// earlier instant in a repeated hour, and move forward by the DST gap when
+/// the wall-clock time does not exist.
+fn resolve_compatible_local_datetime(local: NaiveDateTime) -> Option<DateTime<Local>> {
+    if let Some(timestamp) = earliest_valid_local_datetime(local) {
+        return Some(timestamp);
+    }
+
+    let before = nearest_valid_local_datetime(local, -1)?;
+    let after = nearest_valid_local_datetime(local, 1)?;
+    let shifted = shift_wall_time_by_dst_gap(
+        local,
+        before.offset().local_minus_utc(),
+        after.offset().local_minus_utc(),
+    )?;
+    earliest_valid_local_datetime(shifted)
+}
+
+fn earliest_valid_local_datetime(local: NaiveDateTime) -> Option<DateTime<Local>> {
     Local
         .from_local_datetime(&local)
         .single()
         .or_else(|| Local.from_local_datetime(&local).earliest())
-        .map(|timestamp| timestamp.timestamp_millis())
+}
+
+/// Find the nearest valid local wall time in one direction. Exponential
+/// bracketing plus binary search keeps malformed gap timestamps inexpensive
+/// to validate, even when a timezone skips an entire local date.
+fn nearest_valid_local_datetime(local: NaiveDateTime, direction: i64) -> Option<DateTime<Local>> {
+    let mut invalid_steps = 0_i64;
+    let mut candidate_steps = 1_i64;
+
+    let valid_steps = loop {
+        let probe = local.checked_add_signed(Duration::minutes(direction * candidate_steps))?;
+        if earliest_valid_local_datetime(probe).is_some() {
+            break candidate_steps;
+        }
+        invalid_steps = candidate_steps;
+        if candidate_steps == MAX_LOCAL_GAP_SEARCH_MINUTES {
+            return None;
+        }
+        candidate_steps = (candidate_steps * 2).min(MAX_LOCAL_GAP_SEARCH_MINUTES);
+    };
+
+    let mut low = invalid_steps;
+    let mut high = valid_steps;
+    while high - low > 1 {
+        let midpoint = low + (high - low) / 2;
+        let probe = local.checked_add_signed(Duration::minutes(direction * midpoint))?;
+        if earliest_valid_local_datetime(probe).is_some() {
+            high = midpoint;
+        } else {
+            low = midpoint;
+        }
+    }
+
+    let nearest = local.checked_add_signed(Duration::minutes(direction * high))?;
+    earliest_valid_local_datetime(nearest)
+}
+
+fn local_time_gap_seconds(before_offset_seconds: i32, after_offset_seconds: i32) -> Option<i64> {
+    let gap_seconds = i64::from(after_offset_seconds) - i64::from(before_offset_seconds);
+    (gap_seconds > 0).then_some(gap_seconds)
+}
+
+fn shift_wall_time_by_dst_gap(
+    local: NaiveDateTime,
+    before_offset_seconds: i32,
+    after_offset_seconds: i32,
+) -> Option<NaiveDateTime> {
+    let gap_seconds = local_time_gap_seconds(before_offset_seconds, after_offset_seconds)?;
+    local.checked_add_signed(Duration::seconds(gap_seconds))
 }
 
 fn contains_auth_material(value: &serde_json::Value) -> bool {
@@ -692,6 +858,8 @@ fn summary(backup: &BackupEnvelope) -> BackupSummary {
         habit_entries_count: backup.data.habit_entries.len(),
         mood_entries_count: backup.data.mood_entries.len(),
         journal_entries_count: backup.data.journal_entries.len(),
+        todo_items_count: backup.data.todo_items.len(),
+        daily_captures_count: backup.data.daily_captures.len(),
         calendar_events_count: backup.data.calendar_events.len(),
         source_sha256: None,
         study_data: backup.data.study_data.clone(),
@@ -1083,6 +1251,7 @@ pub fn export_backup(
     let mut connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
     let transaction = connection.transaction()?;
     let backup = create_backup(&transaction, study_data)?;
+    validate_rows(&backup.data)?;
     transaction.commit()?;
     let backup_summary = summary(&backup);
     let bytes = encode_backup(&backup, MAX_BACKUP_BYTES)?;
@@ -1123,6 +1292,7 @@ fn verify_source_sha256(actual: &str, expected: &str) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
+    use chrono::{Local, LocalResult, NaiveDate, TimeZone};
     use rusqlite::Connection;
     use std::{
         fs,
@@ -1140,9 +1310,9 @@ mod tests {
     };
 
     use super::{
-        BackupData, BackupEnvelope, create_backup, load_backup, parse_backup, read_backup_data,
-        replace_backup_data, replace_data, summary, verify_source_sha256,
-        write_backup_file_atomically,
+        BackupData, BackupEnvelope, create_backup, load_backup, parse_backup,
+        parse_study_timestamp, read_backup_data, replace_backup_data, replace_data,
+        shift_wall_time_by_dst_gap, summary, verify_source_sha256, write_backup_file_atomically,
     };
 
     const STAMP: &str = "2026-11-18T10:00:00Z";
@@ -1326,6 +1496,8 @@ mod tests {
                 habit_entries_count: 1,
                 mood_entries_count: 1,
                 journal_entries_count: 1,
+                todo_items_count: 0,
+                daily_captures_count: 0,
                 calendar_events_count: 1,
                 source_sha256: None,
                 study_data: None,
@@ -1358,6 +1530,151 @@ mod tests {
             })))
             .is_err()
         );
+    }
+
+    #[test]
+    fn backup_record_limits_accept_the_boundary_and_reject_excess() {
+        assert!(
+            super::validate_record_counts(&[super::MAX_BACKUP_RECORDS_PER_COLLECTION], 0).is_ok()
+        );
+        assert!(
+            super::validate_record_counts(
+                &[
+                    super::MAX_BACKUP_RECORDS_PER_COLLECTION,
+                    super::MAX_BACKUP_RECORDS_PER_COLLECTION
+                ],
+                0
+            )
+            .is_ok()
+        );
+        assert!(
+            super::validate_record_counts(&[super::MAX_BACKUP_RECORDS_PER_COLLECTION + 1], 0)
+                .is_err()
+        );
+        assert!(
+            super::validate_record_counts(
+                &[
+                    super::MAX_BACKUP_RECORDS_PER_COLLECTION,
+                    super::MAX_BACKUP_RECORDS_PER_COLLECTION,
+                    1
+                ],
+                0
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn study_backup_limits_bound_counts_and_identifier_lengths() {
+        let too_many_sessions = serde_json::json!({
+            "sessions": vec![serde_json::Value::Null; super::MAX_STUDY_SESSIONS + 1],
+            "subjects": []
+        });
+        assert!(super::validate_study_data(Some(&too_many_sessions)).is_err());
+
+        let too_many_subjects = serde_json::json!({
+            "sessions": [],
+            "subjects": vec![serde_json::Value::Null; super::MAX_STUDY_SUBJECTS + 1]
+        });
+        assert!(super::validate_study_data(Some(&too_many_subjects)).is_err());
+
+        let too_many_segments = serde_json::json!({
+            "sessions": [{
+                "endedAt": "2026-11-18T10:25:00Z",
+                "durationSeconds": 0,
+                "activeSegments": vec![serde_json::Value::Null; super::MAX_STUDY_SEGMENTS + 1]
+            }],
+            "subjects": []
+        });
+        assert!(super::validate_study_data(Some(&too_many_segments)).is_err());
+
+        let mut boundary = valid_study_data();
+        boundary["sessions"][0]["id"] = serde_json::json!("s".repeat(super::MAX_STUDY_ID_LENGTH));
+        boundary["subjects"][0]["id"] = serde_json::json!("i".repeat(super::MAX_STUDY_ID_LENGTH));
+        assert!(super::validate_study_data(Some(&boundary)).is_ok());
+
+        boundary["sessions"][0]["id"] =
+            serde_json::json!("s".repeat(super::MAX_STUDY_ID_LENGTH + 1));
+        assert!(super::validate_study_data(Some(&boundary)).is_err());
+
+        let mut boundary = valid_study_data();
+        boundary["subjects"][0]["id"] =
+            serde_json::json!("i".repeat(super::MAX_STUDY_ID_LENGTH + 1));
+        assert!(super::validate_study_data(Some(&boundary)).is_err());
+
+        let mut duplicate_boundary = valid_study_data();
+        duplicate_boundary["sessions"][0]["id"] =
+            serde_json::json!("s".repeat(super::MAX_STUDY_ID_LENGTH));
+        let duplicate_session = duplicate_boundary["sessions"][0].clone();
+        duplicate_boundary["sessions"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate_session);
+        assert!(super::validate_study_data(Some(&duplicate_boundary)).is_err());
+    }
+
+    #[test]
+    fn timezone_less_study_timestamps_follow_local_time_and_compatible_gap_rules() {
+        let local = NaiveDate::from_ymd_opt(2026, 1, 15)
+            .unwrap()
+            .and_hms_opt(12, 34, 56)
+            .unwrap();
+        let expected = Local
+            .from_local_datetime(&local)
+            .earliest()
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(parse_study_timestamp("2026-01-15T12:34:56"), Some(expected));
+
+        let missing_wall_time = NaiveDate::from_ymd_opt(2026, 3, 29)
+            .unwrap()
+            .and_hms_opt(1, 30, 0)
+            .unwrap();
+        assert_eq!(
+            shift_wall_time_by_dst_gap(missing_wall_time, 0, 3_600),
+            NaiveDate::from_ymd_opt(2026, 3, 29)
+                .unwrap()
+                .and_hms_opt(2, 30, 0)
+        );
+        assert_eq!(
+            shift_wall_time_by_dst_gap(missing_wall_time, 3_600, 0),
+            None,
+            "a backward offset change is an overlap, not a gap to shift"
+        );
+
+        if Local
+            .from_local_datetime(&missing_wall_time)
+            .earliest()
+            .is_none()
+        {
+            let before = super::nearest_valid_local_datetime(missing_wall_time, -1).unwrap();
+            let after = super::nearest_valid_local_datetime(missing_wall_time, 1).unwrap();
+            let shifted = shift_wall_time_by_dst_gap(
+                missing_wall_time,
+                before.offset().local_minus_utc(),
+                after.offset().local_minus_utc(),
+            )
+            .unwrap();
+            let expected = Local
+                .from_local_datetime(&shifted)
+                .earliest()
+                .unwrap()
+                .timestamp_millis();
+            assert_eq!(parse_study_timestamp("2026-03-29T01:30:00"), Some(expected));
+        }
+
+        let repeated_wall_time = NaiveDate::from_ymd_opt(2026, 10, 25)
+            .unwrap()
+            .and_hms_opt(1, 30, 0)
+            .unwrap();
+        if let LocalResult::Ambiguous(first, second) =
+            Local.from_local_datetime(&repeated_wall_time)
+        {
+            assert_eq!(
+                parse_study_timestamp("2026-10-25T01:30:00"),
+                Some(first.timestamp_millis().min(second.timestamp_millis()))
+            );
+        }
     }
 
     #[test]
@@ -1742,6 +2059,15 @@ mod tests {
             .unwrap()
             .push(duplicate);
         assert!(parse_backup(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn primary_record_ids_accept_160_utf16_units_and_reject_longer_ids() {
+        let id_at_limit = "i".repeat(super::MAX_BACKUP_ID_LENGTH);
+        assert!(super::check_ids(std::iter::once(id_at_limit.as_str()), "test").is_ok());
+
+        let id_over_limit = "i".repeat(super::MAX_BACKUP_ID_LENGTH + 1);
+        assert!(super::check_ids(std::iter::once(id_over_limit.as_str()), "test").is_err());
     }
 
     #[test]

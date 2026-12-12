@@ -9,20 +9,28 @@ import {
 export type StudyBackupData = { sessions: StudySession[]; subjects: StudySubject[] };
 
 const SUBJECT_COLOR_PATTERN = /^#[\da-f]{6}$/i;
+const MAX_BACKUP_RECORDS_PER_COLLECTION = 250_000;
+const MAX_BACKUP_RECORDS_TOTAL = 500_000;
+const MAX_STUDY_SESSIONS = 100_000;
+const MAX_STUDY_SUBJECTS = 10_000;
+const MAX_STUDY_SEGMENTS = 250_000;
+const MAX_STUDY_ID_LENGTH = 160;
 
 function hasInvalidStudySessionMetadata(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return true;
   const session = value as Record<string, unknown>;
   const textLimits: Record<string, number> = {
-    taskId: 160,
+    taskId: MAX_STUDY_ID_LENGTH,
     taskTitle: 160,
-    subjectId: 160,
+    subjectId: MAX_STUDY_ID_LENGTH,
     subjectName: 36,
   };
 
   return (
     (Object.hasOwn(session, "id") &&
-      (typeof session.id !== "string" || session.id.trim().length === 0)) ||
+      (typeof session.id !== "string" ||
+        session.id.trim().length === 0 ||
+        session.id.length > MAX_STUDY_ID_LENGTH)) ||
     (Object.hasOwn(session, "notes") &&
       session.notes !== null &&
       (typeof session.notes !== "string" || session.notes.length > 1000)) ||
@@ -91,6 +99,8 @@ export interface BackupSummary {
   habitEntriesCount: number;
   moodEntriesCount: number;
   journalEntriesCount: number;
+  todoItemsCount?: number;
+  dailyCapturesCount?: number;
   calendarEventsCount: number;
   studyData?: StudyBackupData;
 }
@@ -106,6 +116,28 @@ export function normalizeStudyBackupData(value: unknown): StudyBackupData {
     throw new Error(
       "Study data is incomplete; the backup was stopped to protect your study history.",
     );
+  }
+  if (
+    studyData.sessions.length > MAX_STUDY_SESSIONS ||
+    studyData.subjects.length > MAX_STUDY_SUBJECTS
+  ) {
+    throw new Error(
+      "Study data exceeds Daymark's safe restore limits; the backup was stopped to protect your data.",
+    );
+  }
+  let activeSegmentCount = 0;
+  for (const rawSession of studyData.sessions) {
+    if (typeof rawSession !== "object" || rawSession === null || Array.isArray(rawSession))
+      continue;
+    const activeSegments = (rawSession as Record<string, unknown>).activeSegments;
+    if (Array.isArray(activeSegments)) {
+      activeSegmentCount += activeSegments.length;
+      if (activeSegmentCount > MAX_STUDY_SEGMENTS) {
+        throw new Error(
+          "Study data exceeds Daymark's safe restore limits; the backup was stopped to protect your data.",
+        );
+      }
+    }
   }
   if (studyData.sessions.some(hasInvalidStudySessionMetadata)) {
     throw new Error(
@@ -132,6 +164,11 @@ export function normalizeStudyBackupData(value: unknown): StudyBackupData {
     if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
     const id = (value as Record<string, unknown>).id;
     if (typeof id !== "string" || !id.trim()) continue;
+    if (id.length > MAX_STUDY_ID_LENGTH) {
+      throw new Error(
+        "Study data contains an ID that is too long; the backup was stopped to protect your data.",
+      );
+    }
     if (explicitSubjectIds.has(id)) {
       throw new Error(
         "Study data contains duplicate subject IDs; the backup was stopped to protect session links.",
@@ -147,6 +184,16 @@ export function normalizeStudyBackupData(value: unknown): StudyBackupData {
   ) {
     throw new Error(
       "Study data contains invalid sessions or subjects; the backup was stopped to prevent missing history.",
+    );
+  }
+  if (sessions.some((session) => session.id.length > MAX_STUDY_ID_LENGTH)) {
+    throw new Error(
+      "Study data contains an ID that is too long; the backup was stopped to protect your data.",
+    );
+  }
+  if (sessions.length + subjects.length + activeSegmentCount > MAX_BACKUP_RECORDS_TOTAL) {
+    throw new Error(
+      "Study data exceeds Daymark's safe restore limits; the backup was stopped to protect your data.",
     );
   }
   return {
@@ -165,7 +212,12 @@ export function parseBackupSummary(value: unknown): BackupSummary {
     summary.habitEntriesCount,
     summary.moodEntriesCount,
     summary.journalEntriesCount,
+    summary.todoItemsCount ?? 0,
+    summary.dailyCapturesCount ?? 0,
+    summary.calendarEventsCount ?? 0,
   ];
+  const todoItemsCount = summary.todoItemsCount ?? 0;
+  const dailyCapturesCount = summary.dailyCapturesCount ?? 0;
   const calendarEventsCount = summary.calendarEventsCount ?? 0;
   const sourceSha256 = summary.sourceSha256;
   if (
@@ -190,7 +242,28 @@ export function parseBackupSummary(value: unknown): BackupSummary {
   const studyData = Object.hasOwn(summary, "studyData")
     ? normalizeStudyBackupData(summary.studyData)
     : undefined;
-  const normalized: Record<string, unknown> = { ...summary, calendarEventsCount };
+  const studyRecordCount = studyData
+    ? studyData.subjects.length +
+      studyData.sessions.reduce(
+        (total, session) => total + 1 + (session.activeSegments?.length ?? 0),
+        0,
+      )
+    : 0;
+  if (
+    counts.some(
+      (count) => typeof count === "number" && count > MAX_BACKUP_RECORDS_PER_COLLECTION,
+    ) ||
+    counts.reduce<number>((total, count) => total + Number(count), 0) + studyRecordCount >
+      MAX_BACKUP_RECORDS_TOTAL
+  ) {
+    throw new Error("Backup exceeds Daymark's safe restore limits.");
+  }
+  const normalized: Record<string, unknown> = {
+    ...summary,
+    todoItemsCount,
+    dailyCapturesCount,
+    calendarEventsCount,
+  };
   if (typeof sourceSha256 === "string") normalized.sourceSha256 = sourceSha256;
   if (studyData) normalized.studyData = studyData;
   else delete normalized.studyData;

@@ -76,6 +76,8 @@ const summary = {
   habitEntriesCount: 4,
   moodEntriesCount: 3,
   journalEntriesCount: 1,
+  todoItemsCount: 2,
+  dailyCapturesCount: 3,
   calendarEventsCount: 1,
 };
 
@@ -111,7 +113,10 @@ beforeEach(() => {
   validateMock.mockReset();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("study data in backups", () => {
   it("exports normalized local study sessions and subjects", async () => {
@@ -180,10 +185,15 @@ describe("study data in backups", () => {
     });
   });
 
-  it("restores timer sessions and subjects only after the database import succeeds", async () => {
+  it("stages study history before SQLite replacement and publishes it after success", async () => {
     setCurrentStudyState();
     validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
-    replaceMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
+    replaceMock.mockImplementation(async () => {
+      const staged = JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}");
+      expect(staged.sessions).toEqual([backupSession]);
+      expect(staged.subjects).toEqual([backupSubject]);
+      return { ...summary, studyData: backupStudyData };
+    });
     const studySessionsListener = vi.fn();
     window.addEventListener(STUDY_SESSIONS_EVENT, studySessionsListener);
     renderPanel();
@@ -191,6 +201,8 @@ describe("study data in backups", () => {
     fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
     await screen.findByText("Backup validated. Review its contents before replacing current data.");
     expect(screen.getByText("Study sessions").nextElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("To-do items").nextElementSibling?.textContent).toBe("2");
+    expect(screen.getByText("Daily captures").nextElementSibling?.textContent).toBe("3");
     fireEvent.click(screen.getByRole("button", { name: "Review and replace data" }));
 
     await screen.findByText(
@@ -227,7 +239,12 @@ describe("study data in backups", () => {
   it("does not modify local study data if replacing database records fails", async () => {
     setCurrentStudyState();
     validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
-    replaceMock.mockRejectedValue(new Error("Import failed"));
+    replaceMock.mockImplementation(async () => {
+      expect(JSON.parse(localStorage.getItem(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([
+        backupSession,
+      ]);
+      throw new Error("Import failed");
+    });
     const before = localStorage.getItem(STUDY_STORAGE_KEY);
     renderPanel();
 
@@ -239,5 +256,147 @@ describe("study data in backups", () => {
     expect(screen.getByRole("alert").textContent).toBe("Import failed");
     expect(localStorage.getItem(STUDY_STORAGE_KEY)).toBe(before);
     expect(onRestoredMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps newer study data written during a failed database restore", async () => {
+    setCurrentStudyState();
+    validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
+    const newerState = JSON.stringify({
+      subjects: [currentSubject],
+      sessions: [currentSession, { ...backupSession, id: "new-session" }],
+      taskId: "",
+      subjectId: currentSubject.id,
+    });
+    replaceMock.mockImplementation(async () => {
+      localStorage.setItem(STUDY_STORAGE_KEY, newerState);
+      throw new Error("Import failed");
+    });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
+    await screen.findByText("Backup validated. Review its contents before replacing current data.");
+    fireEvent.click(screen.getByRole("button", { name: "Review and replace data" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Newer study history changed while the restore was running, so it was kept.",
+    );
+    expect(localStorage.getItem(STUDY_STORAGE_KEY)).toBe(newerState);
+    expect(onRestoredMock).not.toHaveBeenCalled();
+  });
+
+  it("does not claim the study snapshot was restored when local history changes during a successful restore", async () => {
+    validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
+    const newerState = JSON.stringify({
+      subjects: [backupSubject],
+      sessions: [{ ...backupSession, id: "new-session" }],
+      taskId: "",
+      subjectId: backupSubject.id,
+    });
+    replaceMock.mockImplementation(async () => {
+      localStorage.setItem(STUDY_STORAGE_KEY, newerState);
+      return { ...summary, studyData: backupStudyData };
+    });
+    const studySessionsListener = vi.fn();
+    window.addEventListener(STUDY_SESSIONS_EVENT, studySessionsListener);
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
+    await screen.findByText("Backup validated. Review its contents before replacing current data.");
+    fireEvent.click(screen.getByRole("button", { name: "Review and replace data" }));
+
+    await screen.findByText(
+      "Daymark data was restored. Study history changed while the restore was running, so the newer local history was kept. Review your study sessions.",
+    );
+    expect(localStorage.getItem(STUDY_STORAGE_KEY)).toBe(newerState);
+    expect(studySessionsListener).not.toHaveBeenCalled();
+    await waitFor(() => expect(onRestoredMock).toHaveBeenCalledTimes(1));
+    window.removeEventListener(STUDY_SESSIONS_EVENT, studySessionsListener);
+  });
+
+  it("reports a post-restore refresh failure without misreporting the backup import", async () => {
+    validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
+    replaceMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
+    onRestoredMock.mockRejectedValue(new Error("refresh failed"));
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
+    await screen.findByText("Backup validated. Review its contents before replacing current data.");
+    fireEvent.click(screen.getByRole("button", { name: "Review and replace data" }));
+
+    await screen.findByText(
+      "Daymark data, study sessions, and subjects were restored from the selected backup.",
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Your backup was restored, but Daymark could not refresh the screen. Reload the app to see the restored data.",
+    );
+    expect(localStorage.getItem(STUDY_STORAGE_KEY)).toContain("backup-session");
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes staged study history after a database failure when none existed before", async () => {
+    localStorage.removeItem(STUDY_STORAGE_KEY);
+    validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
+    replaceMock.mockRejectedValue(new Error("Import failed"));
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
+    await screen.findByText("Backup validated. Review its contents before replacing current data.");
+    fireEvent.click(screen.getByRole("button", { name: "Review and replace data" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Import failed");
+    expect(localStorage.getItem(STUDY_STORAGE_KEY)).toBeNull();
+    expect(onRestoredMock).not.toHaveBeenCalled();
+  });
+
+  it("does not call database replacement when imported study history cannot be written", async () => {
+    setCurrentStudyState();
+    validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
+    const before = localStorage.getItem(STUDY_STORAGE_KEY);
+    const storage = window.localStorage;
+    const originalSetItem = storage.setItem.bind(storage);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (key === STUDY_STORAGE_KEY && value !== before) {
+          throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+        }
+        originalSetItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
+    await screen.findByText("Backup validated. Review its contents before replacing current data.");
+    fireEvent.click(screen.getByRole("button", { name: "Review and replace data" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Imported study history could not be staged on this device. No Daymark data was replaced.",
+    );
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(storage.getItem(STUDY_STORAGE_KEY)).toBe(before);
+  });
+
+  it("aborts database replacement when study history cannot be read", async () => {
+    validateMock.mockResolvedValue({ ...summary, studyData: backupStudyData });
+    const storage = window.localStorage;
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("Storage unavailable", "SecurityError");
+      },
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+    });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
+    await screen.findByText("Backup validated. Review its contents before replacing current data.");
+    fireEvent.click(screen.getByRole("button", { name: "Review and replace data" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Study history could not be read on this device. No Daymark data was replaced.",
+    );
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(storage.getItem(STUDY_STORAGE_KEY)).toBeNull();
   });
 });

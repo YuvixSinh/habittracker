@@ -13,6 +13,7 @@ import {
   normalizeStudySubjects,
   publishStudySessions,
   STUDY_STORAGE_KEY,
+  type StudySession,
 } from "../domain/studySessions";
 
 function getCurrentStudyData(): StudyBackupData {
@@ -42,32 +43,61 @@ function getCurrentStudyData(): StudyBackupData {
   return normalizeStudyBackupData({ sessions, subjects });
 }
 
-function restoreStudyData(data: NonNullable<BackupSummary["studyData"]>) {
+interface StagedStudyRestore {
+  previousValue: string | null;
+  stagedValue: string;
+  sessions: StudySession[];
+}
+
+function restoreStudySnapshot(value: string | null) {
+  if (value === null) localStorage.removeItem(STUDY_STORAGE_KEY);
+  else localStorage.setItem(STUDY_STORAGE_KEY, value);
+}
+
+function stageStudyData(data: NonNullable<BackupSummary["studyData"]>): StagedStudyRestore {
+  let previousValue: string | null;
   try {
-    let current: Record<string, unknown> = {};
-    const stored = localStorage.getItem(STUDY_STORAGE_KEY);
-    if (stored) {
-      const parsed: unknown = JSON.parse(stored);
+    previousValue = localStorage.getItem(STUDY_STORAGE_KEY);
+  } catch {
+    throw new Error(
+      "Study history could not be read on this device. No Daymark data was replaced. Check storage access and try again.",
+    );
+  }
+
+  let current: Record<string, unknown> = {};
+  if (previousValue) {
+    try {
+      const parsed: unknown = JSON.parse(previousValue);
       if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
         current = parsed as Record<string, unknown>;
       }
+    } catch {
+      // The exact original value is still retained for rollback if SQLite import fails.
     }
-
-    const subjects = normalizeStudySubjects(data.subjects);
-    const sessions = normalizeStudySessions(data.sessions);
-    const previousSubjectId = typeof current.subjectId === "string" ? current.subjectId : "";
-    const subjectId = subjects.some((subject) => subject.id === previousSubjectId)
-      ? previousSubjectId
-      : (subjects[0]?.id ?? "");
-    localStorage.setItem(
-      STUDY_STORAGE_KEY,
-      JSON.stringify({ ...current, taskId: "", subjectId, subjects, sessions }),
-    );
-    publishStudySessions(sessions);
-    return true;
-  } catch {
-    return false;
   }
+
+  const subjects = normalizeStudySubjects(data.subjects);
+  const sessions = normalizeStudySessions(data.sessions);
+  const previousSubjectId = typeof current.subjectId === "string" ? current.subjectId : "";
+  const subjectId = subjects.some((subject) => subject.id === previousSubjectId)
+    ? previousSubjectId
+    : (subjects[0]?.id ?? "");
+  const importedValue = JSON.stringify({ ...current, taskId: "", subjectId, subjects, sessions });
+  try {
+    localStorage.setItem(STUDY_STORAGE_KEY, importedValue);
+  } catch {
+    try {
+      restoreStudySnapshot(previousValue);
+    } catch {
+      throw new Error(
+        "Imported study history could not be staged, and the previous history could not be restored. Check storage access before continuing.",
+      );
+    }
+    throw new Error(
+      "Imported study history could not be staged on this device. No Daymark data was replaced. Check available storage space and try again.",
+    );
+  }
+  return { previousValue, stagedValue: importedValue, sessions };
 }
 
 interface BackupRestorePanelProps {
@@ -98,6 +128,14 @@ function SummaryList({ summary }: { summary: BackupSummary }) {
       <div className="backup-summary-row">
         <dt>Journal entries</dt>
         <dd>{summary.journalEntriesCount}</dd>
+      </div>
+      <div className="backup-summary-row">
+        <dt>To-do items</dt>
+        <dd>{summary.todoItemsCount ?? 0}</dd>
+      </div>
+      <div className="backup-summary-row">
+        <dt>Daily captures</dt>
+        <dd>{summary.dailyCapturesCount ?? 0}</dd>
       </div>
       <div className="backup-summary-row">
         <dt>Calendar events</dt>
@@ -188,18 +226,66 @@ export function BackupRestorePanel({ onRestored }: BackupRestorePanelProps) {
       if (!summary?.sourceSha256) {
         throw new Error("Select the backup file again so Daymark can verify it has not changed.");
       }
-      const result = await backupApi.replaceWith(pendingPath, summary.sourceSha256);
-      const studyDataSaved = result.studyData ? restoreStudyData(result.studyData) : null;
+      const stagedStudy = summary.studyData ? stageStudyData(summary.studyData) : null;
+      let result: BackupSummary;
+      try {
+        result = await backupApi.replaceWith(pendingPath, summary.sourceSha256);
+      } catch (reason) {
+        if (stagedStudy) {
+          let currentValue: string | null;
+          try {
+            currentValue = localStorage.getItem(STUDY_STORAGE_KEY);
+          } catch {
+            throw new Error(
+              `${errorMessage(reason)} Study history could not be checked after the failed restore, so it was left untouched. Review your study history before continuing.`,
+            );
+          }
+          if (currentValue === stagedStudy.stagedValue) {
+            try {
+              restoreStudySnapshot(stagedStudy.previousValue);
+            } catch {
+              throw new Error(
+                `${errorMessage(reason)} The previous study history could not be restored. Check storage access before continuing.`,
+              );
+            }
+          } else {
+            throw new Error(
+              `${errorMessage(reason)} Newer study history changed while the restore was running, so it was kept. Review it alongside your current Daymark data.`,
+            );
+          }
+        }
+        throw reason;
+      }
+
+      let studySnapshotUnchanged = false;
+      let studySnapshotCouldBeChecked = true;
+      if (stagedStudy) {
+        try {
+          studySnapshotUnchanged =
+            localStorage.getItem(STUDY_STORAGE_KEY) === stagedStudy.stagedValue;
+        } catch {
+          studySnapshotCouldBeChecked = false;
+        }
+      }
+      if (stagedStudy && studySnapshotUnchanged) publishStudySessions(stagedStudy.sessions);
       setSummary(result);
       setPendingPath(null);
       setMessage(
-        studyDataSaved === null
+        stagedStudy === null
           ? "Daymark data was restored. This older backup has no study timer data, so your local sessions and subjects were left unchanged."
-          : studyDataSaved
+          : studySnapshotUnchanged
             ? "Daymark data, study sessions, and subjects were restored from the selected backup."
-            : "Daymark records were restored, but local study sessions and subjects could not be saved on this device.",
+            : studySnapshotCouldBeChecked
+              ? "Daymark data was restored. Study history changed while the restore was running, so the newer local history was kept. Review your study sessions."
+              : "Daymark data was restored, but the study history could not be checked. Review your study sessions.",
       );
-      await onRestored();
+      try {
+        await onRestored();
+      } catch {
+        setError(
+          "Your backup was restored, but Daymark could not refresh the screen. Reload the app to see the restored data.",
+        );
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {

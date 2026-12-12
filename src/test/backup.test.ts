@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
-import { backupApi, errorMessage, parseBackupSummary } from "../api/backup";
+import {
+  backupApi,
+  errorMessage,
+  normalizeStudyBackupData,
+  parseBackupSummary,
+} from "../api/backup";
 
 describe("backup summary validation", () => {
   it("accepts a safe summary with export time and category counts", () => {
@@ -14,6 +19,8 @@ describe("backup summary validation", () => {
         habitEntriesCount: 5,
         moodEntriesCount: 3,
         journalEntriesCount: 1,
+        todoItemsCount: 0,
+        dailyCapturesCount: 0,
         calendarEventsCount: 4,
       }),
     ).toEqual({
@@ -22,6 +29,8 @@ describe("backup summary validation", () => {
       habitEntriesCount: 5,
       moodEntriesCount: 3,
       journalEntriesCount: 1,
+      todoItemsCount: 0,
+      dailyCapturesCount: 0,
       calendarEventsCount: 4,
     });
   });
@@ -54,8 +63,95 @@ describe("backup summary validation", () => {
       habitEntriesCount: 0,
       moodEntriesCount: 0,
       journalEntriesCount: 0,
+      todoItemsCount: 0,
+      dailyCapturesCount: 0,
       calendarEventsCount: 0,
     });
+  });
+
+  it("accepts record-count boundaries and rejects per-collection or total overflow", () => {
+    const base = {
+      exportedAt: "2026-11-18T10:00:00Z",
+      habitsCount: 0,
+      habitEntriesCount: 0,
+      moodEntriesCount: 0,
+      journalEntriesCount: 0,
+      todoItemsCount: 0,
+      dailyCapturesCount: 0,
+      calendarEventsCount: 0,
+    };
+    expect(
+      parseBackupSummary({
+        ...base,
+        habitsCount: 250_000,
+        habitEntriesCount: 250_000,
+      }),
+    ).toMatchObject({ habitsCount: 250_000, habitEntriesCount: 250_000 });
+    expect(() => parseBackupSummary({ ...base, habitsCount: 250_001 })).toThrow(
+      "safe restore limits",
+    );
+    expect(() =>
+      parseBackupSummary({
+        ...base,
+        habitsCount: 250_000,
+        habitEntriesCount: 250_000,
+        moodEntriesCount: 1,
+      }),
+    ).toThrow("safe restore limits");
+  });
+
+  it("bounds study collections, active intervals, and IDs without truncation", () => {
+    const endedAt = "2026-11-18T10:30:00Z";
+    const session = {
+      id: "s".repeat(160),
+      startedAt: "2026-11-18T10:00:00Z",
+      endedAt,
+      durationSeconds: 1800,
+    };
+    expect(
+      normalizeStudyBackupData({
+        sessions: [session],
+        subjects: [{ id: "i".repeat(160), name: "Biology", color: "#aabbcc" }],
+      }).sessions,
+    ).toHaveLength(1);
+    expect(() =>
+      normalizeStudyBackupData({
+        sessions: [session, session],
+        subjects: [],
+      }),
+    ).toThrow("ID that is too long");
+    expect(() =>
+      normalizeStudyBackupData({
+        sessions: [{ ...session, id: "s".repeat(161) }],
+        subjects: [],
+      }),
+    ).toThrow("invalid session details");
+    expect(() =>
+      normalizeStudyBackupData({
+        sessions: [],
+        subjects: [{ id: "i".repeat(161), name: "Biology", color: "#aabbcc" }],
+      }),
+    ).toThrow("ID that is too long");
+    expect(() =>
+      normalizeStudyBackupData({
+        sessions: Array(100_001).fill(session),
+        subjects: [],
+      }),
+    ).toThrow("safe restore limits");
+    expect(() =>
+      normalizeStudyBackupData({
+        sessions: [
+          {
+            ...session,
+            activeSegments: Array(250_001).fill({
+              startedAt: "2026-11-18T10:00:00Z",
+              endedAt,
+            }),
+          },
+        ],
+        subjects: [],
+      }),
+    ).toThrow("safe restore limits");
   });
 
   it("normalizes local study sessions and subjects from a validated backup", () => {
