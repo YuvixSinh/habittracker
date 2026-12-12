@@ -17,6 +17,7 @@ let rejectJournalSave: boolean;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 12, 12, 0, 0));
   window.localStorage.clear();
   window.localStorage.setItem("daymark.name", "Alex");
   savedEntry = null;

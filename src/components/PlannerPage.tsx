@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ArrowRight,
   CalendarPlus,
@@ -32,7 +33,22 @@ import { WeeklyStudyGoal } from "./WeeklyStudyGoal";
 
 const monthLabel = (date: Date) =>
   date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+type GoogleCalendarAuthAction = "connect" | "reconnect";
+
+function googleCalendarAuthActionForError(message: string): GoogleCalendarAuthAction | null {
+  const normalized = message.toLocaleLowerCase();
+  if (/expired|revoked|reconnect/.test(normalized)) return "reconnect";
+  if (normalized.includes("connect google calendar before syncing")) return "connect";
+  return null;
+}
+
 type CalendarView = "day" | "week" | "month";
+type CalendarEventsLoadResult = "loaded" | "failed" | "superseded";
+type GoogleCalendarConnectStatus = {
+  connected: boolean;
+  expiresAt: number | null;
+  needsReconnect: boolean;
+};
 const STUDY_HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
 const WEEKDAY_LABELS = [
   { id: "sunday", label: "S" },
@@ -297,6 +313,8 @@ function SessionDetails({ session, onClose }: { session: StudySession; onClose: 
 }
 
 export function PlannerPage() {
+  const googleCalendarClientId = import.meta.env.VITE_GOOGLE_CALENDAR_CLIENT_ID?.trim() ?? "";
+  const desktopAvailable = isTauri();
   const [month, setMonth] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(() => formatLocalDate(new Date()));
   const [tasksByDate, setTasksByDate] = useState<Record<string, TodoItem[]>>({});
@@ -313,6 +331,7 @@ export function PlannerPage() {
   const closeSessionDetails = useCallback(() => setSelectedSession(null), []);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [calendarEventsLoading, setCalendarEventsLoading] = useState(true);
+  const [calendarEventsError, setCalendarEventsError] = useState("");
   const eventLoadRevision = useRef(0);
   const [eventFormOpen, setEventFormOpen] = useState(false);
   const [eventTitle, setEventTitle] = useState("");
@@ -321,6 +340,11 @@ export function PlannerPage() {
   const [eventStart, setEventStart] = useState(() => `${formatLocalDate(new Date())}T09:00`);
   const [eventEnd, setEventEnd] = useState(() => `${formatLocalDate(new Date())}T10:00`);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [reconnectBusy, setReconnectBusy] = useState(false);
+  const syncCalendarButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreSyncFocusRef = useRef(false);
+  const [googleCalendarAuthAction, setGoogleCalendarAuthAction] =
+    useState<GoogleCalendarAuthAction | null>(null);
   const [eventMessage, setEventMessage] = useState("");
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
@@ -381,6 +405,8 @@ export function PlannerPage() {
       formatLocalDate(new Date(year, monthIndex + 1, 1)),
     ] as const;
   }, [view, selectedDate, weekDates, year, monthIndex]);
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
 
   function shiftMonth(amount: number) {
     const next = new Date(year, monthIndex + amount, 1);
@@ -445,22 +471,51 @@ export function PlannerPage() {
   useEffect(() => {
     void loadMonth();
   }, [loadMonth]);
-  const loadCalendarEvents = useCallback(async () => {
-    const revision = ++eventLoadRevision.current;
-    setCalendarEventsLoading(true);
-    try {
-      const events = await calendarEventsApi.list(range[0], range[1]);
-      if (revision === eventLoadRevision.current) setCalendarEvents(events);
-    } catch (cause) {
-      if (revision === eventLoadRevision.current)
-        setError(cause instanceof Error ? cause.message : "Could not load calendar events.");
-    } finally {
-      if (revision === eventLoadRevision.current) setCalendarEventsLoading(false);
-    }
-  }, [range]);
+  const loadCalendarEvents = useCallback(
+    async (
+      requestedRange: readonly [string, string] = rangeRef.current,
+    ): Promise<CalendarEventsLoadResult> => {
+      const revision = ++eventLoadRevision.current;
+      setCalendarEventsLoading(true);
+      try {
+        const events = await calendarEventsApi.list(requestedRange[0], requestedRange[1]);
+        if (
+          revision !== eventLoadRevision.current ||
+          requestedRange[0] !== rangeRef.current[0] ||
+          requestedRange[1] !== rangeRef.current[1]
+        ) {
+          return "superseded";
+        }
+        setCalendarEvents(events);
+        setCalendarEventsError("");
+        return "loaded";
+      } catch {
+        if (
+          revision !== eventLoadRevision.current ||
+          requestedRange[0] !== rangeRef.current[0] ||
+          requestedRange[1] !== rangeRef.current[1]
+        ) {
+          return "superseded";
+        }
+        setCalendarEventsError(
+          "Could not load calendar events. Try changing the date or syncing again.",
+        );
+        return "failed";
+      } finally {
+        if (revision === eventLoadRevision.current) setCalendarEventsLoading(false);
+      }
+    },
+    [],
+  );
   useEffect(() => {
-    void loadCalendarEvents();
-  }, [loadCalendarEvents]);
+    void loadCalendarEvents(range);
+  }, [range, loadCalendarEvents]);
+  useEffect(() => {
+    if (!reconnectBusy && restoreSyncFocusRef.current) {
+      restoreSyncFocusRef.current = false;
+      syncCalendarButtonRef.current?.focus();
+    }
+  }, [reconnectBusy]);
   useEffect(() => {
     const refresh = (event?: Event) =>
       setSessions(
@@ -541,6 +596,8 @@ export function PlannerPage() {
       return;
     }
     setError("");
+    setEventMessage("");
+    setGoogleCalendarAuthAction(null);
     const input: CalendarEventInput = {
       title: eventTitle.trim(),
       details: eventDetails.trim() || null,
@@ -554,13 +611,28 @@ export function PlannerPage() {
       setEventDetails("");
       setEventLocation("");
       setEventFormOpen(false);
+      setCalendarEvents((current) => [
+        result.event,
+        ...current.filter((item) => item.id !== result.event.id),
+      ]);
+      setGoogleCalendarAuthAction(
+        result.syncError ? googleCalendarAuthActionForError(result.syncError) : null,
+      );
+      const refreshed = await loadCalendarEvents();
+      if (refreshed === "failed") {
+        setEventMessage(
+          result.syncError ??
+            "Event saved in Daymark, but the calendar list could not refresh; Google sync status may be out of date.",
+        );
+        return;
+      }
+      if (refreshed === "superseded") return;
       setEventMessage(
         result.syncError ??
           (result.synced
             ? "Event added to Daymark and Google Calendar."
             : "Event saved in Daymark; Google sync is pending."),
       );
-      await loadCalendarEvents();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create calendar event.");
     }
@@ -569,9 +641,17 @@ export function PlannerPage() {
     setSyncBusy(true);
     setEventMessage("");
     setError("");
+    setGoogleCalendarAuthAction(null);
     try {
       const result: CalendarSyncResult = await calendarEventsApi.sync();
-      await loadCalendarEvents();
+      const refreshed = await loadCalendarEvents();
+      if (refreshed === "failed") {
+        setEventMessage(
+          "Google Calendar sync may have completed, but the Planner could not refresh the event list. Try syncing again.",
+        );
+        return;
+      }
+      if (refreshed === "superseded") return;
       setEventMessage(
         `Synced ${result.imported} Google event${result.imported === 1 ? "" : "s"}${result.sent ? ` and sent ${result.sent} from Daymark` : ""}${result.removed ? ` · removed ${result.removed}` : ""}.`,
       );
@@ -582,6 +662,7 @@ export function PlannerPage() {
           : cause instanceof Error
             ? cause.message
             : "Could not sync Google Calendar.";
+      setGoogleCalendarAuthAction(googleCalendarAuthActionForError(syncError));
       try {
         await loadCalendarEvents();
       } catch {
@@ -590,6 +671,39 @@ export function PlannerPage() {
       setError(syncError);
     } finally {
       setSyncBusy(false);
+    }
+  }
+
+  async function reconnectGoogleCalendar() {
+    if (!googleCalendarClientId || !desktopAvailable || reconnectBusy || syncBusy) return;
+    setReconnectBusy(true);
+    setError("");
+    setEventMessage("");
+    try {
+      const status = await invoke<GoogleCalendarConnectStatus>("google_calendar_connect", {
+        clientId: googleCalendarClientId,
+      });
+      if (status.needsReconnect) {
+        setGoogleCalendarAuthAction("reconnect");
+        setEventMessage("Google Calendar still needs reconnection. Try reconnecting again.");
+      } else if (!status.connected) {
+        setGoogleCalendarAuthAction("connect");
+        setEventMessage("Google Calendar was not connected. Try connecting again.");
+      } else {
+        restoreSyncFocusRef.current = true;
+        setGoogleCalendarAuthAction(null);
+        setEventMessage("Google Calendar reconnected. Sync again to finish updating events.");
+      }
+    } catch (cause) {
+      setError(
+        typeof cause === "string"
+          ? cause
+          : cause instanceof Error
+            ? cause.message
+            : "Could not reconnect Google Calendar.",
+      );
+    } finally {
+      setReconnectBusy(false);
     }
   }
 
@@ -678,15 +792,56 @@ export function PlannerPage() {
             {eventFormOpen ? "Close event form" : "Add event"}
           </button>
           <button
+            ref={syncCalendarButtonRef}
             type="button"
             className="secondary-button planner-sync-button"
             onClick={() => void syncGoogleEvents()}
-            disabled={syncBusy}
+            disabled={syncBusy || reconnectBusy}
           >
             <RefreshCw size={14} className={syncBusy ? "is-spinning" : ""} />
             {syncBusy ? "Syncing…" : "Sync Google Calendar"}
           </button>
         </div>
+        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {reconnectBusy ? "Opening Google sign-in…" : ""}
+        </p>
+        {calendarEventsError && (
+          <p className="error-message planner-event-load-error" role="alert">
+            {calendarEventsError}
+          </p>
+        )}
+        {googleCalendarAuthAction && (
+          <div
+            className="planner-google-auth-action"
+            role="group"
+            aria-label="Google Calendar sign-in"
+          >
+            <p>
+              {googleCalendarAuthAction === "reconnect"
+                ? "Google sign-in expired. Reconnect to resume event sync."
+                : "Connect Google Calendar to sync your events."}
+            </p>
+            <button
+              className="secondary-button"
+              type="button"
+              disabled={reconnectBusy || syncBusy || !googleCalendarClientId || !desktopAvailable}
+              onClick={() => void reconnectGoogleCalendar()}
+            >
+              {reconnectBusy
+                ? "Opening Google sign-in…"
+                : googleCalendarAuthAction === "reconnect"
+                  ? "Reconnect Google Calendar"
+                  : "Connect Google Calendar"}
+            </button>
+            {(!googleCalendarClientId || !desktopAvailable) && (
+              <small>
+                {!googleCalendarClientId
+                  ? "Google sign-in isn’t configured for this build. Add the OAuth client ID to enable reconnecting."
+                  : "Google Calendar sign-in is available in the Windows desktop app."}
+              </small>
+            )}
+          </div>
+        )}
         {eventFormOpen && (
           <form
             className="planner-event-form"

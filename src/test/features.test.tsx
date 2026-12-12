@@ -1,8 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: () => false }));
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  isTauriMock: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMock }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }),
+}));
 
 import App from "../App";
 
@@ -16,6 +22,14 @@ type MockArgs = {
   endDate?: string;
   input?: Record<string, unknown>;
 };
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
 
 function localDateOffset(offset: number) {
   const value = new Date();
@@ -45,7 +59,18 @@ function installMockBridge() {
     todos: [] as Array<Record<string, unknown>>,
     calendarEvents: [] as Array<Record<string, unknown>>,
     calendarEventsListFailure: null as string | null,
+    calendarEventsListGate: null as Promise<void> | null,
+    calendarCreateGate: null as Promise<void> | null,
+    calendarSyncGate: null as Promise<void> | null,
     calendarSyncFailure: null as string | null,
+    calendarEventSyncError: null as string | null,
+    googleConnectFailure: null as string | null,
+    googleConnectGate: null as Promise<void> | null,
+    googleConnectStatus: null as {
+      connected: boolean;
+      expiresAt: number | null;
+      needsReconnect: boolean;
+    } | null,
     captures: [] as Array<Record<string, unknown>>,
     journal: null as { id: string; date: string; content: string } | null,
   };
@@ -135,6 +160,7 @@ function installMockBridge() {
         state.todos = state.todos.filter((item) => item.id !== args?.id);
         return undefined;
       case "calendar_events_list":
+        if (state.calendarEventsListGate) await state.calendarEventsListGate;
         if (state.calendarEventsListFailure) throw new Error(state.calendarEventsListFailure);
         return state.calendarEvents.filter(
           (event) =>
@@ -142,6 +168,7 @@ function installMockBridge() {
             String(event.endDate) >= String(args?.startDate),
         );
       case "calendar_event_create": {
+        if (state.calendarCreateGate) await state.calendarCreateGate;
         const input = args?.input ?? {};
         const start = new Date(String(input.startAt ?? ""));
         const end = new Date(String(input.endAt ?? ""));
@@ -155,14 +182,29 @@ function installMockBridge() {
           allDay: false,
           startDate: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`,
           endDate: `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`,
-          googleEventId: "event-google-id",
+          googleEventId: state.calendarEventSyncError ? null : "event-google-id",
           source: "daymark",
-          synced: true,
+          synced: !state.calendarEventSyncError,
         };
         state.calendarEvents.push(event);
-        return { event, synced: true, syncError: null };
+        return {
+          event,
+          synced: !state.calendarEventSyncError,
+          syncError: state.calendarEventSyncError,
+        };
       }
+      case "google_calendar_connect":
+        if (state.googleConnectGate) await state.googleConnectGate;
+        if (state.googleConnectFailure) throw new Error(state.googleConnectFailure);
+        return (
+          state.googleConnectStatus ?? {
+            connected: true,
+            expiresAt: Date.now() + 60_000,
+            needsReconnect: false,
+          }
+        );
       case "calendar_events_sync":
+        if (state.calendarSyncGate) await state.calendarSyncGate;
         if (state.calendarSyncFailure) {
           const date = localDateOffset(0);
           state.calendarEvents.push({
@@ -210,16 +252,32 @@ async function renderReadyApp() {
 
 beforeEach(() => {
   window.localStorage.clear();
+  isTauriMock.mockReturnValue(false);
   mockState = installMockBridge();
 });
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
 describe("new rendered Daymark flows", () => {
+  it("orders the daily journal, study summary, tasks, and habits sections", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Day detail" }));
+    await act(async () => {});
+    expect(screen.getByRole("heading", { name: "Daily journal" })).toBeTruthy();
+
+    const main = document.querySelector(".main-content");
+    expect(main).toBeTruthy();
+    const selectors = [".journal-panel", ".daily-study-panel", ".todo-panel", ".habit-panel"];
+    const sections = selectors.map((selector) => main!.querySelector(selector));
+    expect(sections.every(Boolean)).toBe(true);
+    expect(Array.from(main!.querySelectorAll(selectors.join(", ")))).toEqual(sections);
+  });
+
   it("creates and edits a habit, then restores an archived habit", async () => {
     const archivedHabit = {
       ...makeHabit({ name: "Archived walk" }, "habit-archived"),
@@ -373,6 +431,123 @@ describe("new rendered Daymark flows", () => {
     );
   });
 
+  it("refreshes a created event using the current date range after navigation during creation", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    await act(async () => {});
+    const createGate = deferred<void>();
+    mockState.calendarCreateGate = createGate.promise;
+
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Delayed event" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await act(async () => {});
+    const callsBeforeCreateCompletes = invokeMock.mock.calls
+      .filter(([command]) => command === "calendar_events_list")
+      .map(([, args]) => args as MockArgs);
+    const visibleRange = callsBeforeCreateCompletes[callsBeforeCreateCompletes.length - 1];
+
+    await act(async () => {
+      createGate.resolve();
+      await createGate.promise;
+    });
+    await act(async () => {});
+
+    const callsAfterCreateCompletes = invokeMock.mock.calls
+      .filter(([command]) => command === "calendar_events_list")
+      .map(([, args]) => args as MockArgs);
+    const refreshedRange = callsAfterCreateCompletes[callsAfterCreateCompletes.length - 1];
+    expect(refreshedRange).toMatchObject({
+      startDate: visibleRange?.startDate,
+      endDate: visibleRange?.endDate,
+    });
+    expect(screen.queryByText(/calendar list could not refresh/)).toBeNull();
+  });
+
+  it("refreshes synced events using the current date range after navigation during sync", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    await act(async () => {});
+    const syncGate = deferred<void>();
+    mockState.calendarSyncGate = syncGate.promise;
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await act(async () => {});
+    const callsBeforeSyncCompletes = invokeMock.mock.calls
+      .filter(([command]) => command === "calendar_events_list")
+      .map(([, args]) => args as MockArgs);
+    const visibleRange = callsBeforeSyncCompletes[callsBeforeSyncCompletes.length - 1];
+
+    await act(async () => {
+      syncGate.resolve();
+      await syncGate.promise;
+    });
+    await act(async () => {});
+
+    const callsAfterSyncCompletes = invokeMock.mock.calls
+      .filter(([command]) => command === "calendar_events_list")
+      .map(([, args]) => args as MockArgs);
+    const refreshedRange = callsAfterSyncCompletes[callsAfterSyncCompletes.length - 1];
+    expect(refreshedRange).toMatchObject({
+      startDate: visibleRange?.startDate,
+      endDate: visibleRange?.endDate,
+    });
+    expect(screen.queryByText(/Planner could not refresh/)).toBeNull();
+  });
+
+  it("does not report a refresh failure when navigation supersedes the sync refresh", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    await act(async () => {});
+    const listGate = deferred<void>();
+    mockState.calendarEventsListGate = listGate.promise;
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await act(async () => {});
+
+    await act(async () => {
+      listGate.resolve();
+      await listGate.promise;
+    });
+    await act(async () => {});
+
+    expect(screen.queryByText(/Planner could not refresh/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps an event in Daymark and shows the sync error when Google is unavailable", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    mockState.calendarEventSyncError = "Google sign-in is required to sync events.";
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Offline study group" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+
+    expect(mockState.calendarEvents).toHaveLength(1);
+    expect(mockState.calendarEvents[0]).toMatchObject({
+      title: "Offline study group",
+      source: "daymark",
+      synced: false,
+      googleEventId: null,
+    });
+    expect(screen.getByText("Google sign-in is required to sync events.")).toBeTruthy();
+    expect(screen.getByText("Offline study group")).toBeTruthy();
+    expect(screen.getByText("Pending")).toBeTruthy();
+  });
+
   it("reloads imported events after a partial sync failure and keeps the sync error visible", async () => {
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
@@ -383,9 +558,11 @@ describe("new rendered Daymark flows", () => {
     await act(async () => {});
 
     expect(screen.getByText("Imported from Google")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain(
-      "Google event push failed after import",
-    );
+    expect(
+      screen
+        .getAllByRole("alert")
+        .some((alert) => alert.textContent?.includes("Google event push failed after import")),
+    ).toBe(true);
   });
 
   it("keeps the sync error visible if the post-failure calendar refresh also fails", async () => {
@@ -398,10 +575,147 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
     await act(async () => {});
 
-    expect(screen.getByRole("alert").textContent).toContain(
-      "Google event push failed after import",
+    const alerts = screen.getAllByRole("alert");
+    expect(
+      alerts.some((alert) => alert.textContent?.includes("Google event push failed after import")),
+    ).toBe(true);
+    expect(alerts.some((alert) => alert.textContent?.includes("Calendar refresh failed"))).toBe(
+      false,
     );
-    expect(screen.getByRole("alert").textContent).not.toContain("Calendar refresh failed");
+  });
+
+  it("keeps a locally created event visible without claiming a completed sync when refresh fails", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    mockState.calendarEventsListFailure = "Calendar refresh failed";
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Local event while offline" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+
+    expect(mockState.calendarEvents).toHaveLength(1);
+    expect(screen.getByText("Local event while offline")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Event saved in Daymark, but the calendar list could not refresh; Google sync status may be out of date.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Event added to Daymark and Google Calendar.")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Could not load calendar events");
+  });
+
+  it("does not show a sync-success message when the post-sync event refresh fails", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    mockState.calendarEventsListFailure = "Calendar refresh failed";
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+
+    expect(
+      screen.getByText(
+        "Google Calendar sync may have completed, but the Planner could not refresh the event list. Try syncing again.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Synced 1 Google event.")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Could not load calendar events");
+  });
+
+  it("clears a calendar-load error after a later successful fetch", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    mockState.calendarEventsListFailure = "Calendar is offline";
+
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toContain("Could not load calendar events");
+
+    mockState.calendarEventsListFailure = null;
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await act(async () => {});
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers an in-Planner reconnect action after Google auth expires", async () => {
+    isTauriMock.mockReturnValue(true);
+    vi.stubEnv("VITE_GOOGLE_CALENDAR_CLIENT_ID", "daymark-test.apps.googleusercontent.com");
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    mockState.calendarSyncFailure =
+      "Google sign-in expired or was revoked. Reconnect your account.";
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "Reconnect Google Calendar" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+    await act(async () => {});
+
+    expect(invokeMock).toHaveBeenCalledWith("google_calendar_connect", {
+      clientId: "daymark-test.apps.googleusercontent.com",
+    });
+    expect(
+      screen.getByText("Google Calendar reconnected. Sync again to finish updating events."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reconnect Google Calendar" })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Sync Google Calendar" }),
+    );
+  });
+
+  it("announces while Google sign-in is opening", async () => {
+    isTauriMock.mockReturnValue(true);
+    vi.stubEnv("VITE_GOOGLE_CALENDAR_CLIENT_ID", "daymark-test.apps.googleusercontent.com");
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    mockState.calendarSyncFailure =
+      "Google sign-in expired or was revoked. Reconnect your account.";
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+
+    const connectGate = deferred<void>();
+    mockState.googleConnectGate = connectGate.promise;
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+
+    expect(
+      screen
+        .getAllByRole("status")
+        .some((status) => status.textContent === "Opening Google sign-in…"),
+    ).toBe(true);
+    await act(async () => {
+      connectGate.resolve();
+      await connectGate.promise;
+    });
+  });
+
+  it("keeps the reconnect action when Google still reports reconnect required", async () => {
+    isTauriMock.mockReturnValue(true);
+    vi.stubEnv("VITE_GOOGLE_CALENDAR_CLIENT_ID", "daymark-test.apps.googleusercontent.com");
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    mockState.calendarSyncFailure =
+      "Google sign-in expired or was revoked. Reconnect your account.";
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+    mockState.googleConnectStatus = {
+      connected: true,
+      expiresAt: Date.now() + 60_000,
+      needsReconnect: true,
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+    await act(async () => {});
+
+    expect(screen.getByRole("button", { name: "Reconnect Google Calendar" })).toBeTruthy();
+    expect(
+      screen.getByText("Google Calendar still needs reconnection. Try reconnecting again."),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("Google Calendar reconnected. Sync again to finish updating events."),
+    ).toBeNull();
   });
 
   it("rejects a calendar event whose end is not after its start", async () => {

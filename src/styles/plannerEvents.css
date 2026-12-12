@@ -10,6 +10,31 @@
   gap: 7px;
   min-height: 34px;
 }
+.planner-event-load-error {
+  margin: -4px 0 12px;
+}
+.planner-google-auth-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+.planner-google-auth-action p {
+  flex: 1 1 220px;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.planner-google-auth-action small {
+  flex: 1 0 100%;
+  color: var(--ink-subtle);
+  font-size: 11px;
+}
 .planner-event-form {
   display: grid;
   gap: 10px;
@@ -175,6 +200,13 @@
   }
   .planner-event-actions button {
     flex: 1;
+    justify-content: center;
+  }
+  .planner-google-auth-action {
+    align-items: stretch;
+  }
+  .planner-google-auth-action button {
+    width: 100%;
     justify-content: center;
   }
   .planner-event-times {

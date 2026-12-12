@@ -21,6 +21,8 @@ function localTomorrow() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 12, 12, 0, 0));
   localStorage.clear();
   tasks.length = 0;
   tasks.push({

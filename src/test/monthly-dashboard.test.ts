@@ -29,6 +29,16 @@ const habits = [
   { id: "water", name: "Water", target: 8, unit: "glasses", color: "#abcdef" },
 ];
 
+const shortChartMonths = [
+  { label: "February 2025", year: 2025, monthIndex: 1, days: 28 },
+  { label: "leap February 2024", year: 2024, monthIndex: 1, days: 29 },
+  { label: "April 2026", year: 2026, monthIndex: 3, days: 30 },
+] as const;
+
+function localChartDate(year: number, monthIndex: number, day: number) {
+  return formatLocalDate(new Date(year, monthIndex, day, 12));
+}
+
 describe("monthly calendar dates", () => {
   it.each([
     [2025, 1, 28],
@@ -475,6 +485,156 @@ describe("monthly dashboard numeric editing", () => {
     expect(point31.classList.contains("is-active")).toBe(true);
     expect(screen.getByText("31 · Mood 5.0 · Energy 9.0")).toBeTruthy();
   });
+
+  it.each(shortChartMonths)(
+    "keeps habit completion points interactive after day 23 and at the end of $label",
+    ({ year, monthIndex, days }) => {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      );
+      const date24 = localChartDate(year, monthIndex, 24);
+      const lastDate = localChartDate(year, monthIndex, days);
+      const onSelectDate = vi.fn();
+      render(
+        createElement(MonthlyDashboard, {
+          month: new Date(year, monthIndex, 1, 12),
+          today: new Date(year, monthIndex, days, 12),
+          habits,
+          entries: [
+            { habitId: "read", date: date24, completed: true, value: null },
+            { habitId: "read", date: lastDate, completed: true, value: null },
+          ],
+          onMonthChange: vi.fn(),
+          onToday: vi.fn(),
+          onAddHabit: vi.fn(),
+          onEditHabit: vi.fn(),
+          onSelectDate,
+          onSave: vi.fn(),
+          onClearNumeric: vi.fn(),
+          journalSlot: null,
+        }),
+      );
+
+      const graph = screen.getByRole("group", { name: /Daily habit completion trend/ });
+      const formatLongDate = (date: string) =>
+        new Intl.DateTimeFormat(undefined, {
+          weekday: "long",
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        }).format(new Date(`${date}T12:00:00`));
+      const point24 = within(graph).getByRole("button", {
+        name: `${formatLongDate(date24)}: 50% complete, 1 of 2 habits`,
+      });
+      const lastPoint = within(graph).getByRole("button", {
+        name: `${formatLongDate(lastDate)}: 50% complete, 1 of 2 habits`,
+      });
+      const viewBox = graph.getAttribute("viewBox")?.trim().split(/\s+/).map(Number);
+      expect(viewBox).toHaveLength(4);
+      const [, , width] = viewBox as [number, number, number, number];
+      const dayColumn = (width - 190) / days;
+      const left = 190 + dayColumn / 2;
+      const right = width - dayColumn / 2;
+      const point24X = Number(point24.getAttribute("cx"));
+      const lastPointX = Number(lastPoint.getAttribute("cx"));
+
+      expect(point24X).toBeCloseTo(left + (23 / (days - 1)) * (right - left), 1);
+      expect(lastPointX).toBeCloseTo(right, 1);
+
+      fireEvent.mouseEnter(point24);
+      expect(point24.classList.contains("is-active")).toBe(true);
+      expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain("50%");
+      expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain(
+        formatLongDate(date24),
+      );
+
+      fireEvent.click(lastPoint);
+      fireEvent.mouseLeave(lastPoint);
+      expect(onSelectDate).toHaveBeenCalledWith(lastDate);
+      expect(lastPoint.classList.contains("is-active")).toBe(true);
+      expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain("50%");
+      expect(document.querySelector(".chart-value-tooltip-html")?.textContent).toContain(
+        formatLongDate(lastDate),
+      );
+    },
+  );
+
+  it.each(shortChartMonths)(
+    "keeps mood and energy points interactive after day 23 and at the end of $label",
+    ({ year, monthIndex, days }) => {
+      const date24 = localChartDate(year, monthIndex, 24);
+      const lastDate = localChartDate(year, monthIndex, days);
+      const onSelectDate = vi.fn();
+      const moodEntries = [
+        { date: date24, mood: 8, energy: 6 },
+        { date: lastDate, mood: 5, energy: 9 },
+      ].map((entry, index) => ({
+        ...entry,
+        id: `mood-short-month-${index}`,
+        hour: 9,
+        note: null,
+        activity: null,
+        createdAt: `${entry.date}T09:00:00.000Z`,
+        updatedAt: `${entry.date}T09:00:00.000Z`,
+      }));
+      render(
+        createElement(MonthlyDashboard, {
+          month: new Date(year, monthIndex, 1, 12),
+          today: new Date(year, monthIndex, days, 12),
+          habits,
+          entries: [],
+          moodEntries,
+          onMonthChange: vi.fn(),
+          onToday: vi.fn(),
+          onAddHabit: vi.fn(),
+          onEditHabit: vi.fn(),
+          onSelectDate,
+          onSave: vi.fn(),
+          onClearNumeric: vi.fn(),
+          journalSlot: null,
+        }),
+      );
+
+      const graph = screen.getByRole("group", {
+        name: "Daily average mood and energy for this month",
+      });
+      const point24 = within(graph).getByRole("button", {
+        name: `${date24}: mood 8.0, energy 6.0`,
+      });
+      const lastPoint = within(graph).getByRole("button", {
+        name: `${lastDate}: mood 5.0, energy 9.0`,
+      });
+      const hit24 = point24.querySelector("circle.chart-hit-target");
+      const lastHit = lastPoint.querySelector("circle.chart-hit-target");
+      expect(hit24).not.toBeNull();
+      expect(lastHit).not.toBeNull();
+      const viewBox = graph.getAttribute("viewBox")?.trim().split(/\s+/).map(Number);
+      expect(viewBox).toHaveLength(4);
+      const [minX, , width] = viewBox as [number, number, number, number];
+      const left = minX + 34;
+      const right = minX + width - 12;
+      const point24X = Number(hit24?.getAttribute("cx"));
+      const lastPointX = Number(lastHit?.getAttribute("cx"));
+
+      expect(point24X).toBeCloseTo(left + (23 / (days - 1)) * (right - left), 1);
+      expect(lastPointX).toBeCloseTo(right, 1);
+
+      fireEvent.mouseEnter(point24);
+      expect(point24.classList.contains("is-active")).toBe(true);
+      expect(screen.getByText("24 · Mood 8.0 · Energy 6.0")).toBeTruthy();
+
+      fireEvent.keyDown(lastPoint, { key: "Enter" });
+      expect(onSelectDate).toHaveBeenCalledWith(lastDate);
+      expect(lastPoint.classList.contains("is-active")).toBe(true);
+      expect(
+        screen.getByText(`${String(days).padStart(2, "0")} · Mood 5.0 · Energy 9.0`),
+      ).toBeTruthy();
+    },
+  );
 
   it("shows a private descriptive activity and mood comparison when the sample is sufficient", () => {
     vi.stubGlobal(

@@ -947,7 +947,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         let columns: i64 = connection.query_row("SELECT COUNT(*) FROM pragma_table_info('calendar_events') WHERE name IN ('title','start_at','google_event_id','source')", [], |row| row.get(0)).unwrap();
         assert_eq!(columns, 4);
     }
