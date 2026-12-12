@@ -101,7 +101,7 @@ describe("Google Calendar connection settings", () => {
     expect(screen.getByText(/Tasks and study sessions stay local\./)).toBeTruthy();
     expect(
       screen.getByText(
-        /checks calendar names, IDs, and descriptions to find its dedicated calendar/i,
+        /checks entries in your Google Calendar list \(ID, name, and description\) until it finds its dedicated calendar/i,
       ),
     ).toBeTruthy();
     expect(screen.getByText(/fetches event details only from that calendar/i)).toBeTruthy();

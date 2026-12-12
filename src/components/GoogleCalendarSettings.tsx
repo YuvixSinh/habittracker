@@ -114,8 +114,9 @@ export function GoogleCalendarSettings() {
                   : "Connect your Google account to import events and send events you create from the Planner. Tasks and study sessions stay local."}
       </p>
       <p className="google-calendar-copy">
-        Daymark checks calendar names, IDs, and descriptions to find its dedicated calendar. It
-        fetches event details only from that calendar and doesn’t change your other calendars.
+        Daymark checks entries in your Google Calendar list (ID, name, and description) until it
+        finds its dedicated calendar. It fetches event details only from that calendar and doesn’t
+        change your other calendars.
       </p>
       <button
         className="secondary-button"
