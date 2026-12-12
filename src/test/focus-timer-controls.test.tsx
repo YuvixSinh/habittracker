@@ -155,6 +155,25 @@ describe("study timer controls and preferences", () => {
     expect(finalState.sessionNotes).toBe("");
   });
 
+  it("saves study-session notes when Ctrl+Enter is pressed", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Start stopwatch/ }));
+    act(() => vi.advanceTimersByTime(60_000));
+    fireEvent.click(screen.getByRole("button", { name: "Finish session" }));
+    const notes = screen.getByRole("textbox", { name: "Study session notes" });
+    fireEvent.change(notes, { target: { value: "Reviewed the lecture slides" } });
+    fireEvent.keyDown(notes, { key: "Enter", ctrlKey: true });
+
+    const finalState = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
+    expect(finalState.sessions).toHaveLength(1);
+    expect(finalState.sessions[0].notes).toBe("Reviewed the lecture slides");
+    expect(finalState.pendingSession).toBeNull();
+    expect(finalState.sessionNotes).toBe("");
+  });
+
   it("keeps all previous study sessions when saving beyond 250", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
@@ -565,6 +584,169 @@ describe("study timer controls and preferences", () => {
     expect(findRecoveryCopy(original)?.[1]).toBe(original);
   });
 
+  it("allows clipboard export to safeguard history when local recovery storage is full", async () => {
+    const original = "{corrupt focus data with private notes}";
+    stored.set(STUDY_STORAGE_KEY, original);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key.startsWith(STUDY_RECOVERY_STORAGE_KEY)) {
+          throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+        }
+        stored.set(key, value);
+      },
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const navigatorWithClipboard = Object.create(globalThis.navigator);
+    Object.defineProperty(navigatorWithClipboard, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.stubGlobal("navigator", navigatorWithClipboard);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    await screen.findByText(/could not verify or store a recovery copy/i);
+    const startFresh = screen.getByRole("button", { name: "Start new study history" });
+    expect((startFresh as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Copy recovery data" }));
+
+    expect(await screen.findByText(/copied to your clipboard.*repair or reset/i)).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(original);
+    expect((startFresh as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(startFresh);
+
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([]);
+  });
+
+  it("requires an explicit manual-copy acknowledgement before resetting when clipboard and storage fail", async () => {
+    const original = "{corrupt focus data with private notes}";
+    stored.set(STUDY_STORAGE_KEY, original);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key.startsWith(STUDY_RECOVERY_STORAGE_KEY)) {
+          throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+        }
+        stored.set(key, value);
+      },
+    });
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard permission denied"));
+    const navigatorWithClipboard = Object.create(globalThis.navigator);
+    Object.defineProperty(navigatorWithClipboard, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.stubGlobal("navigator", navigatorWithClipboard);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    await screen.findByText(/could not verify or store a recovery copy/i);
+    fireEvent.click(screen.getByRole("button", { name: "Copy recovery data" }));
+    const recoveryJson = (await screen.findByRole("textbox", {
+      name: "Recovery JSON",
+    })) as HTMLTextAreaElement;
+    expect(recoveryJson.value).toBe(original);
+    expect(writeText).toHaveBeenCalledWith(original);
+
+    const startFresh = screen.getByRole("button", { name: "Start new study history" });
+    const acknowledgement = screen.getByRole("checkbox", {
+      name: "I saved a copy of the original study data somewhere safe.",
+    });
+    expect((startFresh as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(acknowledgement);
+    expect((startFresh as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(startFresh);
+
+    expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").sessions).toEqual([]);
+  });
+
+  it("repairs partially recovered history only after clipboard export when local safety-copy writing fails", async () => {
+    const original = JSON.stringify({ sessions: [{ ...validStoredSession, notes: 42 }] });
+    stored.set(STUDY_STORAGE_KEY, original);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key.startsWith(STUDY_RECOVERY_STORAGE_KEY)) {
+          throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+        }
+        stored.set(key, value);
+      },
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const navigatorWithClipboard = Object.create(globalThis.navigator);
+    Object.defineProperty(navigatorWithClipboard, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.stubGlobal("navigator", navigatorWithClipboard);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    await screen.findByText(/could not verify or store a recovery copy/i);
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    expect(screen.queryByRole("button", { name: "Repair using exported copy" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry and repair study history" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy recovery data" }));
+    expect(await screen.findByText(/copied to your clipboard.*repair or reset/i)).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(original);
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+
+    fireEvent.click(screen.getByRole("button", { name: "Repair using exported copy" }));
+    expect(await screen.findByText(/untouched original is saved on this device/i)).toBeTruthy();
+    const repaired = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
+    expect(repaired.sessions[0].notes).toBe("");
+    expect(stored.get(STUDY_STORAGE_KEY)).not.toBe(original);
+  });
+
+  it("requires manual-save acknowledgement before repairing when clipboard and safety-copy writes fail", async () => {
+    const original = JSON.stringify({ sessions: [{ ...validStoredSession, notes: 42 }] });
+    stored.set(STUDY_STORAGE_KEY, original);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key.startsWith(STUDY_RECOVERY_STORAGE_KEY)) {
+          throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+        }
+        stored.set(key, value);
+      },
+    });
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard permission denied"));
+    const navigatorWithClipboard = Object.create(globalThis.navigator);
+    Object.defineProperty(navigatorWithClipboard, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.stubGlobal("navigator", navigatorWithClipboard);
+
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+
+    await screen.findByText(/could not verify or store a recovery copy/i);
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    fireEvent.click(screen.getByRole("button", { name: "Copy recovery data" }));
+    const recoveryJson = (await screen.findByRole("textbox", {
+      name: "Recovery JSON",
+    })) as HTMLTextAreaElement;
+    expect(recoveryJson.value).toBe(original);
+    expect(writeText).toHaveBeenCalledWith(original);
+    expect(screen.queryByRole("button", { name: "Repair using exported copy" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry and repair study history" })).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "I saved a copy of the original study data somewhere safe.",
+      }),
+    );
+    expect(stored.get(STUDY_STORAGE_KEY)).toBe(original);
+    fireEvent.click(screen.getByRole("button", { name: "Repair using exported copy" }));
+
+    expect(await screen.findByText(/untouched original is saved on this device/i)).toBeTruthy();
+    const repaired = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
+    expect(repaired.sessions[0].notes).toBe("");
+    expect(stored.get(STUDY_STORAGE_KEY)).not.toBe(original);
+  });
+
   it("copies exact recovery data only on request and retains the local copy", async () => {
     const original = JSON.stringify({
       sessions: [{ ...validStoredSession, notes: 42 }],
@@ -621,7 +803,9 @@ describe("study timer controls and preferences", () => {
     })) as HTMLTextAreaElement;
     expect(recoveryJson.readOnly).toBe(true);
     expect(recoveryJson.value).toBe(original);
-    expect(screen.getByText("Click the box, then press Ctrl+A followed by Ctrl+C.")).toBeTruthy();
+    expect(
+      screen.getByText("Click the box, press Ctrl+A, then Ctrl+C to copy the original data."),
+    ).toBeTruthy();
     expect(writeText).toHaveBeenCalledWith(original);
     expect(findRecoveryCopy(original)?.[1]).toBe(original);
     expect(stored.get(STUDY_STORAGE_KEY)).not.toBe(original);

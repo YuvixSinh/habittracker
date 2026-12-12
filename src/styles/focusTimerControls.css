@@ -27,6 +27,19 @@
   gap: 10px;
   width: min(100%, 390px);
 }
+.focus-recovery-acknowledgement {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.focus-recovery-acknowledgement input {
+  flex: 0 0 auto;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
 .pomodoro-duration-control {
   display: flex;
   align-items: center;

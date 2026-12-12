@@ -504,10 +504,15 @@ export function FocusPage({
   const [recoveryClipboardStatus, setRecoveryClipboardStatus] = useState<
     "idle" | "copied" | "failed"
   >("idle");
+  const [manualRecoveryAcknowledged, setManualRecoveryAcknowledged] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
   const [now, setNow] = useState(Date.now());
   const pendingSession = saved.pendingSession;
   const sessionNotes = saved.sessionNotes;
+  const recoverySafeguardAvailable =
+    recoveryCopyStatus === "saved" ||
+    recoveryClipboardStatus === "copied" ||
+    manualRecoveryAcknowledged;
   const [subjectFormOpen, setSubjectFormOpen] = useState(false);
   const [subjectNameDraft, setSubjectNameDraft] = useState("");
   const [subjectColorDraft, setSubjectColorDraft] = useState("#a69b82");
@@ -792,27 +797,39 @@ export function FocusPage({
     }
   }
 
+  function repairStudyHistoryAfterExternalCopy() {
+    if (!studyLoad.canRestore || studyLoad.recoveryRaw === null || !recoverySafeguardAvailable)
+      return;
+    setRecoveredHistoryNotice(true);
+    setStorageRecovery(false);
+  }
+
   async function copyRecoveryData() {
-    if (studyLoad.recoveryRaw === null || recoveryCopyStatus !== "saved") return;
+    if (studyLoad.recoveryRaw === null) return;
     try {
       if (typeof navigator.clipboard?.writeText !== "function") {
         throw new Error("Clipboard access is unavailable.");
       }
       await navigator.clipboard.writeText(studyLoad.recoveryRaw);
       setRecoveryClipboardStatus("copied");
+      setManualRecoveryAcknowledged(false);
     } catch {
       setRecoveryClipboardStatus("failed");
     }
   }
 
   function continueWithNewStudyHistory() {
+    if (studyLoad.recoveryRaw === null || !recoverySafeguardAvailable) return;
     setSaved(DEFAULT_STATE);
     setStorageWarning(false);
     setStorageRecovery(false);
   }
 
   function recoveryDataControls(buttonLabel: string) {
-    if (recoveryCopyStatus !== "saved" || studyLoad.recoveryRaw === null) return null;
+    if (studyLoad.recoveryRaw === null) return null;
+    const showManualCopy =
+      (recoveryCopyStatus !== "saved" && recoveryClipboardStatus !== "copied") ||
+      recoveryClipboardStatus === "failed";
     return (
       <>
         <p className="focus-recovery-privacy">
@@ -824,16 +841,22 @@ export function FocusPage({
         </button>
         {recoveryClipboardStatus === "copied" && (
           <p className="focus-recovery-status" role="status">
-            Original study data copied to your clipboard. The local recovery copy is still saved.
+            {recoveryCopyStatus === "saved"
+              ? "Original study data copied to your clipboard. The local recovery copy is still saved."
+              : "Original study data copied to your clipboard. You can now repair or reset the saved study history."}
           </p>
         )}
-        {recoveryClipboardStatus === "failed" && (
+        {showManualCopy && (
           <div className="focus-recovery-manual-copy">
-            <p className="focus-recovery-status" role="status">
-              Couldn’t copy the original data. The local recovery copy is still saved.
+            <p className="focus-recovery-status">
+              {recoveryClipboardStatus === "failed"
+                ? recoveryCopyStatus === "saved"
+                  ? "Couldn’t copy the original data. The local recovery copy is still saved."
+                  : "Couldn’t copy the original data. The original is still on this device until you choose to replace it."
+                : "Copy the original study data below before replacing it."}
             </p>
             <label htmlFor="focus-recovery-json">Copy it manually</label>
-            <p>Click the box, then press Ctrl+A followed by Ctrl+C.</p>
+            <p>Click the box, press Ctrl+A, then Ctrl+C to copy the original data.</p>
             <textarea
               id="focus-recovery-json"
               aria-label="Recovery JSON"
@@ -841,6 +864,16 @@ export function FocusPage({
               readOnly
               value={studyLoad.recoveryRaw}
             />
+            {recoveryCopyStatus !== "saved" && (
+              <label className="focus-recovery-acknowledgement">
+                <input
+                  type="checkbox"
+                  checked={manualRecoveryAcknowledged}
+                  onChange={(event) => setManualRecoveryAcknowledged(event.target.checked)}
+                />
+                I saved a copy of the original study data somewhere safe.
+              </label>
+            )}
           </div>
         )}
       </>
@@ -863,8 +896,8 @@ export function FocusPage({
           <p className="eyebrow">STUDY HISTORY NEEDS ATTENTION</p>
           <h2 id="focus-recovery-title">Saved study history couldn’t be read</h2>
           <p role="alert" className="focus-recovery-alert">
-            {studyLoad.recoveryReason} Timer saving is paused until a recovery copy is saved. The
-            original record will be kept on this device before Daymark repairs the readable data.
+            {studyLoad.recoveryReason} Timer saving is paused until the original data is safely
+            copied. Daymark keeps the original until you repair or reset it.
           </p>
           <p className="focus-recovery-status" role="status">
             {recoveryMessage}
@@ -872,8 +905,18 @@ export function FocusPage({
           {recoveryDataControls("Copy recovery data")}
           <div className="focus-recovery-actions">
             {studyLoad.canRestore ? (
-              <button type="button" className="primary-button" onClick={retryRecoveryCopy}>
-                Retry and repair study history
+              <button
+                type="button"
+                className="primary-button"
+                onClick={
+                  recoverySafeguardAvailable && recoveryCopyStatus !== "saved"
+                    ? repairStudyHistoryAfterExternalCopy
+                    : retryRecoveryCopy
+                }
+              >
+                {recoverySafeguardAvailable && recoveryCopyStatus !== "saved"
+                  ? "Repair using exported copy"
+                  : "Retry and repair study history"}
               </button>
             ) : (
               <>
@@ -886,7 +929,7 @@ export function FocusPage({
                   type="button"
                   className="primary-button"
                   onClick={continueWithNewStudyHistory}
-                  disabled={studyLoad.recoveryRaw === null || recoveryCopyStatus !== "saved"}
+                  disabled={studyLoad.recoveryRaw === null || !recoverySafeguardAvailable}
                 >
                   Start new study history
                 </button>
