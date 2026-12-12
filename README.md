@@ -1,6 +1,6 @@
 # Daymark
 
-Daymark is a local-first Windows desktop workspace for habits, daily reflection, planning, and study sessions. It keeps personal records on the user's computer and supports optional Google Calendar event sync. Creating a Planner event while connected triggers an immediate sync that sends the event and may import Google-side changes; use the Sync action for later imports and refreshes.
+Daymark is a local-first Windows desktop workspace for habits, daily reflection, planning, and study sessions. It keeps personal records on the user's computer and supports optional Google Calendar event sync. Creating, editing, or deleting a Daymark Planner event while connected triggers an immediate sync; pending changes stay local when Google is unavailable and can be retried later. Use the Sync action to import later Google-side changes.
 
 > **Development status:** Daymark v2 is being rebuilt on `main`. The previous app is preserved on the `v1` branch. No signed installer or public release is currently available. Check the release checklist before sharing a build or presenting it as ready for sale.
 
@@ -54,7 +54,7 @@ Build files are written under `src-tauri/target` and are ignored by Git.
 
 ## Data and privacy
 
-Habit, mood, journal, capture, task, and calendar-event records are stored locally in SQLite. Study history and the optional weekly study target are kept in local webview storage; the target is not included in JSON backups. Mood/activity summaries are calculated from local records. OAuth credentials are stored in the current Windows user's Credential Manager. Google Calendar is optional and only transfers events to or from the dedicated Daymark calendar. Creating a Planner event while connected triggers an immediate sync that sends the event and may import Google-side changes; use the Sync action for later imports and refreshes. JSON backups are plaintext; store them securely. Backup format v6 includes Daymark-created calendar events and optional local study data (sessions and subjects), but excludes Google-imported events and Google account/sync state.
+Habit, mood, journal, capture, task, and calendar-event records are stored locally in SQLite. Study history and the optional weekly study target are kept in local webview storage; the target is not included in JSON backups. Mood/activity summaries are calculated from local records. OAuth credentials are stored in the current Windows user's Credential Manager. Google Calendar is optional and only transfers events to or from the dedicated Daymark calendar. Creating, editing, or deleting a Daymark Planner event while connected triggers an immediate sync; pending changes stay local if Google is unavailable. Use the Sync action for later imports and retries. JSON backups are plaintext; store them securely. Backup format v7 includes Daymark-created calendar events and optional local study data (sessions and subjects), and excludes Google-imported event data, raw account/calendar IDs, OAuth credentials, and sync tokens. It may include opaque Google event IDs and a one-way SHA-256 fingerprint of the dedicated calendar ID, allowing remote ID reuse only when restoring to the same connected calendar.
 
 Read the [privacy overview](docs/privacy.md) for the data inventory and sync details.
 

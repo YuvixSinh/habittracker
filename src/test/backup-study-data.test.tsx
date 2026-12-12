@@ -79,6 +79,7 @@ const summary = {
   todoItemsCount: 2,
   dailyCapturesCount: 3,
   calendarEventsCount: 1,
+  calendarBindingMatches: true,
 };
 
 function renderPanel() {
@@ -119,6 +120,29 @@ afterEach(() => {
 });
 
 describe("study data in backups", () => {
+  it("warns in plain language when calendar events are not linked to the connected calendar", async () => {
+    validateMock.mockResolvedValue({ ...summary, calendarBindingMatches: false });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
+
+    expect(
+      await screen.findByText(
+        /These calendar events aren’t linked to the Google Calendar connected to Daymark.*may create duplicates/i,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("does not warn when a v7 backup matches the connected Google Calendar", async () => {
+    validateMock.mockResolvedValue({ ...summary, calendarBindingMatches: true });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose backup to import" }));
+
+    await screen.findByText("Backup validated. Review its contents before replacing current data.");
+    expect(screen.queryByText(/aren’t linked to the Google Calendar connected/i)).toBeNull();
+  });
+
   it("exports normalized local study sessions and subjects", async () => {
     localStorage.setItem(
       STUDY_STORAGE_KEY,

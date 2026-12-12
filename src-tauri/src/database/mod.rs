@@ -1,5 +1,6 @@
 pub mod connection;
 pub mod migrations;
+pub mod startup;
 
 use std::sync::Mutex;
 

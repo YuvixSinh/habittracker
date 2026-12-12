@@ -7,7 +7,7 @@ use std::{
 };
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
@@ -17,7 +17,7 @@ use crate::{
     commands::google_auth::GOOGLE_CALENDAR_OPERATION_LOCK, database::Database, error::AppError,
 };
 
-const BACKUP_VERSION: u32 = 6;
+const BACKUP_VERSION: u32 = 7;
 const MAX_JOURNAL_CHARS: usize = 100_000;
 const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_STUDY_DATA_BYTES: usize = 16 * 1024 * 1024;
@@ -54,6 +54,8 @@ struct BackupData {
     daily_captures: Vec<BackupDailyCapture>,
     #[serde(default)]
     calendar_events: Vec<BackupCalendarEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    google_calendar_fingerprint: Option<String>,
     #[serde(default)]
     study_data: Option<serde_json::Value>,
 }
@@ -141,13 +143,15 @@ struct BackupDailyCapture {
     updated_at: String,
 }
 
-/// Daymark-created events only. Google account identifiers and sync state are
-/// deliberately omitted so backups never carry credentials or bind to an
-/// account that may not exist on the device restoring the file.
+/// Daymark-created events only. The optional opaque event ID is retained only
+/// when it differs from the stable local ID, so a restore can reconcile the
+/// same event without storing a calendar ID, account identifier, or sync token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BackupCalendarEvent {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    google_event_id: Option<String>,
     title: String,
     #[serde(default)]
     details: Option<String>,
@@ -181,6 +185,8 @@ pub struct BackupSummary {
     pub todo_items_count: usize,
     pub daily_captures_count: usize,
     pub calendar_events_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar_binding_matches: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,6 +232,52 @@ fn valid_timestamp(value: &str) -> bool {
     DateTime::parse_from_rfc3339(value).is_ok()
 }
 
+fn is_google_event_id(value: &str) -> bool {
+    (5..=1024).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'v').contains(&byte))
+}
+
+fn is_sha256_fingerprint(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn calendar_id_fingerprint(calendar_id: &str) -> String {
+    Sha256::digest(calendar_id.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn connected_calendar_fingerprint(connection: &Connection) -> Result<Option<String>, AppError> {
+    let calendar_id: Option<String> = connection
+        .query_row(
+            "SELECT calendar_id FROM google_calendar_sync_state WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(calendar_id.map(|calendar_id| calendar_id_fingerprint(&calendar_id)))
+}
+
+fn calendar_binding_matches(
+    backup: &BackupEnvelope,
+    connection: &Connection,
+) -> Result<bool, AppError> {
+    let Some(backup_fingerprint) = backup.data.google_calendar_fingerprint.as_deref() else {
+        return Ok(false);
+    };
+    let connected_fingerprint = connected_calendar_fingerprint(connection)?;
+    Ok(connected_fingerprint.as_deref() == Some(backup_fingerprint))
+}
+
+fn backup_google_event_id(row: &BackupCalendarEvent) -> Option<&str> {
+    row.google_event_id
+        .as_deref()
+        .or_else(|| is_google_event_id(&row.id).then_some(row.id.as_str()))
+}
+
 fn check_ids<'a>(ids: impl Iterator<Item = &'a str>, kind: &str) -> Result<(), AppError> {
     let mut seen = HashSet::new();
     for id in ids {
@@ -239,6 +291,15 @@ fn check_ids<'a>(ids: impl Iterator<Item = &'a str>, kind: &str) -> Result<(), A
 }
 
 fn validate_rows(data: &BackupData) -> Result<(), AppError> {
+    if data
+        .google_calendar_fingerprint
+        .as_deref()
+        .is_some_and(|fingerprint| !is_sha256_fingerprint(fingerprint))
+    {
+        return Err(validation_error(
+            "Backup contains an invalid Google Calendar fingerprint.",
+        ));
+    }
     let study_records = validate_study_data(data.study_data.as_ref())?;
     validate_record_counts(
         &[
@@ -396,7 +457,24 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
             ));
         }
     }
+    let mut calendar_event_ids = HashSet::new();
     for row in &data.calendar_events {
+        if row
+            .google_event_id
+            .as_deref()
+            .is_some_and(|id| !is_google_event_id(id))
+        {
+            return Err(validation_error(
+                "Backup contains an invalid Daymark Google event ID.",
+            ));
+        }
+        if data.google_calendar_fingerprint.is_some()
+            && backup_google_event_id(row).is_some_and(|id| !calendar_event_ids.insert(id))
+        {
+            return Err(validation_error(
+                "Backup contains duplicate Daymark Google event IDs.",
+            ));
+        }
         let valid_content = !row.title.trim().is_empty()
             && row.title.chars().count() <= 160
             && row
@@ -861,6 +939,7 @@ fn summary(backup: &BackupEnvelope) -> BackupSummary {
         todo_items_count: backup.data.todo_items.len(),
         daily_captures_count: backup.data.daily_captures.len(),
         calendar_events_count: backup.data.calendar_events.len(),
+        calendar_binding_matches: None,
         source_sha256: None,
         study_data: backup.data.study_data.clone(),
     }
@@ -1096,13 +1175,21 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let google_calendar_fingerprint = connected_calendar_fingerprint(connection)?;
     let mut calendar_statement = connection.prepare(
-        "SELECT id,title,details,location,start_at,end_at,all_day,start_date,end_date,created_at,updated_at FROM calendar_events WHERE source='daymark' AND is_deleted=0 ORDER BY start_ms,id",
+        "SELECT id,title,details,location,start_at,end_at,all_day,start_date,end_date,created_at,updated_at,google_event_id FROM calendar_events WHERE source='daymark' AND is_deleted=0 ORDER BY start_ms,id",
     )?;
     let calendar_events = calendar_statement
         .query_map([], |row| {
+            let id: String = row.get(0)?;
+            let google_event_id: Option<String> = row.get(11)?;
             Ok(BackupCalendarEvent {
-                id: row.get(0)?,
+                google_event_id: google_event_id.filter(|google_id| {
+                    google_calendar_fingerprint.is_some()
+                        && google_id != &id
+                        && is_google_event_id(google_id)
+                }),
+                id,
                 title: row.get(1)?,
                 details: row.get(2)?,
                 location: row.get(3)?,
@@ -1116,7 +1203,6 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
-
     Ok(BackupData {
         habits,
         habit_entries,
@@ -1125,14 +1211,30 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
         todo_items,
         daily_captures,
         calendar_events,
+        google_calendar_fingerprint,
         study_data: None,
     })
+}
+
+fn ensure_no_pending_calendar_deletions(connection: &Connection) -> Result<(), AppError> {
+    let pending_deletions: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM calendar_events WHERE source='daymark' AND is_deleted=1 AND (last_synced_at IS NULL OR julianday(last_synced_at) IS NULL OR julianday(updated_at) IS NULL OR julianday(updated_at)>julianday(last_synced_at))",
+        [],
+        |row| row.get(0),
+    )?;
+    if pending_deletions > 0 {
+        return Err(validation_error(
+            "A Daymark calendar event deletion is still waiting to sync. Sync Google Calendar before exporting or restoring a backup so the pending deletion is not lost.",
+        ));
+    }
+    Ok(())
 }
 
 fn create_backup(
     connection: &Connection,
     study_data: Option<serde_json::Value>,
 ) -> Result<BackupEnvelope, AppError> {
+    ensure_no_pending_calendar_deletions(connection)?;
     validate_study_data(study_data.as_ref())?;
     let mut data = read_backup_data(connection)?;
     data.study_data = study_data;
@@ -1144,7 +1246,11 @@ fn create_backup(
     })
 }
 
-fn insert_backup(transaction: &Transaction<'_>, data: &BackupData) -> Result<(), AppError> {
+fn insert_backup(
+    transaction: &Transaction<'_>,
+    data: &BackupData,
+    reuse_google_event_ids: bool,
+) -> Result<(), AppError> {
     for row in &data.habits {
         transaction.execute(
             "INSERT INTO habits (id,name,target,unit,color,created_at,updated_at,starts_on,ends_on,archived_at) VALUES (?1,?2,?3,?4,?5,?6,?7,COALESCE(?8,substr(?6,1,10)),?9,?10)",
@@ -1179,10 +1285,21 @@ fn insert_backup(transaction: &Transaction<'_>, data: &BackupData) -> Result<(),
         transaction.execute("INSERT INTO daily_captures (id,date,kind,content,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![row.id,row.date,row.kind,row.content,row.completed,row.created_at,row.updated_at])?;
     }
     for row in &data.calendar_events {
-        // Calendar event IDs can double as Google event IDs during sync. Never
-        // carry them across a backup restore: another Google account may own
-        // the same ID. Restored events are fresh, local, and unsynced.
         let id = Uuid::new_v4().simple().to_string();
+        let google_event_id = if reuse_google_event_ids {
+            backup_google_event_id(row)
+        } else {
+            None
+        };
+        if let Some(google_event_id) = google_event_id {
+            // A stale imported copy can share the remote ID with this
+            // Daymark-created event. Remove that copy inside the replacement
+            // transaction before reserving the ID on the Daymark row.
+            transaction.execute(
+                "DELETE FROM calendar_events WHERE source='google' AND google_event_id=?1",
+                [google_event_id],
+            )?;
+        }
         let (start_ms, end_ms) = if row.all_day {
             (
                 backup_date_ms(&row.start_date)?,
@@ -1198,8 +1315,8 @@ fn insert_backup(transaction: &Transaction<'_>, data: &BackupData) -> Result<(),
             (start.timestamp_millis(), end.timestamp_millis())
         };
         transaction.execute(
-            "INSERT INTO calendar_events (id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL,'daymark',0,?12,?13,NULL)",
-            params![id, row.title, row.details, row.location, row.start_at, row.end_at, row.all_day, start_ms, end_ms, row.start_date, row.end_date, row.created_at, row.updated_at],
+            "INSERT INTO calendar_events (id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'daymark',0,?13,?14,NULL)",
+            params![id, row.title, row.details, row.location, row.start_at, row.end_at, row.all_day, start_ms, end_ms, row.start_date, row.end_date, google_event_id, row.created_at, row.updated_at],
         )?;
     }
     Ok(())
@@ -1221,6 +1338,13 @@ fn backup_date_ms(value: &str) -> Result<i64, AppError> {
 
 fn replace_data(connection: &mut Connection, data: &BackupData) -> Result<(), AppError> {
     validate_rows(data)?;
+    ensure_no_pending_calendar_deletions(connection)?;
+    let destination_fingerprint = connected_calendar_fingerprint(connection)?;
+    let reuse_google_event_ids = data
+        .google_calendar_fingerprint
+        .as_deref()
+        .zip(destination_fingerprint.as_deref())
+        .is_some_and(|(backup, destination)| backup == destination);
     let transaction = connection.transaction()?;
     transaction.execute("DELETE FROM habit_entries", [])?;
     transaction.execute("DELETE FROM mood_entries", [])?;
@@ -1229,30 +1353,44 @@ fn replace_data(connection: &mut Connection, data: &BackupData) -> Result<(), Ap
     transaction.execute("DELETE FROM daily_captures", [])?;
     transaction.execute("DELETE FROM calendar_events WHERE source='daymark'", [])?;
     transaction.execute("DELETE FROM habits", [])?;
-    insert_backup(&transaction, data)?;
+    insert_backup(&transaction, data, reuse_google_event_ids)?;
     transaction.commit()?;
     Ok(())
 }
 
-async fn replace_backup_data(database: &Database, data: &BackupData) -> Result<(), AppError> {
+async fn replace_backup_data(
+    database: &Database,
+    backup: &BackupEnvelope,
+) -> Result<bool, AppError> {
     let _calendar_operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
     let mut connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
-    replace_data(&mut connection, data)
+    let binding_matches = calendar_binding_matches(backup, &connection)?;
+    replace_data(&mut connection, &backup.data)?;
+    Ok(binding_matches)
+}
+
+async fn create_backup_snapshot(
+    database: &Database,
+    study_data: Option<serde_json::Value>,
+) -> Result<BackupEnvelope, AppError> {
+    let _calendar_operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
+    let mut connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
+    let transaction = connection.transaction()?;
+    let backup = create_backup(&transaction, study_data)?;
+    validate_rows(&backup.data)?;
+    transaction.commit()?;
+    Ok(backup)
 }
 
 #[tauri::command]
-pub fn export_backup(
+pub async fn export_backup(
     destination_path: String,
     study_data: Option<serde_json::Value>,
     database: State<'_, Database>,
 ) -> Result<BackupSummary, AppError> {
     validate_json_path(&destination_path)?;
     validate_study_data(study_data.as_ref())?;
-    let mut connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
-    let transaction = connection.transaction()?;
-    let backup = create_backup(&transaction, study_data)?;
-    validate_rows(&backup.data)?;
-    transaction.commit()?;
+    let backup = create_backup_snapshot(&database, study_data).await?;
     let backup_summary = summary(&backup);
     let bytes = encode_backup(&backup, MAX_BACKUP_BYTES)?;
     write_backup_file_atomically(Path::new(&destination_path), |file| file.write_all(&bytes))?;
@@ -1260,10 +1398,17 @@ pub fn export_backup(
 }
 
 #[tauri::command]
-pub fn validate_backup(path: String) -> Result<BackupSummary, AppError> {
+pub async fn validate_backup(
+    path: String,
+    database: State<'_, Database>,
+) -> Result<BackupSummary, AppError> {
     let loaded = load_backup(&path)?;
+    let _calendar_operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
+    let connection = database.0.lock().map_err(|_| AppError::StateUnavailable)?;
     let mut backup_summary = summary(&loaded.backup);
     backup_summary.source_sha256 = Some(loaded.source_sha256);
+    backup_summary.calendar_binding_matches =
+        Some(calendar_binding_matches(&loaded.backup, &connection)?);
     Ok(backup_summary)
 }
 
@@ -1277,7 +1422,8 @@ pub async fn import_backup_replace(
     verify_source_sha256(&loaded.source_sha256, &expected_sha256)?;
     let mut backup_summary = summary(&loaded.backup);
     backup_summary.source_sha256 = Some(loaded.source_sha256);
-    replace_backup_data(&database, &loaded.backup.data).await?;
+    backup_summary.calendar_binding_matches =
+        Some(replace_backup_data(&database, &loaded.backup).await?);
     Ok(backup_summary)
 }
 
@@ -1310,8 +1456,8 @@ mod tests {
     };
 
     use super::{
-        BackupData, BackupEnvelope, create_backup, load_backup, parse_backup,
-        parse_study_timestamp, read_backup_data, replace_backup_data, replace_data,
+        BackupData, BackupEnvelope, create_backup, create_backup_snapshot, load_backup,
+        parse_backup, parse_study_timestamp, read_backup_data, replace_backup_data, replace_data,
         shift_wall_time_by_dst_gap, summary, verify_source_sha256, write_backup_file_atomically,
     };
 
@@ -1383,6 +1529,7 @@ mod tests {
                 daily_captures: vec![],
                 calendar_events: vec![super::BackupCalendarEvent {
                     id: "event-source-id".into(),
+                    google_event_id: None,
                     title: "Planning".into(),
                     details: Some("Review the week".into()),
                     location: Some("Home".into()),
@@ -1394,6 +1541,7 @@ mod tests {
                     created_at: STAMP.into(),
                     updated_at: STAMP.into(),
                 }],
+                google_calendar_fingerprint: None,
                 study_data: None,
             },
         }
@@ -1472,7 +1620,7 @@ mod tests {
         let json = serde_json::to_string(&backup).unwrap();
         let parsed: BackupEnvelope = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.app, "Daymark");
-        assert_eq!(parsed.version, 6);
+        assert_eq!(parsed.version, 7);
         assert!(super::valid_timestamp(&parsed.exported_at));
         assert_eq!(parsed.data.habits.len(), 1);
         assert_eq!(parsed.data.habit_entries.len(), 1);
@@ -1499,10 +1647,38 @@ mod tests {
                 todo_items_count: 0,
                 daily_captures_count: 0,
                 calendar_events_count: 1,
+                calendar_binding_matches: None,
                 source_sha256: None,
                 study_data: None,
             }
         );
+    }
+
+    #[test]
+    fn calendar_binding_match_requires_the_same_connected_calendar_fingerprint() {
+        let mut backup = sample_backup();
+        backup.data.google_calendar_fingerprint =
+            Some(super::calendar_id_fingerprint("account-calendar"));
+        let connection = database();
+        connection
+            .execute(
+                "INSERT INTO google_calendar_sync_state (id,calendar_id,sync_token,updated_at) VALUES (1,'account-calendar','opaque-sync-token',?1)",
+                [STAMP],
+            )
+            .unwrap();
+
+        assert!(super::calendar_binding_matches(&backup, &connection).unwrap());
+
+        connection
+            .execute(
+                "UPDATE google_calendar_sync_state SET calendar_id='different-calendar' WHERE id=1",
+                [],
+            )
+            .unwrap();
+        assert!(!super::calendar_binding_matches(&backup, &connection).unwrap());
+
+        backup.data.google_calendar_fingerprint = None;
+        assert!(!super::calendar_binding_matches(&backup, &connection).unwrap());
     }
 
     #[test]
@@ -1814,6 +1990,25 @@ mod tests {
     }
 
     #[test]
+    fn versions_one_through_six_import_without_the_optional_google_event_id() {
+        let mut value: serde_json::Value = serde_json::from_str(&sample_json()).unwrap();
+        let event = value["data"]["calendarEvents"][0].as_object_mut().unwrap();
+        event.insert(
+            "id".into(),
+            serde_json::json!("0123456789abcdef0123456789abcdef"),
+        );
+        event.remove("googleEventId");
+
+        for version in 1..=6 {
+            value["version"] = serde_json::json!(version);
+            let parsed = parse_backup(&value.to_string()).unwrap();
+            let event = &parsed.data.calendar_events[0];
+            assert_eq!(event.google_event_id, None);
+            assert_eq!(parsed.data.google_calendar_fingerprint, None);
+        }
+    }
+
+    #[test]
     fn backup_reader_rejects_oversized_input_without_reading_it_all() {
         let error = super::read_backup_text(std::io::Cursor::new(vec![b'x'; 8]), 4)
             .unwrap_err()
@@ -1931,7 +2126,7 @@ mod tests {
 
         tauri::async_runtime::block_on(async {
             let sync_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
-            let mut replacement = Box::pin(replace_backup_data(&database, &backup.data));
+            let mut replacement = Box::pin(replace_backup_data(&database, &backup));
             let mut context = Context::from_waker(Waker::noop());
             assert!(matches!(
                 replacement.as_mut().poll(&mut context),
@@ -1956,6 +2151,33 @@ mod tests {
                 .query_row("SELECT COUNT(*) FROM habits", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(after_import, 1);
+        });
+    }
+
+    #[test]
+    fn backup_export_waits_for_active_calendar_sync() {
+        let database = Database(Mutex::new(database()));
+
+        tauri::async_runtime::block_on(async {
+            let sync_guard = GOOGLE_CALENDAR_OPERATION_LOCK.lock().await;
+            let mut snapshot = Box::pin(create_backup_snapshot(&database, None));
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(matches!(
+                snapshot.as_mut().poll(&mut context),
+                Poll::Pending
+            ));
+
+            let before_export: i64 = database
+                .0
+                .lock()
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM habits", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(before_export, 0);
+
+            drop(sync_guard);
+            let exported = snapshot.await.unwrap();
+            assert_eq!(exported.data.habits.len(), 0);
         });
     }
 
@@ -2010,6 +2232,190 @@ mod tests {
     }
 
     #[test]
+    fn restore_reuses_opaque_remote_event_id_and_removes_conflicting_imported_copy() {
+        let mut connection = database();
+        let local_id = "0123456789abcdef0123456789abcdef";
+        let remote_id = "fedcba9876543210fedcba9876543210";
+        let calendar_id = "daymark-calendar";
+        connection.execute(
+            "INSERT INTO google_calendar_sync_state (id,calendar_id,sync_token,updated_at) VALUES (1,?1,NULL,?2)",
+            params![calendar_id, STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('stale-import','Planning','2026-11-18T10:00:00Z','2026-11-18T11:00:00Z',0,1794996000000,1794999600000,'2026-11-18','2026-11-18',?1,'google',0,?2,?2,?2)",
+            params![remote_id, STAMP],
+        ).unwrap();
+        let mut backup = sample_backup();
+        backup.data.google_calendar_fingerprint = Some(super::calendar_id_fingerprint(calendar_id));
+        backup.data.calendar_events[0].id = local_id.into();
+        backup.data.calendar_events[0].google_event_id = Some(remote_id.into());
+
+        replace_data(&mut connection, &backup.data).unwrap();
+
+        let restored: (String, Option<String>, String, Option<String>, i64) = connection
+            .query_row(
+                "SELECT id,google_event_id,source,last_synced_at,is_deleted FROM calendar_events WHERE title='Planning'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_ne!(restored.0, local_id);
+        assert_eq!(restored.1.as_deref(), Some(remote_id));
+        assert_eq!(restored.2, "daymark");
+        assert_eq!(restored.3, None);
+        assert_eq!(restored.4, 0);
+
+        let duplicate_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE google_event_id=?1",
+                [remote_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(duplicate_count, 1);
+        let imported_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE source='google' AND google_event_id=?1",
+                [remote_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(imported_count, 0);
+    }
+
+    #[test]
+    fn restore_with_matching_fingerprint_uses_local_id_when_remote_id_is_implicit() {
+        let mut connection = database();
+        let stable_id = "0123456789abcdef0123456789abcdef";
+        let calendar_id = "daymark-calendar";
+        connection.execute(
+            "INSERT INTO google_calendar_sync_state (id,calendar_id,sync_token,updated_at) VALUES (1,?1,NULL,?2)",
+            params![calendar_id, STAMP],
+        ).unwrap();
+        let mut backup = sample_backup();
+        backup.data.google_calendar_fingerprint = Some(super::calendar_id_fingerprint(calendar_id));
+        backup.data.calendar_events[0].id = stable_id.into();
+
+        replace_data(&mut connection, &backup.data).unwrap();
+
+        let restored_remote_id: Option<String> = connection
+            .query_row(
+                "SELECT google_event_id FROM calendar_events WHERE title='Planning'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(restored_remote_id.as_deref(), Some(stable_id));
+    }
+
+    #[test]
+    fn restore_without_fingerprint_does_not_rebind_or_remove_imported_events() {
+        let mut connection = database();
+        let stable_id = "0123456789abcdef0123456789abcdef";
+        connection.execute(
+            "INSERT INTO google_calendar_sync_state (id,calendar_id,sync_token,updated_at) VALUES (1,'same-calendar',NULL,?1)",
+            [STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('stale-import','Imported','2026-11-18T10:00:00Z','2026-11-18T11:00:00Z',0,1794996000000,1794999600000,'2026-11-18','2026-11-18',?1,'google',0,?2,?2,?2)",
+            params![stable_id, STAMP],
+        ).unwrap();
+        let mut backup = sample_backup();
+        backup.data.calendar_events[0].id = stable_id.into();
+
+        replace_data(&mut connection, &backup.data).unwrap();
+
+        let restored: (String, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT id,google_event_id,last_synced_at FROM calendar_events WHERE title='Planning'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_ne!(restored.0, stable_id);
+        assert_eq!(restored.1, None);
+        assert_eq!(restored.2, None);
+        let imported_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE source='google' AND google_event_id=?1",
+                [stable_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(imported_count, 1);
+    }
+
+    #[test]
+    fn restore_with_mismatched_fingerprint_preserves_imported_id_collision() {
+        let mut connection = database();
+        let remote_id = "fedcba9876543210fedcba9876543210";
+        connection.execute(
+            "INSERT INTO google_calendar_sync_state (id,calendar_id,sync_token,updated_at) VALUES (1,'destination-calendar',NULL,?1)",
+            [STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('stale-import','Imported','2026-11-18T10:00:00Z','2026-11-18T11:00:00Z',0,1794996000000,1794999600000,'2026-11-18','2026-11-18',?1,'google',0,?2,?2,?2)",
+            params![remote_id, STAMP],
+        ).unwrap();
+        let mut backup = sample_backup();
+        backup.data.google_calendar_fingerprint =
+            Some(super::calendar_id_fingerprint("source-calendar"));
+        backup.data.calendar_events[0].google_event_id = Some(remote_id.into());
+
+        replace_data(&mut connection, &backup.data).unwrap();
+
+        let restored_remote_id: Option<String> = connection
+            .query_row(
+                "SELECT google_event_id FROM calendar_events WHERE title='Planning'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(restored_remote_id, None);
+        let imported_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE source='google' AND google_event_id=?1",
+                [remote_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(imported_count, 1);
+    }
+
+    #[test]
+    fn restore_while_disconnected_does_not_reuse_or_remove_remote_event_ids() {
+        let mut connection = database();
+        let remote_id = "fedcba9876543210fedcba9876543210";
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('stale-import','Imported','2026-11-18T10:00:00Z','2026-11-18T11:00:00Z',0,1794996000000,1794999600000,'2026-11-18','2026-11-18',?1,'google',0,?2,?2,?2)",
+            params![remote_id, STAMP],
+        ).unwrap();
+        let mut backup = sample_backup();
+        backup.data.google_calendar_fingerprint =
+            Some(super::calendar_id_fingerprint("source-calendar"));
+        backup.data.calendar_events[0].google_event_id = Some(remote_id.into());
+
+        replace_data(&mut connection, &backup.data).unwrap();
+
+        let restored_remote_id: Option<String> = connection
+            .query_row(
+                "SELECT google_event_id FROM calendar_events WHERE title='Planning'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(restored_remote_id, None);
+        let imported_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_events WHERE source='google' AND google_event_id=?1",
+                [remote_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(imported_count, 1);
+    }
+
+    #[test]
     fn export_includes_only_active_daymark_events() {
         let connection = database();
         connection.execute(
@@ -2028,6 +2434,134 @@ mod tests {
         let exported = read_backup_data(&connection).unwrap();
         assert_eq!(exported.calendar_events.len(), 1);
         assert_eq!(exported.calendar_events[0].id, "local");
+    }
+
+    #[test]
+    fn export_keeps_an_opaque_remote_event_id_only_when_it_differs_from_local_id() {
+        let connection = database();
+        let stable_id = "0123456789abcdef0123456789abcdef";
+        let different_remote_id = "fedcba9876543210fedcba9876543210";
+        let calendar_id = "backup-test-calendar";
+        connection.execute(
+            "INSERT INTO google_calendar_sync_state (id,calendar_id,sync_token,updated_at) VALUES (1,?1,NULL,?2)",
+            params![calendar_id, STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES (?1,'Stable','2026-11-19T10:00:00Z','2026-11-19T11:00:00Z',0,1795082400000,1795086000000,'2026-11-19','2026-11-19',?1,'daymark',0,?2,?2,?2)",
+            params![stable_id, STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('abcdef0123456789abcdef0123456789','Recreated','2026-11-20T10:00:00Z','2026-11-20T11:00:00Z',0,1795168800000,1795172400000,'2026-11-20','2026-11-20',?1,'daymark',0,?2,?2,?2)",
+            params![different_remote_id, STAMP],
+        ).unwrap();
+
+        let backup = create_backup(&connection, None).unwrap();
+        let stable = backup
+            .data
+            .calendar_events
+            .iter()
+            .find(|event| event.title == "Stable")
+            .unwrap();
+        let recreated = backup
+            .data
+            .calendar_events
+            .iter()
+            .find(|event| event.title == "Recreated")
+            .unwrap();
+        assert_eq!(stable.google_event_id, None);
+        assert_eq!(
+            recreated.google_event_id.as_deref(),
+            Some(different_remote_id)
+        );
+        let expected_fingerprint = super::calendar_id_fingerprint(calendar_id);
+        assert_eq!(
+            backup.data.google_calendar_fingerprint.as_deref(),
+            Some(expected_fingerprint.as_str())
+        );
+
+        let json = serde_json::to_string(&backup).unwrap();
+        assert!(json.contains(&format!("\"googleEventId\":\"{different_remote_id}\"")));
+        assert!(json.contains("googleCalendarFingerprint"));
+        assert!(!json.contains(calendar_id));
+        assert!(!json.contains("calendarId"));
+        assert!(!json.contains("syncToken"));
+        assert!(!json.contains("accessToken"));
+        assert!(!json.contains("refreshToken"));
+    }
+
+    #[test]
+    fn backup_export_blocks_only_unresolved_daymark_deletion_tombstones() {
+        let connection = database();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,is_deleted,created_at,updated_at) VALUES ('pending-delete','Pending delete','2026-11-19T10:00:00Z','2026-11-19T11:00:00Z',0,1795082400000,1795086000000,'2026-11-19','2026-11-19','daymark',1,?1,?1)",
+            [STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('synced-delete','Synced delete','2026-11-19T10:00:00Z','2026-11-19T11:00:00Z',0,1795082400000,1795086000000,'2026-11-19','2026-11-19','daymark',1,?1,?1,?1)",
+            [STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at) VALUES ('imported-delete','Imported delete','2026-11-19T10:00:00Z','2026-11-19T11:00:00Z',0,1795082400000,1795086000000,'2026-11-19','2026-11-19','remote-delete','google',1,?1,?1)",
+            [STAMP],
+        ).unwrap();
+
+        let error = create_backup(&connection, None).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("deletion is still waiting to sync")
+        );
+
+        connection
+            .execute(
+                "UPDATE calendar_events SET last_synced_at=updated_at WHERE id='pending-delete'",
+                [],
+            )
+            .unwrap();
+        let backup = create_backup(&connection, None).unwrap();
+        assert!(backup.data.calendar_events.is_empty());
+    }
+
+    #[test]
+    fn replace_restore_preserves_current_data_when_pending_daymark_delete_exists() {
+        let mut connection = database();
+        insert_current_records(&connection);
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,is_deleted,created_at,updated_at) VALUES ('pending-delete','Pending delete','2026-11-19T10:00:00Z','2026-11-19T11:00:00Z',0,1795082400000,1795086000000,'2026-11-19','2026-11-19','daymark',1,?1,?1)",
+            [STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,is_deleted,created_at,updated_at,last_synced_at) VALUES ('synced-delete','Synced delete','2026-11-19T10:00:00Z','2026-11-19T11:00:00Z',0,1795082400000,1795086000000,'2026-11-19','2026-11-19','daymark',1,?1,?1,?1)",
+            [STAMP],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at) VALUES ('imported-delete','Imported delete','2026-11-19T10:00:00Z','2026-11-19T11:00:00Z',0,1795082400000,1795086000000,'2026-11-19','2026-11-19','remote-delete','google',1,?1,?1)",
+            [STAMP],
+        ).unwrap();
+
+        let backup = parse_backup(&sample_json()).unwrap();
+        let error = replace_data(&mut connection, &backup.data).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("deletion is still waiting to sync")
+        );
+        assert_eq!(count(&connection, "habits"), 1);
+        assert_eq!(count(&connection, "calendar_events"), 3);
+
+        connection
+            .execute(
+                "UPDATE calendar_events SET last_synced_at=updated_at WHERE id='pending-delete'",
+                [],
+            )
+            .unwrap();
+        replace_data(&mut connection, &backup.data).unwrap();
+        assert_eq!(count(&connection, "habits"), 1);
+        assert_eq!(count(&connection, "calendar_events"), 2);
+        assert_eq!(
+            count(&connection, "calendar_events WHERE source='google'"),
+            1
+        );
     }
 
     #[test]

@@ -741,7 +741,7 @@ button:disabled {
   margin-top: 18px;
   padding: 28px;
 }
-.backup-panel > p:not(.eyebrow, .backup-message, .error-message) {
+.backup-panel > p:not(.eyebrow, .backup-message, .error-message, .backup-calendar-warning) {
   margin: 10px 0 0;
   color: var(--ink-muted);
   line-height: 1.55;
@@ -763,6 +763,16 @@ button:disabled {
 }
 .backup-error {
   margin-top: 14px;
+}
+.backup-calendar-warning {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.5;
 }
 .backup-summary {
   display: grid;

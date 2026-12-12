@@ -29,7 +29,11 @@
     "longDescription": "A local-first personal reflection workspace.",
     "windows": {
       "allowDowngrades": false,
-      "nsis": { "displayLanguageSelector": false, "installMode": "currentUser" },
+      "nsis": {
+        "displayLanguageSelector": false,
+        "installMode": "currentUser",
+        "installerHooks": "windows/installer-hooks.nsh"
+      },
       "webviewInstallMode": { "type": "embedBootstrapper" }
     }
   }

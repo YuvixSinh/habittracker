@@ -13,6 +13,14 @@
 .planner-event-load-error {
   margin: -4px 0 12px;
 }
+.planner-event-action-error {
+  margin: 0 0 12px;
+}
+.planner-event-sync-hint {
+  margin: -6px 0 10px;
+  color: var(--ink-subtle);
+  font-size: 11px;
+}
 .planner-google-auth-action {
   display: flex;
   align-items: center;
@@ -90,11 +98,11 @@
   font-size: 11px;
   line-height: 1.45;
 }
-.planner-event-form > button {
+.planner-event-form-actions {
   justify-self: end;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 .planner-event-times {
   display: grid;
@@ -119,7 +127,7 @@
 }
 .planner-event-row {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr) auto;
+  grid-template-columns: 88px minmax(0, 1fr) auto auto;
   align-items: start;
   gap: 10px;
   padding: 11px 12px;
@@ -136,7 +144,7 @@
   font-weight: 560;
   font-variant-numeric: tabular-nums;
 }
-.planner-event-row > div {
+.planner-event-content {
   display: grid;
   gap: 3px;
   min-width: 0;
@@ -163,6 +171,38 @@
 }
 .planner-event-source.is-synced {
   color: var(--accent);
+}
+.planner-event-row-actions {
+  display: flex;
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 4px;
+}
+.planner-event-row-actions .icon-button {
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+}
+.planner-event-delete-confirm {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.planner-event-row .planner-event-delete-confirm span {
+  margin-right: auto;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+.planner-event-delete-confirm button {
+  padding: 6px 10px;
+  font-size: 11px;
 }
 .planner-event-message {
   margin: 12px 0;
@@ -213,7 +253,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .planner-event-row {
-    grid-template-columns: 65px minmax(0, 1fr) auto;
+    grid-template-columns: 65px minmax(0, 1fr) auto auto;
     gap: 7px;
     padding-inline: 9px;
   }

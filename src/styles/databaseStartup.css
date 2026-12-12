@@ -1,0 +1,69 @@
+.database-recovery-shell {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: clamp(24px, 6vw, 72px);
+  background: var(--page-bg, #080909);
+  color: var(--text-primary, #f3f3f0);
+}
+
+.database-recovery-card {
+  width: min(100%, 680px);
+  padding: clamp(24px, 5vw, 42px);
+  border: 1px solid var(--border-subtle, #333);
+  border-radius: 24px;
+  background: var(--surface, #111212);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 28%);
+}
+
+.database-recovery-card h1 {
+  margin: 0 0 16px;
+  font-size: clamp(1.65rem, 4vw, 2.25rem);
+  line-height: 1.15;
+}
+
+.database-recovery-card p {
+  color: var(--text-secondary, #b7b8b5);
+  line-height: 1.65;
+}
+
+.database-recovery-card .database-recovery-problem {
+  color: var(--text-primary, #f3f3f0);
+  font-size: 1.06rem;
+}
+
+.database-recovery-details {
+  margin-top: 22px;
+  padding: 16px;
+  border: 1px solid var(--border-subtle, #333);
+  border-radius: 14px;
+  background: var(--surface-raised, #171818);
+}
+
+.database-recovery-details summary {
+  cursor: pointer;
+  color: var(--text-primary, #f3f3f0);
+  font-weight: 600;
+}
+
+.database-recovery-details pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--text-secondary, #b7b8b5);
+  font:
+    0.86rem / 1.55 ui-monospace,
+    Consolas,
+    monospace;
+}
+
+.database-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.database-recovery-copy-status,
+.database-recovery-checking {
+  color: var(--text-secondary, #b7b8b5);
+}

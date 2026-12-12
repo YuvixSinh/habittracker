@@ -24,6 +24,7 @@ import { type MoodInput, moodApi } from "./api/mood";
 import { TODO_ITEMS_CHANGED_EVENT, todosApi } from "./api/todos";
 import { BackupRestorePanel } from "./components/BackupRestorePanel";
 import { DailyStudySummary } from "./components/DailyStudySummary";
+import { DatabaseStartupGate } from "./components/DatabaseStartupGate";
 import { FocusTimerSettings } from "./components/FocusTimerSettings";
 import { GoogleCalendarSettings } from "./components/GoogleCalendarSettings";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
@@ -197,7 +198,7 @@ function handleRadioGroupArrowKey<T extends string | number>(
     ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex];
   radio?.focus();
 }
-export default function App() {
+function DaymarkApp() {
   const [welcome, setWelcome] = useState(loadWelcomeState);
   const [nameDraft, setNameDraft] = useState("");
   const [page, setPage] = useState<Page>("dashboard");
@@ -1188,7 +1189,7 @@ export default function App() {
           <span className="nav-label">Quick actions</span>
           <kbd className="command-palette-shortcut">Ctrl K</kbd>
         </button>
-        <nav className="nav-list" id="daymark-navigation">
+        <nav className="nav-list" id="daymark-navigation" aria-label="Primary">
           {(
             [
               ["dashboard", "Dashboard", "Your month and progress at a glance", LayoutDashboard],
@@ -1267,7 +1268,9 @@ export default function App() {
                 >
                   <ChevronLeft size={18} />
                 </button>
-                <span>{dateLabel}</span>
+                <span aria-live="polite" aria-atomic="true">
+                  {dateLabel}
+                </span>
                 <button
                   className="icon-button"
                   onClick={() => void changeDateBy(1)}
@@ -2211,5 +2214,13 @@ export default function App() {
         />
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <DatabaseStartupGate>
+      <DaymarkApp />
+    </DatabaseStartupGate>
   );
 }

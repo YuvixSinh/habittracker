@@ -4,6 +4,7 @@ import {
   CalendarPlus,
   ChevronLeft,
   ChevronRight,
+  Pencil,
   Plus,
   RefreshCw,
   Trash2,
@@ -44,6 +45,7 @@ function googleCalendarAuthActionForError(message: string): GoogleCalendarAuthAc
 
 type CalendarView = "day" | "week" | "month";
 type CalendarEventsLoadResult = "loaded" | "failed" | "superseded";
+type EventActionFocusRequest = { kind: "add" } | { kind: "edit" | "delete"; eventId: string };
 type GoogleCalendarConnectStatus = {
   connected: boolean;
   expiresAt: number | null;
@@ -78,6 +80,17 @@ function eventIsOnDate(event: CalendarEvent, date: string) {
   const dayStart = new Date(`${date}T00:00:00`).getTime();
   const dayEnd = new Date(`${nextLocalDate(date)}T00:00:00`).getTime();
   return Date.parse(event.startAt) < dayEnd && Date.parse(event.endAt) > dayStart;
+}
+function eventIntersectsRange(event: CalendarEvent, range: readonly [string, string]) {
+  if (event.allDay) return event.startDate < range[1] && event.endDate > range[0];
+  const rangeStart = new Date(`${range[0]}T00:00:00`).getTime();
+  const rangeEnd = new Date(`${range[1]}T00:00:00`).getTime();
+  return Date.parse(event.startAt) < rangeEnd && Date.parse(event.endAt) > rangeStart;
+}
+function datetimeLocalValue(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  return `${formatLocalDate(date)}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 function DayTimeline({
@@ -334,11 +347,20 @@ export function PlannerPage() {
   const [calendarEventsError, setCalendarEventsError] = useState("");
   const eventLoadRevision = useRef(0);
   const [eventFormOpen, setEventFormOpen] = useState(false);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [eventMutationBusy, setEventMutationBusy] = useState(false);
+  const [deleteEventId, setDeleteEventId] = useState<string | null>(null);
   const [eventTitle, setEventTitle] = useState("");
   const [eventDetails, setEventDetails] = useState("");
   const [eventLocation, setEventLocation] = useState("");
   const [eventStart, setEventStart] = useState(() => `${formatLocalDate(new Date())}T09:00`);
   const [eventEnd, setEventEnd] = useState(() => `${formatLocalDate(new Date())}T10:00`);
+  const eventTitleRef = useRef<HTMLInputElement>(null);
+  const addEventButtonRef = useRef<HTMLButtonElement>(null);
+  const editEventButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const deleteEventButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const [eventActionFocusRequest, setEventActionFocusRequest] =
+    useState<EventActionFocusRequest | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [reconnectBusy, setReconnectBusy] = useState(false);
   const syncCalendarButtonRef = useRef<HTMLButtonElement>(null);
@@ -346,6 +368,7 @@ export function PlannerPage() {
   const [googleCalendarAuthAction, setGoogleCalendarAuthAction] =
     useState<GoogleCalendarAuthAction | null>(null);
   const [eventMessage, setEventMessage] = useState("");
+  const [eventActionError, setEventActionError] = useState("");
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const days = useMemo(
@@ -517,6 +540,28 @@ export function PlannerPage() {
     }
   }, [reconnectBusy]);
   useEffect(() => {
+    if (!eventActionFocusRequest || eventMutationBusy) return;
+
+    const target =
+      eventActionFocusRequest.kind === "add"
+        ? addEventButtonRef.current
+        : (eventActionFocusRequest.kind === "edit"
+            ? editEventButtonRefs.current
+            : deleteEventButtonRefs.current
+          ).get(eventActionFocusRequest.eventId);
+    if (target && !target.disabled) {
+      setEventActionFocusRequest(null);
+      target.focus();
+      return;
+    }
+
+    const fallback = addEventButtonRef.current;
+    if (fallback && !fallback.disabled) {
+      setEventActionFocusRequest(null);
+      fallback.focus();
+    }
+  }, [eventActionFocusRequest, eventMutationBusy]);
+  useEffect(() => {
     const refresh = (event?: Event) =>
       setSessions(
         event instanceof CustomEvent ? (event.detail as StudySession[]) : loadStudySessions(),
@@ -582,9 +627,31 @@ export function PlannerPage() {
       setError(cause instanceof Error ? cause.message : "Could not save task details.");
     }
   }
-  async function createCalendarEvent(event: React.FormEvent) {
+  function clearEventForm() {
+    setEditingEventId(null);
+    setEventTitle("");
+    setEventDetails("");
+    setEventLocation("");
+    setEventFormOpen(false);
+    setEventActionError("");
+  }
+  function editCalendarEvent(calendarEvent: CalendarEvent) {
+    if (calendarEvent.source !== "daymark" || eventMutationBusy || syncBusy) return;
+    setEditingEventId(calendarEvent.id);
+    setEventTitle(calendarEvent.title);
+    setEventDetails(calendarEvent.details ?? "");
+    setEventLocation(calendarEvent.location ?? "");
+    setEventStart(datetimeLocalValue(calendarEvent.startAt));
+    setEventEnd(datetimeLocalValue(calendarEvent.endAt));
+    setEventMessage("");
+    setEventActionError("");
+    setEventFormOpen(true);
+    setDeleteEventId(null);
+    requestAnimationFrame(() => eventTitleRef.current?.focus());
+  }
+  async function saveCalendarEvent(event: React.FormEvent) {
     event.preventDefault();
-    if (!eventTitle.trim()) return;
+    if (!eventTitle.trim() || eventMutationBusy || syncBusy) return;
     const startAt = new Date(eventStart);
     const endAt = new Date(eventEnd);
     if (
@@ -592,12 +659,14 @@ export function PlannerPage() {
       !Number.isFinite(endAt.getTime()) ||
       endAt <= startAt
     ) {
-      setError("The event end time must be after its start time.");
+      setEventActionError("The event end time must be after its start time.");
       return;
     }
-    setError("");
+    setEventActionError("");
     setEventMessage("");
     setGoogleCalendarAuthAction(null);
+    setEventMutationBusy(true);
+    const editedEventId = editingEventId;
     const input: CalendarEventInput = {
       title: eventTitle.trim(),
       details: eventDetails.trim() || null,
@@ -606,15 +675,19 @@ export function PlannerPage() {
       endAt: endAt.toISOString(),
     };
     try {
-      const result = await calendarEventsApi.create(input);
-      setEventTitle("");
-      setEventDetails("");
-      setEventLocation("");
-      setEventFormOpen(false);
-      setCalendarEvents((current) => [
-        result.event,
-        ...current.filter((item) => item.id !== result.event.id),
-      ]);
+      const result = editedEventId
+        ? await calendarEventsApi.update(editedEventId, input)
+        : await calendarEventsApi.create(input);
+      setEventActionFocusRequest(
+        editedEventId ? { kind: "edit", eventId: result.event.id } : { kind: "add" },
+      );
+      setCalendarEvents((current) => {
+        const withoutChanged = current.filter((item) => item.id !== result.event.id);
+        return eventIntersectsRange(result.event, rangeRef.current)
+          ? [result.event, ...withoutChanged]
+          : withoutChanged;
+      });
+      clearEventForm();
       setGoogleCalendarAuthAction(
         result.syncError ? googleCalendarAuthActionForError(result.syncError) : null,
       );
@@ -622,25 +695,87 @@ export function PlannerPage() {
       if (refreshed === "failed") {
         setEventMessage(
           result.syncError ??
-            "Event saved in Daymark, but the calendar list could not refresh; Google sync status may be out of date.",
+            `${editedEventId ? "Event updated" : "Event saved"} in Daymark, but the calendar list could not refresh; Google sync status may be out of date.`,
         );
         return;
       }
       if (refreshed === "superseded") return;
       setEventMessage(
         result.syncError ??
-          (result.synced
-            ? "Event added to Daymark and Google Calendar."
-            : "Event saved in Daymark; Google sync is pending."),
+          (editedEventId
+            ? result.synced
+              ? "Event updated in Daymark and Google Calendar."
+              : "Event updated in Daymark; Google sync is pending."
+            : result.synced
+              ? "Event added to Daymark and Google Calendar."
+              : "Event saved in Daymark; Google sync is pending."),
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create calendar event.");
+      setEventActionError(
+        cause instanceof Error
+          ? cause.message
+          : `Could not ${editedEventId ? "update" : "create"} calendar event.`,
+      );
+    } finally {
+      setEventMutationBusy(false);
+    }
+  }
+  async function deleteCalendarEvent(calendarEvent: CalendarEvent) {
+    if (calendarEvent.source !== "daymark" || eventMutationBusy || syncBusy) return;
+    setEventMutationBusy(true);
+    setEventActionError("");
+    setEventMessage("");
+    setGoogleCalendarAuthAction(null);
+    try {
+      const result = await calendarEventsApi.remove(calendarEvent.id);
+      setEventActionFocusRequest(
+        result.deleted ? { kind: "add" } : { kind: "delete", eventId: calendarEvent.id },
+      );
+      setDeleteEventId(null);
+      if (result.deleted) {
+        if (editingEventId === calendarEvent.id) clearEventForm();
+        setCalendarEvents((current) => current.filter((item) => item.id !== calendarEvent.id));
+      }
+      setGoogleCalendarAuthAction(
+        result.syncError ? googleCalendarAuthActionForError(result.syncError) : null,
+      );
+      const refreshed = await loadCalendarEvents();
+      if (refreshed === "failed") {
+        setEventMessage(
+          result.syncError ??
+            "Event deleted in Daymark, but the calendar list could not refresh; Google sync status may be out of date.",
+        );
+        return;
+      }
+      if (refreshed === "superseded") return;
+      if (!result.deleted) {
+        setEventActionError(
+          result.syncError ??
+            "A newer Google Calendar change kept this event in Planner. Review it before trying again.",
+        );
+        return;
+      }
+      setEventMessage(
+        result.syncError ??
+          (result.remoteEvent && result.synced
+            ? "Event deleted from Daymark and Google Calendar."
+            : result.remoteEvent
+              ? "Event deleted in Daymark; Google removal is pending."
+              : "Event deleted from Daymark."),
+      );
+    } catch (cause) {
+      setEventActionError(
+        cause instanceof Error ? cause.message : "Could not delete calendar event.",
+      );
+    } finally {
+      setEventMutationBusy(false);
     }
   }
   async function syncGoogleEvents() {
+    if (syncBusy || eventMutationBusy || eventFormOpen) return;
     setSyncBusy(true);
     setEventMessage("");
-    setError("");
+    setEventActionError("");
     setGoogleCalendarAuthAction(null);
     try {
       const result: CalendarSyncResult = await calendarEventsApi.sync();
@@ -668,16 +803,24 @@ export function PlannerPage() {
       } catch {
         // Keep the sync failure visible if the best-effort refresh also fails.
       }
-      setError(syncError);
+      setEventActionError(syncError);
     } finally {
       setSyncBusy(false);
     }
   }
 
   async function reconnectGoogleCalendar() {
-    if (!googleCalendarClientId || !desktopAvailable || reconnectBusy || syncBusy) return;
+    if (
+      !googleCalendarClientId ||
+      !desktopAvailable ||
+      reconnectBusy ||
+      syncBusy ||
+      eventMutationBusy ||
+      eventFormOpen
+    )
+      return;
     setReconnectBusy(true);
-    setError("");
+    setEventActionError("");
     setEventMessage("");
     try {
       const status = await invoke<GoogleCalendarConnectStatus>("google_calendar_connect", {
@@ -695,7 +838,7 @@ export function PlannerPage() {
         setEventMessage("Google Calendar reconnected. Sync again to finish updating events.");
       }
     } catch (cause) {
-      setError(
+      setEventActionError(
         typeof cause === "string"
           ? cause
           : cause instanceof Error
@@ -750,7 +893,9 @@ export function PlannerPage() {
             >
               <ChevronLeft size={17} />
             </button>
-            <strong>{periodLabel}</strong>
+            <strong aria-live="polite" aria-atomic="true">
+              {periodLabel}
+            </strong>
             <button
               className="icon-button"
               aria-label={`Next ${view}`}
@@ -774,18 +919,26 @@ export function PlannerPage() {
         </div>
         <div className="planner-event-actions">
           <button
+            ref={addEventButtonRef}
             type="button"
             className="secondary-button"
             onClick={() => {
-              setEventFormOpen((open) => {
-                if (!open) {
-                  setEventStart(`${selectedDate}T09:00`);
-                  setEventEnd(`${selectedDate}T10:00`);
-                }
-                return !open;
-              });
+              if (eventFormOpen) {
+                clearEventForm();
+              } else {
+                setEditingEventId(null);
+                setEventTitle("");
+                setEventDetails("");
+                setEventLocation("");
+                setEventStart(`${selectedDate}T09:00`);
+                setEventEnd(`${selectedDate}T10:00`);
+                setEventFormOpen(true);
+                setEventActionError("");
+                requestAnimationFrame(() => eventTitleRef.current?.focus());
+              }
               setEventMessage("");
             }}
+            disabled={eventMutationBusy || syncBusy}
             aria-expanded={eventFormOpen}
           >
             <CalendarPlus size={15} />
@@ -796,7 +949,9 @@ export function PlannerPage() {
             type="button"
             className="secondary-button planner-sync-button"
             onClick={() => void syncGoogleEvents()}
-            disabled={syncBusy || reconnectBusy}
+            disabled={syncBusy || reconnectBusy || eventMutationBusy || eventFormOpen}
+            aria-describedby={eventFormOpen ? "planner-event-sync-hint" : undefined}
+            title={eventFormOpen ? "Save or close the event form before syncing." : undefined}
           >
             <RefreshCw size={14} className={syncBusy ? "is-spinning" : ""} />
             {syncBusy ? "Syncing…" : "Sync Google Calendar"}
@@ -808,6 +963,16 @@ export function PlannerPage() {
         {calendarEventsError && (
           <p className="error-message planner-event-load-error" role="alert">
             {calendarEventsError}
+          </p>
+        )}
+        {eventActionError && (
+          <p className="error-message planner-event-action-error" role="alert">
+            {eventActionError}
+          </p>
+        )}
+        {eventFormOpen && (
+          <p id="planner-event-sync-hint" className="planner-event-sync-hint">
+            Save or close the event form before syncing or reconnecting Google Calendar.
           </p>
         )}
         {googleCalendarAuthAction && (
@@ -824,7 +989,15 @@ export function PlannerPage() {
             <button
               className="secondary-button"
               type="button"
-              disabled={reconnectBusy || syncBusy || !googleCalendarClientId || !desktopAvailable}
+              disabled={
+                reconnectBusy ||
+                syncBusy ||
+                eventMutationBusy ||
+                eventFormOpen ||
+                !googleCalendarClientId ||
+                !desktopAvailable
+              }
+              aria-describedby={eventFormOpen ? "planner-event-sync-hint" : undefined}
               onClick={() => void reconnectGoogleCalendar()}
             >
               {reconnectBusy
@@ -843,17 +1016,19 @@ export function PlannerPage() {
           </div>
         )}
         {eventFormOpen && (
-          <form
-            className="planner-event-form"
-            onSubmit={(event) => void createCalendarEvent(event)}
-          >
+          <form className="planner-event-form" onSubmit={(event) => void saveCalendarEvent(event)}>
             <label>
               Event name
               <input
+                ref={eventTitleRef}
                 required
                 maxLength={160}
                 value={eventTitle}
-                onChange={(event) => setEventTitle(event.target.value)}
+                disabled={eventMutationBusy}
+                onChange={(event) => {
+                  setEventTitle(event.target.value);
+                  setEventActionError("");
+                }}
                 placeholder="What’s happening?"
               />
             </label>
@@ -864,7 +1039,11 @@ export function PlannerPage() {
                   type="datetime-local"
                   required
                   value={eventStart}
-                  onChange={(event) => setEventStart(event.target.value)}
+                  disabled={eventMutationBusy}
+                  onChange={(event) => {
+                    setEventStart(event.target.value);
+                    setEventActionError("");
+                  }}
                 />
               </label>
               <label>
@@ -874,7 +1053,11 @@ export function PlannerPage() {
                   required
                   min={eventStart}
                   value={eventEnd}
-                  onChange={(event) => setEventEnd(event.target.value)}
+                  disabled={eventMutationBusy}
+                  onChange={(event) => {
+                    setEventEnd(event.target.value);
+                    setEventActionError("");
+                  }}
                 />
               </label>
             </div>
@@ -884,7 +1067,11 @@ export function PlannerPage() {
                 <input
                   maxLength={300}
                   value={eventLocation}
-                  onChange={(event) => setEventLocation(event.target.value)}
+                  disabled={eventMutationBusy}
+                  onChange={(event) => {
+                    setEventLocation(event.target.value);
+                    setEventActionError("");
+                  }}
                   placeholder="Add a place"
                 />
               </label>
@@ -893,15 +1080,39 @@ export function PlannerPage() {
                 <input
                   maxLength={2000}
                   value={eventDetails}
-                  onChange={(event) => setEventDetails(event.target.value)}
+                  disabled={eventMutationBusy}
+                  onChange={(event) => {
+                    setEventDetails(event.target.value);
+                    setEventActionError("");
+                  }}
                   placeholder="Add a note"
                 />
               </label>
             </div>
-            <p>Saved to Daymark and synced to your dedicated Google Calendar when connected.</p>
-            <button className="primary-button" type="submit" disabled={!eventTitle.trim()}>
-              Create event
-            </button>
+            <p>
+              {editingEventId
+                ? "Changes are saved in Daymark and synced to your dedicated Google Calendar when connected."
+                : "Saved to Daymark and synced to your dedicated Google Calendar when connected."}
+            </p>
+            <div className="planner-event-form-actions">
+              <button
+                className="primary-button"
+                type="submit"
+                disabled={!eventTitle.trim() || eventMutationBusy || syncBusy}
+              >
+                {eventMutationBusy ? "Saving…" : editingEventId ? "Save changes" : "Create event"}
+              </button>
+              {editingEventId && (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={eventMutationBusy}
+                  onClick={clearEventForm}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
           </form>
         )}
         {view === "month" && (
@@ -1039,7 +1250,7 @@ export function PlannerPage() {
             {selectedEvents.map((event) => (
               <article className="planner-event-row" key={event.id}>
                 <time>{eventTimeLabel(event)}</time>
-                <div>
+                <div className="planner-event-content">
                   <strong>{event.title}</strong>
                   {event.location && <small>{event.location}</small>}
                   {event.details && <p>{event.details}</p>}
@@ -1047,6 +1258,67 @@ export function PlannerPage() {
                 <span className={`planner-event-source ${event.synced ? "is-synced" : ""}`}>
                   {event.synced ? "Google" : "Pending"}
                 </span>
+                {event.source === "daymark" && (
+                  <div className="planner-event-row-actions">
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Edit event ${event.title}`}
+                      ref={(node) => {
+                        if (node) editEventButtonRefs.current.set(event.id, node);
+                        else editEventButtonRefs.current.delete(event.id);
+                      }}
+                      disabled={eventMutationBusy || syncBusy}
+                      onClick={() => editCalendarEvent(event)}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Delete event ${event.title}`}
+                      ref={(node) => {
+                        if (node) deleteEventButtonRefs.current.set(event.id, node);
+                        else deleteEventButtonRefs.current.delete(event.id);
+                      }}
+                      disabled={eventMutationBusy || syncBusy}
+                      onClick={() => {
+                        setDeleteEventId(event.id);
+                        setEventMessage("");
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )}
+                {deleteEventId === event.id && (
+                  <div
+                    className="planner-event-delete-confirm"
+                    role="group"
+                    aria-label={`Confirm deleting ${event.title}`}
+                  >
+                    <span>Delete this event?</span>
+                    <button
+                      type="button"
+                      className="danger-button"
+                      disabled={eventMutationBusy || syncBusy}
+                      onClick={() => void deleteCalendarEvent(event)}
+                    >
+                      {eventMutationBusy ? "Deleting…" : "Delete event"}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={eventMutationBusy}
+                      onClick={() => {
+                        setEventActionFocusRequest({ kind: "delete", eventId: event.id });
+                        setDeleteEventId(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
               </article>
             ))}
           </section>

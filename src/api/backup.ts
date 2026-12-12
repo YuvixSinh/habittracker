@@ -102,6 +102,8 @@ export interface BackupSummary {
   todoItemsCount?: number;
   dailyCapturesCount?: number;
   calendarEventsCount: number;
+  /** True only when this backup's calendar fingerprint matches the current connection. */
+  calendarBindingMatches?: boolean;
   studyData?: StudyBackupData;
 }
 
@@ -219,6 +221,7 @@ export function parseBackupSummary(value: unknown): BackupSummary {
   const todoItemsCount = summary.todoItemsCount ?? 0;
   const dailyCapturesCount = summary.dailyCapturesCount ?? 0;
   const calendarEventsCount = summary.calendarEventsCount ?? 0;
+  const calendarBindingMatches = summary.calendarBindingMatches;
   const sourceSha256 = summary.sourceSha256;
   if (
     typeof summary.exportedAt !== "string" ||
@@ -229,6 +232,7 @@ export function parseBackupSummary(value: unknown): BackupSummary {
     typeof calendarEventsCount !== "number" ||
     !Number.isSafeInteger(calendarEventsCount) ||
     calendarEventsCount < 0 ||
+    (calendarBindingMatches !== undefined && typeof calendarBindingMatches !== "boolean") ||
     (sourceSha256 !== undefined &&
       (typeof sourceSha256 !== "string" || !/^[\da-f]{64}$/i.test(sourceSha256)))
   ) {
@@ -264,6 +268,9 @@ export function parseBackupSummary(value: unknown): BackupSummary {
     dailyCapturesCount,
     calendarEventsCount,
   };
+  if (typeof calendarBindingMatches === "boolean") {
+    normalized.calendarBindingMatches = calendarBindingMatches;
+  }
   if (typeof sourceSha256 === "string") normalized.sourceSha256 = sourceSha256;
   if (studyData) normalized.studyData = studyData;
   else delete normalized.studyData;

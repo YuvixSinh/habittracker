@@ -1,32 +1,35 @@
 # Daymark update notes
 
-This file summarizes the major changes on the v2 `main` branch for review. It is temporary and can be deleted after reading.
+This temporary file summarizes the major changes for review. You can delete it after reading.
 
-## Product changes
+## Current checkpoint
 
-- Combined the dashboard’s **Focus** and **Habits** views, with task planning, a calendar, study sessions, and habit tracking in the same workspace.
-- Added Day/Week/Month planner views, date navigation, task details and postponement, study-session notes, subject colours, pause-aware calendar blocks, Pomodoro intervals, and timer-end sound settings.
-- Added event-only Google Calendar sync. Daymark-created Planner events sync to a dedicated Daymark calendar, and Google-side event changes import back. Study sessions, tasks, habits, mood, journal, and other personal records remain local.
-- Expanded habit and mood/energy charts with point selection, hover details, month summaries, weekly review, a weekly study target, and descriptive activity/mood comparisons.
-- Added journaling, daily captures/reminders, habit scheduling/archive controls, backup and restore, onboarding, settings, accessibility support, and navigation/scroll animations.
+Frontend check and the 35-file/294-test suite passed before the final cancel/delete/copy refinements; focused regression tests and scoped Biome/TypeScript checks passed afterward. The final local no-bundle Tauri build succeeded and refreshed the executable targeted by `Desktop\Daymark.lnk` (`src-tauri/target/latest-desktop/release/daymark.exe`). Exact-commit CI (including Windows installer smoke) and rendered visual QA remain pending.
 
-## Reliability and visual updates
+## Product
 
-- Changed the dark palette to black with neutral gray surfaces and aligned spacing and sizing across the segmented view controls.
-- Fixed chart point selection near month ends, planner date-arrow alignment, short study-session calendar blocks, and partial Google-sync failures that previously left imported events hidden.
-- Hardened local study-history, backup, timer, database migration, and calendar-sync validation. When parseable Focus data needs repair, Daymark now saves the untouched value locally before using normalized records. If the original cannot be backed up, it pauses writes instead of replacing it.
-- Improved CI/release checks and documented the data boundaries, privacy behavior, OAuth setup, and release blockers.
-- Added page-wide scroll reveal coverage for the dashboard greeting and Focus/Habits tabs, every page topbar, the weekly study goal, and page sections. The reveal lifecycle reattaches after welcome completion and page changes, replays on repeated downward scrolling, reverses while scrolling up, and respects reduced-motion preferences. Targeted keyboard-focus visibility is covered for task entry and numeric cells.
+- Habit tracking with checkbox and numeric goals, schedules, archive/restore, monthly progress, and historical entries.
+- Daily mood and energy check-ins by hour, notes and activities, trend charts, monthly summaries, and weekly review.
+- Journaling and multiple daily thoughts, moments, and reminders.
+- Tasks, calendar, study timers, subjects and colours, session notes, pause-aware study blocks, day/week/month views, and a weekly study target.
+- Optional Google Calendar sync on a dedicated Daymark calendar. Planner events can be created, edited, and deleted in Daymark and synced to Google. Study sessions, tasks, habits, and personal reflections remain local.
+- Dark, light, and system themes, onboarding, keyboard navigation, backup/restore, quick actions, and repeated scroll-reveal animations.
 
-## Google Calendar setup status
+## Pending reliability and release changes
 
-- The public Desktop OAuth client ID is configured in the ignored local `.env.local` file. It is not committed to Git.
-- GitHub release builds still need the repository Actions variable `VITE_GOOGLE_CALENDAR_CLIENT_ID` set in repository settings.
-- Live Google sign-in and sync have not been tested with a real account. No client secret is used or stored by the app.
+- **Planner event sync:** Daymark event creates, edits, and deletes are queued locally. Updates use conditional Google Calendar PATCH requests with ETags; deletes also use ETags. A Google version conflict leaves the local change pending for a later sync. Offline operations remain queued, and retries reuse the same event identity to avoid duplicate or orphan events after a lost response.
+- **Planner event controls:** Daymark-created events can be edited or deleted from the event list. The form supports cancelling edits, and deletion requires an inline confirmation. Busy states, focus handling, and accessible error/status messages guide the operation; Google-imported events remain read-only.
+- **Conflict-safe reconciliation:** Sync compares local and Google timestamps, preserves newer local edits across cancellations or missing events, avoids resurrecting confirmed deletions, and reconciles older duplicate rows. Google-imported events remain separate from editable Daymark events.
+- **Backup v7 and restore safeguards:** Backups can include opaque Google event IDs and a one-way fingerprint of the dedicated calendar ID. Restore reuses remote IDs and removes matching imported duplicates only when the connected calendar fingerprint matches; otherwise it preserves imported rows and restores events without remote mappings. Export and replacement restore also stop when a Daymark calendar deletion is still waiting to sync, so that pending deletion is not silently lost.
+- **Restore and startup guidance:** Restore preview explains in plain language when saved calendar events are not linked to the connected Google Calendar and advises checking that calendar before syncing. Startup recovery gives separate guidance for a newer database and other retryable errors.
+- **Startup database recovery:** If the local database cannot be opened or migrated, a startup gate leaves the existing database untouched, blocks app access to it until startup succeeds, and provides diagnostics and a same-path retry. Desktop installer behavior still requires verification.
+- **Credential cleanup:** The NSIS uninstall hook preserves the saved Google sign-in by default. Removing that credential requires explicit opt-in with `/DELETEAPPDATA`; the Windows smoke workflow checks default preservation and opt-in removal using dummy credentials on a GitHub-hosted runner.
+- **Focus timer accessibility:** The timer exposes accessible timer semantics and polite announcements for starting/resuming, minute changes, pausing, resetting, completion, and saving a session, without announcing every second.
+- **Release documentation:** Architecture, data contracts, Google setup, privacy and release guidance were updated. The expanded third-party notices inventory covers production dependencies and locally inspected installer components, but remains a draft pending exact-candidate review and legal/rights clearance.
+- **Repository cleanup:** Removed 1,665,846,504 bytes of ignored Cargo release/build cache while preserving the `daymark.exe` used by the desktop shortcut. The workspace measured 344,459,806 bytes (~0.32 GiB) afterward. `.gitignore` continues to exclude generated and private data while keeping source and documentation trackable.
 
-## Verification and packaging
+## Verification status
 
-- Latest pushed code/UI commit is `22848af` on `main`. Frontend tests passed: **249 across 27 files**. `npm run check` passed with TypeScript clean and **124 existing Biome warnings**. `npm run build` passed with **1,626 modules transformed**. Rust fmt, clippy, and 70 unit + 3 integration tests were verified on `eb3032c`; there are no later Rust changes through `22848af`.
-- GitHub Actions [run 48970137290](https://github.com/YuvixSinh/habittracker/actions/runs/48970137290) passed for `22848af`, including frontend and Rust checks. The Windows `smoke-test` job added in `6b2192c` gates publish but has not run for this candidate. No local NSIS installer is available.
-- The Desktop `Daymark.lnk` targets `src-tauri/target/latest-desktop/release/daymark.exe` (9,707,008 bytes; SHA-256 `0787E6B032A2A62A01F5F176160301880545DDD8F9CB023591F18E9F2B6BDDE3`). Do not claim a runtime launch of this executable; an old-path Daymark window remains open.
-- Daymark is still a development build, not a sell-ready release. The release checklist still covers signing, clean-machine install testing, complete third-party notices and icon rights, support/privacy/sales details, and live Google OAuth validation.
+`npm run check` passed earlier in this working batch with 124 non-blocking Biome warnings. Before the final cancel/delete/copy refinements, the frontend suite passed with 294 tests across 35 files. The final refinements have focused tests, and their scoped Biome and TypeScript checks passed. The final local no-bundle Tauri build also succeeded; this does not verify the installer.
+
+Still pending for the current candidate: CI on the resulting exact commit (including the Windows installer smoke job) and rendered visual QA. Earlier baseline results do not substitute for those checks. No claim about release or sales readiness is made here.

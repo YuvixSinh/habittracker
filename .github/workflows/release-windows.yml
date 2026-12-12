@@ -234,7 +234,7 @@ jobs:
         with:
           name: daymark-windows-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-assets
-      - name: Install, launch, and uninstall checksum-verified app
+      - name: Install, launch, and verify cleanup of checksum-verified app
         shell: pwsh
         env:
           INSTALLER_NAME: ${{ needs.build.outputs.installer_name }}

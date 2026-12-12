@@ -66,9 +66,16 @@ function installMockBridge() {
       | ((args?: MockArgs) => Promise<Array<Record<string, unknown>>>)
       | null,
     calendarCreateGate: null as Promise<void> | null,
+    calendarCreateFailure: null as string | null,
     calendarSyncGate: null as Promise<void> | null,
     calendarSyncFailure: null as string | null,
     calendarEventSyncError: null as string | null,
+    calendarEventDeleteResult: null as {
+      deleted: boolean;
+      remoteEvent: boolean;
+      synced: boolean;
+      syncError: string | null;
+    } | null,
     googleConnectFailure: null as string | null,
     googleConnectGate: null as Promise<void> | null,
     googleConnectStatus: null as {
@@ -81,6 +88,9 @@ function installMockBridge() {
   };
   invokeMock.mockImplementation(async (command: string, args?: MockArgs) => {
     switch (command) {
+      case "database_startup_status":
+      case "database_startup_retry":
+        return { ready: true, problem: null, details: null };
       case "habit_archive_expired":
       case "habit_entries_list":
         return command === "habit_entries_list" ? [] : undefined;
@@ -175,6 +185,7 @@ function installMockBridge() {
         );
       case "calendar_event_create": {
         if (state.calendarCreateGate) await state.calendarCreateGate;
+        if (state.calendarCreateFailure) throw new Error(state.calendarCreateFailure);
         const input = args?.input ?? {};
         const start = new Date(String(input.startAt ?? ""));
         const end = new Date(String(input.endAt ?? ""));
@@ -197,6 +208,42 @@ function installMockBridge() {
           event,
           synced: !state.calendarEventSyncError,
           syncError: state.calendarEventSyncError,
+        };
+      }
+      case "calendar_event_update": {
+        const event = state.calendarEvents.find((item) => item.id === args?.id);
+        if (!event)
+          throw new Error("This Daymark event could not be found or is no longer editable.");
+        const input = args?.input ?? {};
+        const start = new Date(String(input.startAt ?? ""));
+        const end = new Date(String(input.endAt ?? ""));
+        Object.assign(event, {
+          title: input.title,
+          details: input.details,
+          location: input.location,
+          startAt: input.startAt,
+          endAt: input.endAt,
+          startDate: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`,
+          endDate: `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`,
+          synced: !state.calendarEventSyncError,
+        });
+        return {
+          event,
+          synced: !state.calendarEventSyncError,
+          syncError: state.calendarEventSyncError,
+        };
+      }
+      case "calendar_event_delete": {
+        const event = state.calendarEvents.find((item) => item.id === args?.id);
+        if (!event) throw new Error("This Daymark event could not be found or deleted.");
+        if (state.calendarEventDeleteResult) return state.calendarEventDeleteResult;
+        state.calendarEvents = state.calendarEvents.filter((item) => item.id !== event.id);
+        const remoteEvent = typeof event.googleEventId === "string";
+        return {
+          deleted: true,
+          remoteEvent,
+          synced: !remoteEvent || !state.calendarEventSyncError,
+          syncError: remoteEvent ? state.calendarEventSyncError : null,
         };
       }
       case "google_calendar_connect":
@@ -248,6 +295,7 @@ let mockState: ReturnType<typeof installMockBridge>;
 async function renderReadyApp() {
   vi.useFakeTimers();
   render(<App />);
+  await act(async () => {});
   fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), {
     target: { value: "Alex" },
   });
@@ -434,6 +482,284 @@ describe("new rendered Daymark flows", () => {
     expect(screen.getByText("Synced 1 Google event.")).toBeTruthy();
     expect(invokeMock.mock.calls.some(([command]) => command === "calendar_events_sync")).toBe(
       true,
+    );
+  });
+
+  it("locks event fields while saving and shows save errors beside the form", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    const titleInput = screen.getByRole("textbox", { name: "Event name" });
+    fireEvent.change(titleInput, { target: { value: "Locked while saving" } });
+
+    const createGate = deferred<void>();
+    mockState.calendarCreateGate = createGate.promise;
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+
+    expect(titleInput.hasAttribute("disabled")).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Sync Google Calendar" }).hasAttribute("disabled"),
+    ).toBe(true);
+    expect(
+      screen.getByText(
+        "Save or close the event form before syncing or reconnecting Google Calendar.",
+      ),
+    ).toBeTruthy();
+
+    await act(async () => {
+      createGate.resolve();
+      await createGate.promise;
+    });
+    expect(screen.getByText("Locked while saving")).toBeTruthy();
+
+    mockState.calendarCreateGate = null;
+    mockState.calendarCreateFailure = "Calendar event could not be saved.";
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Keep this draft" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+
+    expect(screen.getByRole("alert").textContent).toContain("Calendar event could not be saved.");
+    expect((screen.getByRole("textbox", { name: "Event name" }) as HTMLInputElement).value).toBe(
+      "Keep this draft",
+    );
+    expect(screen.getByRole("button", { name: "Create event" }).hasAttribute("disabled")).toBe(
+      false,
+    );
+  });
+
+  it("focuses the event name field when opening the create form", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    act(() => vi.advanceTimersToNextFrame());
+
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Event name" }));
+  });
+
+  it("edits and deletes only Daymark-created calendar events", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Planning meeting" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+    expect(screen.getByText("Planning meeting")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit event Planning meeting" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit event Planning meeting" }));
+    const titleInput = screen.getByRole("textbox", { name: "Event name" });
+    fireEvent.change(titleInput, { target: { value: "Updated planning meeting" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await act(async () => {});
+    expect(screen.getByText("Updated planning meeting")).toBeTruthy();
+    expect(screen.queryByText("Planning meeting")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Edit event Updated planning meeting" }),
+    );
+    expect(screen.getByText("Event updated in Daymark and Google Calendar.")).toBeTruthy();
+    expect(invokeMock.mock.calls.some(([command]) => command === "calendar_event_update")).toBe(
+      true,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete event Updated planning meeting" }));
+    expect(
+      screen.getByRole("group", { name: "Confirm deleting Updated planning meeting" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete event" }));
+    await act(async () => {});
+    expect(screen.queryByText("Updated planning meeting")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add event" }));
+    expect(screen.getByText("Event deleted from Daymark and Google Calendar.")).toBeTruthy();
+    expect(invokeMock.mock.calls.some(([command]) => command === "calendar_event_delete")).toBe(
+      true,
+    );
+  });
+
+  it("returns focus to the event delete action when its confirmation is canceled", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Keep this event" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+
+    const deleteAction = screen.getByRole("button", { name: "Delete event Keep this event" });
+    fireEvent.click(deleteAction);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => {});
+
+    expect(screen.getByText("Keep this event")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Confirm deleting Keep this event" })).toBeNull();
+    expect(document.activeElement).toBe(deleteAction);
+  });
+
+  it("falls back to Add event when an edited event moves outside the visible day", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Day" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Move this event" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit event Move this event" }));
+    const nextDate = localDateOffset(1);
+    fireEvent.change(screen.getByLabelText("Starts"), {
+      target: { value: `${nextDate}T11:00` },
+    });
+    fireEvent.change(screen.getByLabelText("Ends"), {
+      target: { value: `${nextDate}T12:00` },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await act(async () => {});
+
+    expect(screen.queryByText("Move this event")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add event" }));
+  });
+
+  it("restores event focus and blocks Google reconnect during an open form or mutation", async () => {
+    isTauriMock.mockReturnValue(true);
+    vi.stubEnv("VITE_GOOGLE_CALENDAR_CLIENT_ID", "daymark-test.apps.googleusercontent.com");
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    mockState.calendarSyncFailure =
+      "Google sign-in expired or was revoked. Reconnect your account.";
+    fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
+    await act(async () => {});
+
+    const reconnectButton = screen.getByRole("button", { name: "Reconnect Google Calendar" });
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    expect((reconnectButton as HTMLButtonElement).disabled).toBe(true);
+    expect(reconnectButton.getAttribute("aria-describedby")).toBe("planner-event-sync-hint");
+    expect(invokeMock.mock.calls.some(([command]) => command === "google_calendar_connect")).toBe(
+      false,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close event form" }));
+    expect(
+      (screen.getByRole("button", { name: "Reconnect Google Calendar" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    mockState.calendarEventSyncError =
+      "Google sign-in expired or was revoked. Reconnect your account.";
+    const refreshGate = deferred<void>();
+    mockState.calendarEventsListGate = refreshGate.promise;
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Auth pending event" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+
+    const reconnectWhileSaving = screen.getByRole("button", {
+      name: "Reconnect Google Calendar",
+    });
+    expect((reconnectWhileSaving as HTMLButtonElement).disabled).toBe(true);
+    expect(invokeMock.mock.calls.some(([command]) => command === "google_calendar_connect")).toBe(
+      false,
+    );
+
+    await act(async () => {
+      refreshGate.resolve();
+      await refreshGate.promise;
+    });
+    expect(
+      (screen.getByRole("button", { name: "Reconnect Google Calendar" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    mockState.calendarEventsListGate = null;
+  });
+
+  it("keeps local event edits and removals visible as pending when Google sync fails", async () => {
+    mockState.calendarEventSyncError = "Google Calendar is offline.";
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Offline appointment" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+    expect(screen.getByText("Offline appointment")).toBeTruthy();
+    expect(screen.getByText(/Google Calendar is offline/)).toBeTruthy();
+    mockState.calendarEvents[0]!.googleEventId = "previously-synced-event";
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit event Offline appointment" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Offline appointment edited" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await act(async () => {});
+    expect(screen.getByText("Offline appointment edited")).toBeTruthy();
+    expect(screen.getByText(/Google Calendar is offline/)).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete event Offline appointment edited" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete event" }));
+    await act(async () => {});
+    expect(screen.queryByText("Offline appointment edited")).toBeNull();
+    expect(screen.getByText(/Google Calendar is offline/)).toBeTruthy();
+  });
+
+  it("keeps imported Google events outside Daymark edit and delete controls", async () => {
+    const date = localDateOffset(0);
+    mockState.calendarEvents.push({
+      id: "google-imported-event",
+      title: "Google-owned event",
+      details: null,
+      location: null,
+      startAt: new Date(`${date}T13:00:00`).toISOString(),
+      endAt: new Date(`${date}T14:00:00`).toISOString(),
+      allDay: false,
+      startDate: date,
+      endDate: date,
+      googleEventId: "remote-google-id",
+      source: "google",
+      synced: true,
+    });
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+
+    expect(screen.getByText("Google-owned event")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit event Google-owned event" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete event Google-owned event" })).toBeNull();
+  });
+
+  it("keeps a local event visible when a newer Google edit wins a delete conflict", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Event name" }), {
+      target: { value: "Conflicted appointment" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create event" }));
+    await act(async () => {});
+    mockState.calendarEventDeleteResult = {
+      deleted: false,
+      remoteEvent: true,
+      synced: true,
+      syncError: "A newer Google Calendar change was kept.",
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete event Conflicted appointment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete event" }));
+    await act(async () => {});
+
+    expect(screen.getByText("Conflicted appointment")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "A newer Google Calendar change was kept.",
     );
   });
 
@@ -930,5 +1256,32 @@ describe("new rendered Daymark flows", () => {
     );
     expect(createCall?.[1]?.input.date).toBe(localDateOffset(-1));
     expect(screen.getByText("Yesterday's note")).toBeTruthy();
+  });
+
+  it("announces the selected journal date and Planner calendar period", async () => {
+    await renderReadyApp();
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Journal" }));
+    const dateNavigation = screen.getByLabelText("Date navigation");
+    const dateAnnouncement = dateNavigation.querySelector('[aria-live="polite"]');
+    expect(dateAnnouncement?.getAttribute("aria-atomic")).toBe("true");
+    const currentDateLabel = dateAnnouncement?.textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    await act(async () => {});
+    expect(dateAnnouncement?.textContent).not.toBe(currentDateLabel);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("tab", { name: "Focus" }));
+    const periodAnnouncement = document.querySelector(
+      ".planner-month-nav strong",
+    ) as HTMLElement | null;
+    expect(periodAnnouncement).toBeTruthy();
+    expect(periodAnnouncement?.getAttribute("aria-live")).toBe("polite");
+    expect(periodAnnouncement?.getAttribute("aria-atomic")).toBe("true");
+    const currentPeriod = periodAnnouncement?.textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await act(async () => {});
+    expect(periodAnnouncement?.textContent).not.toBe(currentPeriod);
   });
 });

@@ -20,11 +20,20 @@ export type CreateCalendarEventResult = {
   synced: boolean;
   syncError: string | null;
 };
+export type DeleteCalendarEventResult = {
+  deleted: boolean;
+  remoteEvent: boolean;
+  synced: boolean;
+  syncError: string | null;
+};
 
 export const calendarEventsApi = {
   list: (startDate: string, endDate: string) =>
     invoke<CalendarEvent[]>("calendar_events_list", { startDate, endDate }),
   create: (input: CalendarEventInput) =>
     invoke<CreateCalendarEventResult>("calendar_event_create", { input }),
+  update: (id: string, input: CalendarEventInput) =>
+    invoke<CreateCalendarEventResult>("calendar_event_update", { id, input }),
+  remove: (id: string) => invoke<DeleteCalendarEventResult>("calendar_event_delete", { id }),
   sync: () => invoke<CalendarSyncResult>("calendar_events_sync"),
 };

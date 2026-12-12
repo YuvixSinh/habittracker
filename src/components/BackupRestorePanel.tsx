@@ -321,6 +321,13 @@ export function BackupRestorePanel({ onRestored }: BackupRestorePanelProps) {
         </p>
       )}
       {summary && <SummaryList summary={summary} />}
+      {summary && summary.calendarEventsCount > 0 && summary.calendarBindingMatches !== true && (
+        <p className="backup-calendar-warning" role="status">
+          These calendar events aren’t linked to the Google Calendar connected to Daymark. If that
+          calendar already has them, syncing after restore may create duplicates. Check Google
+          Calendar before syncing again.
+        </p>
+      )}
       {pendingPath && (
         <div className="backup-replace">
           <p>

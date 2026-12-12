@@ -62,6 +62,10 @@ const timerPreferencesValueFor = (
   preferences: ReturnType<typeof loadFocusTimerPreferences>,
 ) => (mode === "focus" ? preferences.focusMinutes : preferences.breakMinutes);
 
+function minuteText(minutes: number): string {
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
 type StudyStateLoad = {
   state: SavedState;
   recoveryRaw: string | null;
@@ -516,6 +520,10 @@ export function FocusPage({
   const [subjectFormOpen, setSubjectFormOpen] = useState(false);
   const [subjectNameDraft, setSubjectNameDraft] = useState("");
   const [subjectColorDraft, setSubjectColorDraft] = useState("#a69b82");
+  const [timerAnnouncement, setTimerAnnouncement] = useState("");
+  const lastAnnouncedTimerRunRef = useRef<number | null>(null);
+  const lastAnnouncedMinuteRef = useRef<number | null>(null);
+  const pendingStartAnnouncementRef = useRef<"started" | "resumed" | null>(null);
   const subjectNameInputRef = useRef<HTMLInputElement>(null);
   const sessionNotesRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -576,6 +584,41 @@ export function FocusPage({
   const timeLabel = useMemo(() => formatDuration(Math.floor(elapsed / 1000)), [elapsed]);
 
   useEffect(() => {
+    if (!running || saved.endsAt === null) {
+      lastAnnouncedTimerRunRef.current = null;
+      lastAnnouncedMinuteRef.current = null;
+      return;
+    }
+
+    const currentMinute =
+      saved.style === "stopwatch" ? Math.floor(elapsed / 60_000) : Math.ceil(elapsed / 60_000);
+    if (lastAnnouncedTimerRunRef.current !== saved.endsAt) {
+      lastAnnouncedTimerRunRef.current = saved.endsAt;
+      lastAnnouncedMinuteRef.current = currentMinute;
+      const action = pendingStartAnnouncementRef.current;
+      pendingStartAnnouncementRef.current = null;
+      const mode =
+        saved.style === "pomodoro"
+          ? `${saved.mode === "focus" ? "Focus" : "Break"} timer`
+          : "Study timer";
+      setTimerAnnouncement(
+        action
+          ? `${mode} ${action}.`
+          : `${mode} is running. ${timeLabel} ${saved.style === "stopwatch" ? "elapsed" : "remaining"}.`,
+      );
+      return;
+    }
+
+    if (elapsed <= 0 || lastAnnouncedMinuteRef.current === currentMinute) return;
+    lastAnnouncedMinuteRef.current = currentMinute;
+    setTimerAnnouncement(
+      saved.style === "stopwatch"
+        ? `Study timer: ${minuteText(currentMinute)} elapsed.`
+        : `${saved.mode === "focus" ? "Focus" : "Break"} timer: ${minuteText(currentMinute)} remaining.`,
+    );
+  }, [elapsed, running, saved.endsAt, saved.mode, saved.style, timeLabel]);
+
+  useEffect(() => {
     if (saved.style !== "pomodoro" || !running || elapsed > 0) return;
     const configuredEndAt = saved.endsAt;
     if (configuredEndAt === null) return;
@@ -591,6 +634,11 @@ export function FocusPage({
             )
           : pendingLegacySession(Math.round(total / 1000), saved.startedAt, endedAt, task, subject)
         : null;
+    setTimerAnnouncement(
+      saved.mode === "focus"
+        ? "Focus interval complete. Your study session is ready to save."
+        : "Break complete.",
+    );
     setSaved((current) => {
       return {
         ...current,
@@ -625,6 +673,11 @@ export function FocusPage({
 
   function start() {
     if (saved.style === "pomodoro") unlockTimerAudio();
+    const hasTimerProgress =
+      saved.style === "stopwatch"
+        ? elapsed > 0
+        : elapsed < total || saved.startedAt !== null || saved.closedSegments.length > 0;
+    pendingStartAnnouncementRef.current = hasTimerProgress ? "resumed" : "started";
     const startTime = new Date().toISOString();
     const startTimeMs = parseIsoTimestamp(startTime) ?? Date.now();
     setSaved((state) => ({
@@ -661,6 +714,17 @@ export function FocusPage({
   }
   function pause() {
     const pausedAt = new Date().toISOString();
+    const pausedDuration =
+      saved.style === "stopwatch"
+        ? Math.max(0, Date.now() - (saved.endsAt ?? Date.now()))
+        : Math.max(0, (saved.endsAt ?? Date.now()) - Date.now());
+    const timerName =
+      saved.style === "pomodoro"
+        ? `${saved.mode === "focus" ? "Focus" : "Break"} timer`
+        : "Study timer";
+    setTimerAnnouncement(
+      `${timerName} paused at ${formatDuration(Math.floor(pausedDuration / 1000))} ${saved.style === "stopwatch" ? "elapsed" : "remaining"}.`,
+    );
     setSaved((state) => ({
       ...state,
       endsAt: null,
@@ -676,6 +740,7 @@ export function FocusPage({
     }));
   }
   function reset() {
+    setTimerAnnouncement("Timer reset.");
     setSaved((state) => ({
       ...state,
       endsAt: null,
@@ -739,6 +804,7 @@ export function FocusPage({
       reset();
       return;
     }
+    setTimerAnnouncement("Study session finished. Add notes, then save the session.");
     const finishAt = Date.now();
     setSaved((state) => ({
       ...state,
@@ -760,6 +826,7 @@ export function FocusPage({
   function saveFinishedSession(event: React.FormEvent) {
     event.preventDefault();
     if (!pendingSession) return;
+    setTimerAnnouncement("Study session saved.");
     setSaved((state) => ({
       ...state,
       endsAt: null,
@@ -1083,11 +1150,21 @@ export function FocusPage({
               style={{ strokeDashoffset: saved.style === "stopwatch" ? 1 - progress : progress }}
             />
           </svg>
-          <div className="focus-clock-reading">
+          <div className="focus-clock-reading" aria-hidden="true">
             <strong>{timeLabel}</strong>
             <span>{saved.style === "stopwatch" ? "elapsed" : "time left"}</span>
           </div>
         </button>
+        <span
+          className="sr-only"
+          role="timer"
+          aria-label={`${saved.style === "pomodoro" ? (saved.mode === "focus" ? "Focus" : "Break") : "Study"} timer`}
+        >
+          {timeLabel} {saved.style === "stopwatch" ? "elapsed" : "remaining"}
+        </span>
+        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {timerAnnouncement}
+        </p>
         <div className="study-subject-picker">
           <label className="focus-task-label">
             Study subject

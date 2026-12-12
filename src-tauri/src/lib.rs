@@ -10,13 +10,17 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let app_data = app.path().app_data_dir()?;
-            let connection =
-                database::connection::open_database(&app_data).map_err(std::io::Error::other)?;
-            app.manage(database::Database(std::sync::Mutex::new(connection)));
+            if !app.manage(database::startup::DatabaseStartup::default()) {
+                return Err(std::io::Error::other("register database startup state").into());
+            }
+            let startup = app.state::<database::startup::DatabaseStartup>();
+            let app_data_dir = app.path().app_data_dir().map_err(|error| error.to_string());
+            startup.open_and_manage(app.handle(), app_data_dir);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            database::startup::database_startup_status,
+            database::startup::database_retry_startup,
             commands::backup::export_backup,
             commands::backup::validate_backup,
             commands::backup::import_backup_replace,
@@ -49,6 +53,8 @@ pub fn run() {
             commands::google_auth::google_calendar_disconnect,
             commands::calendar_events::calendar_events_list,
             commands::calendar_events::calendar_event_create,
+            commands::calendar_events::calendar_event_update,
+            commands::calendar_events::calendar_event_delete,
             commands::calendar_events::calendar_events_sync,
         ])
         .run(tauri::generate_context!())

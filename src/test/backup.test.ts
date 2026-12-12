@@ -22,6 +22,7 @@ describe("backup summary validation", () => {
         todoItemsCount: 0,
         dailyCapturesCount: 0,
         calendarEventsCount: 4,
+        calendarBindingMatches: true,
       }),
     ).toEqual({
       exportedAt: "2026-11-18T10:00:00Z",
@@ -32,6 +33,7 @@ describe("backup summary validation", () => {
       todoItemsCount: 0,
       dailyCapturesCount: 0,
       calendarEventsCount: 4,
+      calendarBindingMatches: true,
     });
   });
 
@@ -46,6 +48,7 @@ describe("backup summary validation", () => {
     };
     expect(parseBackupSummary(valid).sourceSha256).toBe("a".repeat(64));
     expect(() => parseBackupSummary({ ...valid, sourceSha256: "not-a-hash" })).toThrow();
+    expect(() => parseBackupSummary({ ...valid, calendarBindingMatches: "yes" })).toThrow();
   });
 
   it("keeps legacy backups valid and defaults missing optional study data", () => {
