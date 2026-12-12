@@ -68,6 +68,13 @@ type Page = "dashboard" | "today" | "habits" | "journal" | "settings";
 type DashboardSection = "focus" | "habits";
 type Theme = "dark" | "light" | "system";
 type WelcomeStage = "name" | "greeting" | "main";
+const PAGE_LABELS: Record<Page, string> = {
+  dashboard: "Dashboard",
+  today: "Day detail",
+  habits: "Habits",
+  journal: "Journal",
+  settings: "Settings",
+};
 const THEME_STORAGE_KEY = "daymark.theme";
 const USER_NAME_STORAGE_KEY = "daymark.name";
 function loadWelcomeState(): { name: string; stage: WelcomeStage } {
@@ -222,6 +229,8 @@ export default function App() {
   const [welcome, setWelcome] = useState(loadWelcomeState);
   const [nameDraft, setNameDraft] = useState("");
   const [page, setPage] = useState<Page>("dashboard");
+  const [pageNavigationAnnouncement, setPageNavigationAnnouncement] = useState("");
+  const pageNavigationPendingRef = useRef(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [dashboardSection, setDashboardSection] = useState<DashboardSection>("focus");
   const dashboardTabRefs = useRef<Record<DashboardSection, HTMLButtonElement | null>>({
@@ -275,6 +284,7 @@ export default function App() {
   const previousHabitFocusRef = useRef<HTMLElement | null>(null);
   const closeHabitFormRef = useRef<() => void>(() => {});
   const [deleteConfirmation, setDeleteConfirmation] = useState<Habit | null>(null);
+  const [deleteError, setDeleteError] = useState("");
   const [deletingHabit, setDeletingHabit] = useState(false);
   const mainContentRef = useRef<HTMLElement>(null);
   const deleteDialogRef = useRef<HTMLElement>(null);
@@ -321,6 +331,12 @@ export default function App() {
     setDashboardSection(nextSection);
   }
   useScrollReveal();
+  useEffect(() => {
+    if (!pageNavigationPendingRef.current) return;
+    pageNavigationPendingRef.current = false;
+    mainContentRef.current?.focus({ preventScroll: true });
+    setPageNavigationAnnouncement(`Page changed to ${PAGE_LABELS[page]}.`);
+  }, [page]);
   useEffect(() => {
     function onShortcut(event: KeyboardEvent) {
       if (
@@ -957,11 +973,13 @@ export default function App() {
     await saveForDate(habit, date, completed, value);
   }
   async function remove(habit: Habit) {
+    setDeleteError("");
     setDeleteConfirmation(habit);
   }
   async function confirmRemove() {
     if (!deleteConfirmation || deletingHabit) return;
     const habit = deleteConfirmation;
+    setDeleteError("");
     setDeletingHabit(true);
     try {
       await habitsApi.remove(habit.id);
@@ -972,7 +990,7 @@ export default function App() {
       await reloadHabits();
       await reloadMonth();
     } catch (reason) {
-      setError(errorMessage(reason));
+      setDeleteError(errorMessage(reason));
     } finally {
       setDeletingHabit(false);
     }
@@ -1045,6 +1063,7 @@ export default function App() {
   async function changePage(nextPage: Page) {
     if (nextPage === page) return;
     if ((page === "today" || page === "journal") && !(await flushJournalForDateChange())) return;
+    pageNavigationPendingRef.current = true;
     setPage(nextPage);
   }
   const quickCommands: QuickCommand[] = [
@@ -1233,9 +1252,12 @@ export default function App() {
         </nav>
         <div className="rail-bottom">
           <SunMoon size={18} aria-hidden="true" />
-          <span>Private on this device</span>
+          <span>Stored here · optional Google Calendar sync</span>
         </div>
       </aside>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {pageNavigationAnnouncement}
+      </p>
       <main ref={mainContentRef} className="main-content" data-page={page} key={page} tabIndex={-1}>
         {page === "dashboard" && (
           <div className="dashboard-greeting" data-scroll-reveal>
@@ -1408,6 +1430,9 @@ export default function App() {
                       void (async () => {
                         if (parsedDate && !(await flushJournalForDateChange())) return;
                         if (parsedDate) setSelectedDate(parsedDate);
+                        if (mainContentRef.current?.dataset.page !== "today") {
+                          pageNavigationPendingRef.current = true;
+                        }
                         setPage("today");
                       })();
                     }}
@@ -1447,6 +1472,7 @@ export default function App() {
                               key={kind}
                               type="button"
                               className={captureKind === kind ? "active" : ""}
+                              aria-pressed={captureKind === kind}
                               onClick={() => setCaptureKind(kind)}
                             >
                               {kind[0].toUpperCase() + kind.slice(1)}
@@ -1546,6 +1572,7 @@ export default function App() {
                         key={kind}
                         type="button"
                         className={captureKind === kind ? "active" : ""}
+                        aria-pressed={captureKind === kind}
                         onClick={() => setCaptureKind(kind)}
                       >
                         {kind[0].toUpperCase() + kind.slice(1)}
@@ -1914,12 +1941,13 @@ export default function App() {
                     onChange={(event) => setForm({ ...form, name: event.target.value })}
                   />
                 </label>
-                <label>
-                  How do you want to track it?
+                <div className="habit-form-field">
+                  <span>How do you want to track it?</span>
                   <span className="habit-type-switch" role="group" aria-label="Habit tracking type">
                     <button
                       type="button"
                       className={form.target === null ? "active" : ""}
+                      aria-pressed={form.target === null}
                       onClick={() => setForm({ ...form, target: null, unit: null })}
                     >
                       ✓ Check off
@@ -1927,12 +1955,13 @@ export default function App() {
                     <button
                       type="button"
                       className={form.target !== null ? "active" : ""}
+                      aria-pressed={form.target !== null}
                       onClick={() => setForm({ ...form, target: form.target ?? 1 })}
                     >
                       # Count toward a target
                     </button>
                   </span>
-                </label>
+                </div>
                 {form.target !== null && (
                   <>
                     <label>
@@ -1959,9 +1988,10 @@ export default function App() {
                     </label>
                   </>
                 )}
-                <label>
-                  Tracking period
+                <div className="habit-form-field">
+                  <label htmlFor="habit-tracking-period">Tracking period</label>
                   <select
+                    id="habit-tracking-period"
                     value={form.endsOn ? "custom" : "ongoing"}
                     onChange={(event) => {
                       const value = event.target.value;
@@ -1981,19 +2011,27 @@ export default function App() {
                     <option value="custom">Choose an end date</option>
                   </select>
                   {form.endsOn && (
-                    <input
-                      type="date"
-                      value={form.endsOn}
-                      min={form.startsOn ?? date}
-                      onChange={(event) => setForm({ ...form, endsOn: event.target.value || null })}
-                    />
+                    <>
+                      <label className="sr-only" htmlFor="habit-end-date">
+                        Habit end date
+                      </label>
+                      <input
+                        id="habit-end-date"
+                        type="date"
+                        value={form.endsOn}
+                        min={form.startsOn ?? date}
+                        onChange={(event) =>
+                          setForm({ ...form, endsOn: event.target.value || null })
+                        }
+                      />
+                    </>
                   )}
                   <small className="form-helper">
                     {form.endsOn
                       ? `Tracks through ${new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric" }).format(new Date(`${form.endsOn}T12:00:00`))}.`
                       : "No end date — this habit stays active until you archive it."}
                   </small>
-                </label>
+                </div>
                 <label>
                   Color
                   <input
@@ -2034,6 +2072,11 @@ export default function App() {
                   <strong>{deleteConfirmation.name}</strong> and its completion history will be
                   permanently removed.
                 </p>
+                {deleteError && (
+                  <p className="error-message delete-confirm-error" role="alert">
+                    {deleteError}
+                  </p>
+                )}
                 <div className="delete-confirm-actions">
                   <button
                     ref={deleteCancelButtonRef}

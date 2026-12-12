@@ -62,6 +62,129 @@ afterEach(() => {
 });
 
 describe("Daymark shell accessibility", () => {
+  it("exposes the selected habit mode and labels a custom end date", async () => {
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Habits" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add habit" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Add a habit" });
+    const checkOff = within(dialog).getByRole("button", { name: /Check off/ });
+    const countTowardTarget = within(dialog).getByRole("button", {
+      name: /Count toward a target/,
+    });
+    expect(checkOff.getAttribute("aria-pressed")).toBe("true");
+    expect(countTowardTarget.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(countTowardTarget);
+    expect(checkOff.getAttribute("aria-pressed")).toBe("false");
+    expect(countTowardTarget.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.change(within(dialog).getByLabelText("Tracking period"), {
+      target: { value: "custom" },
+    });
+    const endDate = within(dialog).getByLabelText("Habit end date") as HTMLInputElement;
+    expect(endDate.type).toBe("date");
+  });
+
+  it("announces the selected capture kind in both capture controls", async () => {
+    const habit = {
+      id: "habit-capture-a11y",
+      name: "Read daily",
+      target: null,
+      unit: null,
+      color: "#89A9CC",
+      startsOn: todayKey,
+      endsOn: null,
+      archivedAt: null,
+      createdAt: `${todayKey}T09:00:00.000Z`,
+      updatedAt: `${todayKey}T09:00:00.000Z`,
+    };
+    invokeMock.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "habit_list":
+          return [habit];
+        case "habit_entries_list":
+        case "mood_entries_list":
+        case "mood_entries_list_range":
+        case "todo_items_list":
+        case "daily_captures_list":
+        case "calendar_events_list":
+          return [];
+        case "journal_entry_get":
+          return null;
+        default:
+          return undefined;
+      }
+    });
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("tab", { name: "Habits" }));
+
+    const dashboardCapture = screen.getAllByRole("group", { name: "Capture type" })[0];
+    const dashboardMoment = within(dashboardCapture).getByRole("button", { name: "Moment" });
+    expect(
+      within(dashboardCapture)
+        .getByRole("button", { name: "Thought" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    fireEvent.click(dashboardMoment);
+    expect(dashboardMoment.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Journal" }));
+    const journalCapture = screen.getByRole("group", { name: "Capture type" });
+    expect(
+      within(journalCapture).getByRole("button", { name: "Moment" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    const reminder = within(journalCapture).getByRole("button", { name: "Reminder" });
+    fireEvent.click(reminder);
+    expect(reminder.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("moves focus and announces a day opened from the habits calendar", async () => {
+    const habit = {
+      id: "habit-calendar-focus",
+      name: "Read daily",
+      target: null,
+      unit: null,
+      color: "#89A9CC",
+      startsOn: todayKey,
+      endsOn: null,
+      archivedAt: null,
+      createdAt: `${todayKey}T09:00:00.000Z`,
+      updatedAt: `${todayKey}T09:00:00.000Z`,
+    };
+    invokeMock.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "habit_list":
+          return [habit];
+        case "habit_entries_list":
+        case "mood_entries_list":
+        case "mood_entries_list_range":
+        case "todo_items_list":
+        case "daily_captures_list":
+        case "calendar_events_list":
+          return [];
+        case "journal_entry_get":
+          return null;
+        default:
+          return undefined;
+      }
+    });
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("tab", { name: "Habits" }));
+
+    const dateButton = document.querySelector<HTMLButtonElement>(".day-header-button");
+    expect(dateButton).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(dateButton as HTMLButtonElement);
+      await Promise.resolve();
+    });
+
+    const pageContent = document.querySelector("main.main-content");
+    expect(pageContent?.getAttribute("data-page")).toBe("today");
+    expect(document.activeElement).toBe(pageContent);
+    expect(screen.getByText("Page changed to Day detail.")).toBeTruthy();
+  });
+
   it("contains keyboard focus in the habit-delete alert and restores the opener", async () => {
     const habit = {
       id: "habit-delete-a11y",
@@ -166,6 +289,56 @@ describe("Daymark shell accessibility", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Delete$/ })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("announces a habit deletion failure inside the confirmation alert", async () => {
+    const habit = {
+      id: "habit-delete-failure",
+      name: "Meditate",
+      target: null,
+      unit: null,
+      color: "#89A9CC",
+      startsOn: todayKey,
+      endsOn: null,
+      archivedAt: null,
+      createdAt: `${todayKey}T09:00:00.000Z`,
+      updatedAt: `${todayKey}T09:00:00.000Z`,
+    };
+    invokeMock.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "habit_list":
+          return [habit];
+        case "habit_delete":
+          throw new Error("Could not delete this habit.");
+        case "habit_entries_list":
+        case "mood_entries_list":
+        case "mood_entries_list_range":
+        case "todo_items_list":
+        case "daily_captures_list":
+        case "calendar_events_list":
+          return [];
+        case "journal_entry_get":
+          return null;
+        default:
+          return undefined;
+      }
+    });
+    await renderReadyApp();
+    fireEvent.click(screen.getByRole("button", { name: "Habits" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/ }));
+
+    const dialog = screen.getByRole("alertdialog", { name: "Delete this habit?" });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete habit" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(within(dialog).getByRole("alert").textContent).toBe("Could not delete this habit.");
+    expect(
+      (within(dialog).getByRole("button", { name: "Delete habit" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(screen.getByRole("alertdialog", { name: "Delete this habit?" })).toBe(dialog);
   });
 
   it("Escape cancels only the nested delete alert inside the habit editor", async () => {

@@ -88,6 +88,7 @@ describe("Daymark shell", () => {
   it("opens on the Focus dashboard with a collapsed, expandable sidebar", () => {
     renderReadyApp();
     expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
+    expect(screen.getByText("Stored here · optional Google Calendar sync")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Focus" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("button", { name: "Previous week" })).toBeTruthy();
     const expand = screen.getByRole("button", { name: "Expand sidebar" });
@@ -101,6 +102,20 @@ describe("Daymark shell", () => {
     ).toBe("false");
     fireEvent.click(screen.getByRole("tab", { name: "Habits" }));
     expect(screen.getByRole("heading", { name: "Start with one small habit." })).toBeTruthy();
+  });
+
+  it("moves focus into and announces the selected page after sidebar navigation", () => {
+    renderReadyApp();
+    const settingsNavigation = screen.getByRole("button", { name: "Settings" });
+    settingsNavigation.focus();
+    fireEvent.click(settingsNavigation);
+
+    const pageContent = document.querySelector("main.main-content");
+    expect(document.activeElement).toBe(pageContent);
+    const announcement = screen.getByText("Page changed to Settings.");
+    expect(announcement.getAttribute("role")).toBe("status");
+    expect(announcement.getAttribute("aria-live")).toBe("polite");
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
   });
 
   it("marks dashboard sections and a secondary-page header for scroll reveal", () => {

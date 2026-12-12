@@ -76,6 +76,7 @@ describe("scroll reveal", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("attaches after the welcome screen is replaced by the main page", async () => {
@@ -151,5 +152,64 @@ describe("scroll reveal", () => {
     expect(FakeIntersectionObserver.instances).toHaveLength(0);
     expect(target.classList.contains("scroll-reveal")).toBe(false);
     expect(target.classList.contains("is-revealed")).toBe(false);
+  });
+
+  it("starts and stops reveal observers when the reduced-motion preference changes", async () => {
+    let reducedMotion = true;
+    let changeListener: ((event: MediaQueryListEvent) => void) | null = null;
+    const mediaPreference = {
+      get matches() {
+        return reducedMotion;
+      },
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(
+        (_type: string, listener: EventListenerOrEventListenerObject | null) => {
+          if (typeof listener === "function") {
+            changeListener = listener as (event: MediaQueryListEvent) => void;
+          }
+        },
+      ),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    } as unknown as MediaQueryList;
+    vi.spyOn(window, "matchMedia").mockReturnValue(mediaPreference);
+
+    render(<RevealTestApp stage="main" page="dashboard" />);
+    const target = screen.getByTestId("reveal-target-dashboard");
+    expect(FakeIntersectionObserver.instances).toHaveLength(0);
+    expect(target.classList.contains("scroll-reveal")).toBe(false);
+
+    act(() => {
+      reducedMotion = false;
+      changeListener?.({ matches: false } as MediaQueryListEvent);
+    });
+    const firstObserver = FakeIntersectionObserver.instances[0];
+    await waitFor(() => expect(firstObserver.targets.has(target)).toBe(true));
+    act(() => firstObserver.trigger(target, true));
+    expect(target.classList.contains("is-revealed")).toBe(true);
+
+    act(() => {
+      reducedMotion = true;
+      changeListener?.({ matches: true } as MediaQueryListEvent);
+    });
+    expect(firstObserver.targets.size).toBe(0);
+    expect(target.classList.contains("scroll-reveal")).toBe(false);
+    expect(target.classList.contains("is-revealed")).toBe(false);
+
+    act(() => {
+      reducedMotion = false;
+      changeListener?.({ matches: false } as MediaQueryListEvent);
+    });
+    const resumedObserver = FakeIntersectionObserver.instances[1];
+    await waitFor(() => expect(resumedObserver.targets.has(target)).toBe(true));
+    act(() => resumedObserver.trigger(target, true));
+    expect(target.classList.contains("is-revealed")).toBe(true);
+    act(() => resumedObserver.trigger(target, false));
+    expect(target.classList.contains("is-revealed")).toBe(false);
+    act(() => resumedObserver.trigger(target, true));
+    expect(target.classList.contains("is-revealed")).toBe(true);
   });
 });
