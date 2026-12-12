@@ -192,6 +192,38 @@ describe("Planner period navigation", () => {
 });
 
 describe("Planner active study blocks", () => {
+  it("renders a saved 30-second study session at its real time with a small calendar block", () => {
+    const date = localToday();
+    const startedAt = new Date(`${date}T10:00:30`);
+    const endedAt = new Date(startedAt.getTime() + 30_000);
+    localStorage.setItem(
+      STUDY_STORAGE_KEY,
+      JSON.stringify({
+        subjects: [],
+        sessions: [
+          {
+            id: "short-study",
+            startedAt: startedAt.toISOString(),
+            endedAt: endedAt.toISOString(),
+            durationSeconds: 30,
+            notes: "Quick review",
+            activeSegments: [{ startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString() }],
+          },
+        ],
+      }),
+    );
+
+    const { container } = render(<PlannerPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Day" }));
+
+    const block = container.querySelector<HTMLButtonElement>(".study-block");
+    expect(block?.getAttribute("aria-label")).toBe("General study, 10:00 to 10:01, 00:30");
+    expect(block?.title).toBe("General study · 10:00–10:01 · 00:30");
+    expect(Number.parseFloat(block?.style.top ?? "NaN")).toBeCloseTo((600 / 1440) * 100, 3);
+    expect(Number.parseFloat(block?.style.height ?? "NaN")).toBeCloseTo(0.36, 3);
+    expect(Number.parseFloat(block?.style.height ?? "NaN")).toBeLessThan(1);
+  });
+
   it("renders separate 10-minute blocks for separated active intervals and opens the shared session", () => {
     const date = localToday();
     const firstStart = new Date(`${date}T10:00:00`);

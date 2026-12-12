@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
@@ -866,7 +867,15 @@ describe("new rendered Daymark flows", () => {
     ).length;
     fireEvent.click(screen.getByRole("button", { name: "Save check-in" }));
     await act(async () => {});
-    expect(document.querySelector(".mood-point-overlap")).toBeTruthy();
+    const overlap = document.querySelector(".mood-point-overlap");
+    expect(overlap).toBeTruthy();
+    expect(overlap?.querySelector(".mood-point-overlap-ring")).toBeTruthy();
+    expect(overlap?.querySelector(".mood-point-overlap-core")).toBeTruthy();
+    const styles = readFileSync("src/styles/globals.css", "utf8");
+    const ringRule = styles.match(/\.mood-point-overlap-ring\s*\{([^}]+)\}/)?.[1];
+    const coreRule = styles.match(/\.mood-point-overlap-core\s*\{([^}]+)\}/)?.[1];
+    expect(ringRule).toMatch(/stroke:\s*var\(--danger\)/);
+    expect(coreRule).toMatch(/fill:\s*var\(--success\)/);
     expect(
       invokeMock.mock.calls.filter(([command]) => command === "mood_entries_list_range").length,
     ).toBeGreaterThan(rangeCallsBeforeSave);
