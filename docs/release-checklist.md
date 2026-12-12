@@ -43,7 +43,12 @@ Treat a release as ready only when the full checklist has passed on the exact co
 
 - [ ] Configure a public Desktop OAuth client ID as the GitHub Actions variable `VITE_GOOGLE_CALENDAR_CLIENT_ID` for the Windows release workflow, and enable the Google Calendar API. Never ship a client secret.
 - [ ] Complete consent-screen setup for the intended audience and publish the privacy notice URL.
-- [ ] Test connect/disconnect, imported timed and all-day events, Daymark-created events, repeated sync without duplicates, edits/removals, token expiry, and account switching with a real test account.
+- [ ] With a real test account that has no Daymark calendar, connect and sync; verify Daymark creates its dedicated calendar. On a second sync, verify it reuses the correctly marked calendar, and verify it does not adopt an unrelated calendar that is only named “Daymark.”
+- [ ] Test OAuth consent and recovery with a real test account: cancel and deny consent, try a build with missing/invalid client configuration, and revoke/expire a token. Verify each failure is clearly reported, credentials are not exposed, and reconnect restores sync when appropriate.
+- [ ] Import timed and all-day events, create timed and all-day events in Daymark, and repeat syncs to verify fields, stable IDs, and no duplicates.
+- [ ] Edit and delete events in the dedicated Daymark Google Calendar, then sync and verify supported Google-side changes/removals appear correctly in Daymark. Events in unrelated Google calendars are out of scope. Daymark does not currently offer local event editing or deletion; do not treat local edit/delete propagation as a supported release feature.
+- [ ] Switch from Google account A to account B. Verify A’s imported events and sync cursor are cleared, local Daymark-created events remain on this device and can be sent to B’s dedicated calendar, and A’s imported events/account state do not appear in B or in backups.
+- [ ] Compare the consent screen, requested OAuth scopes, published privacy notice, and observed Google requests against the shipped implementation. Verify only the dedicated Daymark calendar’s event data is read or written, and unrelated calendars and non-calendar records are left untouched/local.
 - [ ] Verify that events are limited to the dedicated Daymark calendar and that tasks, study sessions, weekly target, habits, mood/energy, journal entries, and daily captures remain local.
 - [ ] Do not advertise live Google sync as supported if it has not been tested on the release build.
 
