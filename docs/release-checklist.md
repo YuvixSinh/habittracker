@@ -33,7 +33,10 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Keep the GitHub Actions release draft unpublished until it is signed and the rest of this checklist is complete; the current workflow intentionally produces unsigned artifacts.
 - [ ] Sign the installer and executable with the release publisher's code-signing certificate; verify the signature and SmartScreen publisher identity.
 - [ ] Test install, launch, uninstall, and reinstall. Confirm where data is kept and whether uninstall preserves or removes it.
-- [ ] Record the artifact name, size, SHA-256 checksum, and signature status.
+- [ ] On a clean Windows account using a standard, non-administrator user, verify the current-user NSIS installer completes without elevation, installs under that account's `%LOCALAPPDATA%` rather than `Program Files`, and keeps its shortcuts and uninstall entry scoped to that account.
+- [ ] With a newer Daymark version installed, run an older NSIS installer over it and verify that the in-place downgrade is rejected. Record the interactive and silent/update-mode behavior; if rolling back requires uninstalling first, verify the uninstall's data-preservation choice as well.
+- [ ] Verify that NSIS **Delete app data** removes only Daymark app-data directories; the current uninstaller leaves the Google OAuth credential in Windows Credential Manager. Tell users to disconnect Google Calendar before uninstalling if they want the credential removed. Do not claim full credential deletion until an opt-in, failure-reporting cleanup is implemented and tested.
+- [ ] Verify the uploaded `<installer>.sha256` sidecar against the downloaded installer with `Get-FileHash -Algorithm SHA256`; record the artifact name, size, checksum, and signature status. The sidecar detects accidental corruption but is not an independent signature.
 - [ ] Publish release notes with the tested version, compatibility requirements, known limitations, and checksum.
 
 ## Google Calendar, when enabled

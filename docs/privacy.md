@@ -8,19 +8,21 @@ Daymark has no user account. Habit records and history, mood and energy entries,
 
 Local database files are not encrypted by Daymark. Protect the Windows account and device that contain them. JSON backup files are also plaintext; store them securely and share them only when you intend to share their contents. Backup format v6 includes Daymark-created calendar events and optional Focus study data (sessions and subjects). It excludes Google-imported events and Google account identifiers, credentials, and sync state. Check the import preview before restoring a file.
 
-Google OAuth credentials are stored in the current Windows user's Credential Manager, separately from the SQLite database and webview storage.
+Google OAuth credentials are stored in the current Windows user's Credential Manager, separately from the SQLite database and webview storage. The SQLite database also stores the dedicated Daymark Google Calendar ID and its incremental-sync token, along with imported Google events and sync markers for Daymark-created events. These identifiers and sync details are local app data; they are not included in JSON backups.
+
+The Windows NSIS uninstaller's optional **Delete app data** choice removes the app's `%APPDATA%` and `%LOCALAPPDATA%` data directories, but it does not currently remove the separate Google OAuth credential from Credential Manager. To remove that credential, disconnect Google Calendar in Daymark before uninstalling. This distinction must be made clear to users until the installer can safely remove the credential only when they explicitly choose to delete app data.
 
 ## Optional Google Calendar event sync
 
-Google Calendar is optional. Daymark uses OAuth with PKCE in the system browser and a dedicated calendar marked for Daymark. The Sync action imports events from that calendar and sends pending Daymark-created events. Creating a Planner event while connected also triggers an immediate sync, which sends its title, dates/times, optional details, and optional location to Google and may import Google-side changes. Later imports and refreshes require the user's Sync action.
+Google Calendar is optional. Daymark uses OAuth with PKCE in the system browser and a dedicated calendar marked for Daymark. On the first sync, if that calendar is not already present, Daymark creates a calendar named “Daymark” in the connected Google account. The Sync action imports events from that calendar and sends pending Daymark-created events. Creating a Planner event while connected also triggers an immediate sync, which sends its title, dates/times, optional details, and optional location to Google and may import Google-side changes. Later imports and refreshes require the user's Sync action.
 
-The app reads the calendar-list metadata needed to locate the dedicated calendar; it does not import event data from other calendars. Only calendar events are synced. Habits, mood and energy check-ins, journal entries, daily captures, tasks, study sessions, and the weekly study target are not sent to Google. Activity/mood comparisons are calculated from local check-ins and are not transmitted. Disconnecting or reconnecting clears imported Google events and sync state while keeping Daymark-created local events on the device.
+The app reads calendar-list metadata needed to locate the dedicated calendar; it does not import event data from other calendars. Only calendar events are synced. Habits, mood and energy check-ins, journal entries, daily captures, tasks, study sessions, and the weekly study target are not sent to Google. Activity/mood comparisons are calculated from local check-ins and are not transmitted. Disconnecting or reconnecting clears imported Google events and sync state while keeping Daymark-created local events on the device. When disconnecting, Daymark also attempts to revoke the Google OAuth token. If Google cannot confirm revocation, Daymark still disconnects locally and removes the saved credential, but reports that remote revocation could not be confirmed.
 
 Live sign-in and sync require a configured public Desktop OAuth client ID. No client secret should be created, bundled, or shipped.
 
 ## Network behavior
 
-The current repository uses network requests for explicit Google Calendar connection and sync operations. A source search found no advertising or third-party analytics/telemetry SDKs. Daymark's local charts and summaries are computed from local records.
+The current repository sends network requests to Google for account connection, token refresh or revocation, Calendar sync, and the automatic sync triggered when a Planner event is created while connected. A source search found no advertising or third-party analytics/telemetry SDKs. Daymark's local charts and summaries are computed from local records.
 
 The packaged content security policy allows bundled local assets and Tauri IPC; it does not permit remote scripts, images, or fonts. Recheck network behavior on the exact release commit before distributing the app.
 
