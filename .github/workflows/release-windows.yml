@@ -164,10 +164,19 @@ jobs:
           INSTALLER_NAME: ${{ needs.build.outputs.installer_name }}
         run: |
           function Assert-ReleaseTagCommit {
-            if ($env:GITHUB_REF_TYPE -ne 'tag') { return }
+            param([switch]$AllowMissing)
 
-            $tagRefJson = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:RELEASE_TAG"
-            if ($LASTEXITCODE -ne 0) { throw "Could not resolve release tag $env:RELEASE_TAG from GitHub." }
+            $tagRefJson = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:RELEASE_TAG" 2>&1
+            $tagRefExitCode = $LASTEXITCODE
+            if ($tagRefExitCode -ne 0) {
+              $tagRefError = $tagRefJson -join "`n"
+              $isMissingTag = (
+                $tagRefError -match '"message"\s*:\s*"Not Found"' -or
+                $tagRefError -match '(?i)HTTP\s+404\b'
+              )
+              if ($AllowMissing -and $isMissingTag) { return $false }
+              throw "Could not resolve release tag $env:RELEASE_TAG from GitHub. $tagRefError"
+            }
             $target = ($tagRefJson | ConvertFrom-Json).object
             for ($depth = 0; $target.type -eq 'tag'; $depth++) {
               if ($depth -ge 8) { throw "Release tag $env:RELEASE_TAG exceeds the annotated-tag nesting limit." }
@@ -178,24 +187,32 @@ jobs:
             if ($target.type -ne 'commit' -or $target.sha -ne $env:GITHUB_SHA) {
               throw "Release tag $env:RELEASE_TAG no longer points to this verified commit ($env:GITHUB_SHA)."
             }
+            return $true
           }
 
-          Assert-ReleaseTagCommit
           $existingDraft = gh release view $env:RELEASE_TAG --json isDraft --jq '.isDraft' 2>$null
           $viewExitCode = $LASTEXITCODE
           if ($viewExitCode -eq 0) {
+            Assert-ReleaseTagCommit | Out-Null
             if ($existingDraft -ne 'true') {
               throw "Release $env:RELEASE_TAG is already published; refusing to replace its assets."
             }
           } else {
             $releaseNotes = 'UNSIGNED TEST BUILD. Do not publish until the Windows installer is code-signed, installed and tested on a clean account, and the release checklist and complete third-party notices are finished. Google Calendar sync is unavailable unless this build was configured with the public OAuth client ID.'
-            Assert-ReleaseTagCommit
+            if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+              Assert-ReleaseTagCommit -AllowMissing | Out-Null
+            } else {
+              Assert-ReleaseTagCommit | Out-Null
+            }
             gh release create $env:RELEASE_TAG --draft --title "Daymark $env:RELEASE_VERSION" --notes $releaseNotes --target $env:GITHUB_SHA
             if ($LASTEXITCODE -ne 0) { throw "Could not create draft release $env:RELEASE_TAG." }
+            # gh release create can create the tag for a manual dispatch. Resolve it
+            # again before any asset upload so a moved or mismatched tag is rejected.
+            Assert-ReleaseTagCommit | Out-Null
           }
 
           foreach ($asset in @($env:INSTALLER_NAME, "$env:INSTALLER_NAME.sha256")) {
-            Assert-ReleaseTagCommit
+            Assert-ReleaseTagCommit | Out-Null
             $assetPath = Join-Path "release-assets" $asset
             gh release upload $env:RELEASE_TAG $assetPath --clobber
             if ($LASTEXITCODE -ne 0) { throw "Could not upload release asset $asset." }
