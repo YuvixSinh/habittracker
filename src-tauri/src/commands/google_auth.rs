@@ -15,10 +15,12 @@ use crate::database::Database;
 
 const AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
-const AUTH_SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+const AUTH_SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/tasks";
 const CREDENTIAL_TARGET: &str = "Daymark.GoogleCalendar.OAuth";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_OAUTH_TOKEN_BLOB_BYTES: usize = 64 * 1024;
+const GOOGLE_CLIENT_SECRET: Option<&str> =
+    include!(concat!(env!("OUT_DIR"), "/daymark_google_client_secret.rs"));
 const AUTH_STATUS_READ_ERROR: &str =
     "Could not check Google Calendar sign-in status. Retry the status check.";
 
@@ -35,6 +37,25 @@ fn begin_google_calendar_account_action() -> u64 {
     GOOGLE_CALENDAR_ACCOUNT_ACTION_GENERATION
         .fetch_add(1, Ordering::AcqRel)
         .wrapping_add(1)
+}
+
+fn configured_client_secret() -> Option<&'static str> {
+    GOOGLE_CLIENT_SECRET
+        .map(str::trim)
+        .filter(|secret| !secret.is_empty())
+}
+
+fn token_request_form<'a>(
+    mut fields: Vec<(&'a str, &'a str)>,
+    client_secret: Option<&'a str>,
+) -> Vec<(&'a str, &'a str)> {
+    if let Some(secret) = client_secret
+        .map(str::trim)
+        .filter(|secret| !secret.is_empty())
+    {
+        fields.push(("client_secret", secret));
+    }
+    fields
 }
 
 fn is_current_google_calendar_account_action(generation: u64) -> bool {
@@ -238,11 +259,14 @@ pub async fn google_access_token() -> Result<String, String> {
     };
     let response = http_client()?
         .post(TOKEN_ENDPOINT)
-        .form(&[
-            ("client_id", tokens.client_id.as_str()),
-            ("refresh_token", refresh_token.as_str()),
-            ("grant_type", "refresh_token"),
-        ])
+        .form(&token_request_form(
+            vec![
+                ("client_id", tokens.client_id.as_str()),
+                ("refresh_token", refresh_token.as_str()),
+                ("grant_type", "refresh_token"),
+            ],
+            configured_client_secret(),
+        ))
         .send()
         .await
         .map_err(|error| format!("Could not refresh Google sign-in: {error}"))?;
@@ -401,13 +425,16 @@ fn wait_for_callback(
 async fn exchange_code(pending: PendingOAuth, client_id: String) -> Result<OAuthTokens, String> {
     let response = http_client()?
         .post(TOKEN_ENDPOINT)
-        .form(&[
-            ("client_id", client_id.as_str()),
-            ("code", pending.code.as_str()),
-            ("code_verifier", pending.verifier.as_str()),
-            ("redirect_uri", pending.redirect_uri.as_str()),
-            ("grant_type", "authorization_code"),
-        ])
+        .form(&token_request_form(
+            vec![
+                ("client_id", client_id.as_str()),
+                ("code", pending.code.as_str()),
+                ("code_verifier", pending.verifier.as_str()),
+                ("redirect_uri", pending.redirect_uri.as_str()),
+                ("grant_type", "authorization_code"),
+            ],
+            configured_client_secret(),
+        ))
         .send()
         .await
         .map_err(|error| format!("Could not finish Google sign-in: {error}"))?;
@@ -788,6 +815,24 @@ mod tests {
     fn token_response_never_requires_a_client_secret() {
         let response: TokenResponse = serde_json::from_str(r#"{"access_token":"access","expires_in":3600,"refresh_token":"refresh","token_type":"Bearer"}"#).unwrap();
         assert_eq!(response.refresh_token.as_deref(), Some("refresh"));
+    }
+
+    #[test]
+    fn token_request_form_includes_a_nonempty_optional_client_secret() {
+        let fields = vec![("client_id", "client-id"), ("grant_type", "refresh_token")];
+
+        let without_secret = token_request_form(fields.clone(), None);
+        assert_eq!(without_secret, fields);
+
+        let with_secret = token_request_form(fields, Some("desktop-client-secret"));
+        assert_eq!(
+            with_secret.last(),
+            Some(&("client_secret", "desktop-client-secret"))
+        );
+        assert_eq!(
+            token_request_form(vec![("client_id", "client-id")], Some("  ")),
+            vec![("client_id", "client-id")]
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Complete third-party notices for all distributed components, then include the complete notice file in the installed app or alongside every distributed installer. Local build artifacts identify NSIS 3.13 with LZMA compression, Tauri's `nsis_tauri_utils` plugin 0.5.3, and WebView2 Evergreen bootstrapper 1.3.327.23; see `THIRD-PARTY-NOTICES.md` for evidence and upstream links. Confirm these versions against a freshly built exact release candidate, review the applicable NSIS/LZMA, plugin, and Microsoft terms, and include required notices. This draft is not legal clearance or complete installer notice coverage.
 - [ ] Confirm and document the creator/rightsholder and redistribution permission for the Daymark icon artwork; retain any required attribution.
 - [ ] Verify every advertised feature is present and working in the release build; label optional or unavailable integrations accurately.
-- [ ] Verify the Google OAuth request uses only the documented Calendar scopes, CalendarList discovery requests only `items(id,summary,description),nextPageToken`, and event reads/writes target only the dedicated Daymark calendar.
+- [ ] Verify the Google OAuth request uses the documented Calendar and Tasks scopes; CalendarList discovery requests only `items(id,summary,description),nextPageToken`; calendar event reads/writes target only the dedicated Daymark calendar; Google Tasks calls list task data and update completion only.
 
 ## Verification
 
@@ -27,7 +27,7 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Verify a first launch with no saved name asks for a name, then verify a returning launch shows the saved-name greeting before the dashboard for about 4.5 seconds.
 - [ ] Verify changing the saved name from the dashboard updates the next greeting, the D logo returns to the dashboard, and reduced-motion preference skips the greeting hold.
 - [ ] Visually review the unchanged welcome emoji hand and subtle page-edge glow in the Windows build, including its lower-right entrance, waving motion, and transition to the dashboard. Record any difference from the accepted design before release.
-- [ ] Verify dashboard navigation, date navigation, habit create/edit/archive, mood and energy check-in, journal save/restore, daily captures, tasks (including moving an unfinished task to tomorrow), timer controls/session notes, planner views, backups, and restore.
+- [ ] Verify dashboard navigation, date navigation, habit create/edit/archive, mood and energy check-in, journal save/restore, daily captures, local tasks (including moving an unfinished task to tomorrow), Google Tasks snapshot and completion toggles, timed Daymark task calendar mirroring, timer controls/session notes, planner views, backups, and restore.
 - [ ] Verify weekly study target set/edit/clear and week-to-date progress; confirm the target is local and is not included in JSON backup/restore.
 - [ ] Verify the activity/mood insight uses distinct check-in dates, appears only when both comparison groups have at least three dates, and describes association without implying cause.
 - [ ] Manually review scroll reveal page by page: after greeting completion, inspect each page's topbar, main sections, and controls; scroll down repeatedly to confirm reveal replays, scroll up to confirm reverse behavior, and navigate away/back to confirm it survives page-root replacement. Verify reduced-motion behavior and visible keyboard focus while doing this pass.
@@ -52,18 +52,21 @@ Treat a release as ready only when the full checklist has passed on the exact co
 - [ ] Verify the uploaded `<installer>.sha256` sidecar against the downloaded installer with `Get-FileHash -Algorithm SHA256`; record the artifact name, size, checksum, and signature status. The sidecar detects accidental corruption but is not an independent signature.
 - [ ] Publish release notes with the tested version, compatibility requirements, known limitations, and checksum.
 
-## Google Calendar, when enabled
+## Google Calendar and Google Tasks, when enabled
 
-- [ ] Configure a public Desktop OAuth client ID as the GitHub Actions variable `VITE_GOOGLE_CALENDAR_CLIENT_ID` for the Windows release workflow, and enable the Google Calendar API. Never ship a client secret.
+- [ ] Configure a Desktop OAuth client ID as the GitHub Actions variable `VITE_GOOGLE_CALENDAR_CLIENT_ID` for the Windows release workflow, and enable both the Google Calendar API and Google Tasks API in the same Google Cloud project. The OAuth request includes `https://www.googleapis.com/auth/tasks`; verify consent lists it and that test accounts are authorized.
+- [ ] A Desktop-client secret is optional for Google's PKCE flow. If a local build includes the matching Desktop-client value for token-endpoint compatibility, it is compiled into the executable and extractable, so it is not confidential. Keep it out of Git and never use a Web application client's secret.
 - [ ] Complete consent-screen setup for the intended audience and publish the privacy notice URL.
-- [ ] With a real test account that has no Daymark calendar, connect and sync; verify Daymark creates its dedicated calendar. On a second sync, verify it reuses the correctly marked calendar, and verify it does not adopt an unrelated calendar that is only named “Daymark.”
+- [ ] With a real test account, connect and grant Calendar and Tasks scopes. Verify an existing account must re-consent after the Tasks scope is added. Then verify Google Tasks list/task snapshots load in the Planner and only completion toggles write back.
+- [ ] Verify Google Task snapshots include paginated task lists/tasks, omit deleted/hidden tasks, include visible completed items, and are not copied to Daymark SQLite or JSON backups. Verify API errors and later-page failures show an error rather than a partial snapshot.
+- [ ] With a real test account that has no Daymark calendar, sync; verify Daymark creates its dedicated calendar. On a second sync, verify it reuses the correctly marked calendar, and verify it does not adopt an unrelated calendar that is only named “Daymark.”
 - [ ] Test OAuth consent and recovery with a real test account: cancel and deny consent, try a build with missing/invalid client configuration, and revoke/expire a token. Verify each failure is clearly reported, credentials are not exposed, and reconnect restores sync when appropriate.
-- [ ] Import timed and all-day events, create timed and all-day events in Daymark, and repeat syncs to verify fields, stable IDs, and no duplicates.
+- [ ] Import timed and all-day events, create timed and all-day events in Daymark, and repeat syncs to verify fields, stable IDs, and no duplicates. Verify timed Daymark tasks mirror as events on the dedicated calendar, untimed Daymark tasks stay local, and study sessions remain local.
 - [ ] Test local Daymark event create, edit, and delete while online, then repeat relevant changes offline. Verify edits and deletion tombstones remain queued after a Google failure, are sent on a later sync, and are not overwritten by the pull phase. Confirm unsynced local events can be removed without creating a Google event.
 - [ ] Edit and delete events in the dedicated Daymark Google Calendar, then sync and verify supported Google-side changes/removals appear correctly in Daymark. Confirm imported events remain read-only in Daymark and must be edited or removed in Google Calendar. Events in unrelated calendars are out of scope.
 - [ ] Switch from Google account A to account B. Verify A’s imported events, calendar ID, sync cursor, and remote event IDs are cleared; local Daymark-created events remain on this device and can be sent to B’s dedicated calendar. Confirm their local `last_synced_at` reconciliation markers remain only on-device, are absent from JSON backups, and repeated syncs do not create duplicate local event rows.
 - [ ] Compare the consent screen, requested OAuth scopes, published privacy notice, and observed Google requests against the shipped implementation. Verify only the dedicated Daymark calendar’s event data is read or written, and unrelated calendars and non-calendar records are left untouched/local.
-- [ ] Verify that events are limited to the dedicated Daymark calendar and that tasks, study sessions, weekly target, habits, mood/energy, journal entries, and daily captures remain local.
+- [ ] Verify Calendar event access is limited to the dedicated Daymark calendar. Verify Google Tasks content is fetched into app memory and only completion toggles write back; untimed Daymark tasks, study sessions, weekly target, habits, mood/energy, journal entries, and daily captures remain local. Timed Daymark tasks are represented as dedicated-calendar events.
 - [ ] Do not advertise live Google sync as supported if it has not been tested on the release build.
 
 ## Tester or buyer handoff

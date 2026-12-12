@@ -88,7 +88,7 @@ describe("Daymark shell", () => {
   it("opens on the Focus dashboard with a collapsed, expandable sidebar", () => {
     renderReadyApp();
     expect(screen.getByRole("heading", { name: "Plan & study" })).toBeTruthy();
-    expect(screen.getByText("Stored here · optional Google Calendar sync")).toBeTruthy();
+    expect(screen.getByText("Stored here · optional Google sync")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Focus" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("button", { name: "Previous week" })).toBeTruthy();
     const expand = screen.getByRole("button", { name: "Expand sidebar" });

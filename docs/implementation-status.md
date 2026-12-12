@@ -2,11 +2,12 @@
 
 ## Current working batch
 
-- The checked-out branch is `main`, at `b1e76caa1bde4770b4a36b4e8e1a66abc1789c23` (`b1e76ca`). This commit is the last verified baseline, not the current implementation candidate.
-- The current local batch contains uncommitted and untracked changes across the app, Rust commands, startup recovery, Windows installer cleanup, documentation, and tests. It has not yet passed its CI/local verification checkpoint. No checks listed below should be read as results for these working changes.
+- The current `main` update adds Google Tasks read/completion support, optional Daymark task schedules and their dedicated-calendar event mirrors, OAuth scope/configuration updates, tests, and documentation.
+- Current verification passed: `npm run check` (TypeScript passed; 143 Biome warnings), `npm test` (298 tests across 35 files), `cargo test --locked` (141 unit tests and 3 integration tests), `cargo fmt`, and `cargo check --tests`.
 - The preserved v1 app remains at `v1` (`3831f5b` locally and in the cached `origin/v1` ref).
-- The app is local-first. Google Calendar is optional and targets the dedicated Daymark calendar; tasks, habits, journal entries, check-ins, captures, and Focus sessions stay local. See [architecture](architecture.md) and [privacy](privacy.md).
-- `docs/architecture.md` contains a Mermaid component/data-flow diagram and module ownership notes. `.env.local`, the ignored Cloud setup guide, `dist/`, `node_modules/`, and `src-tauri/target/` are untracked build/development content.
+- The app remains local-first. Calendar event sync targets only the dedicated Daymark calendar. Google Tasks are fetched into Planner memory and completion changes write back; timed Daymark tasks are mirrored as dedicated-calendar events. Untimed tasks, habits, journal entries, check-ins, captures, and Focus sessions remain local. See [architecture](architecture.md) and [privacy](privacy.md).
+- The no-bundle executable at the Desktop Daymark shortcut target was rebuilt: `src-tauri/target/latest-desktop/release/daymark.exe` (9,994,240 bytes; SHA-256 `D57E931479AC64F5B9036AF727E706F22118CAE69D5CFFEED5E3AAC2A855B6B8`; built 2026-12-12 23:41:58 UTC). Live account sign-in/sync, visual QA, and the installer smoke workflow remain to be verified.
+- `docs/architecture.md` contains a Mermaid component/data-flow diagram and module ownership notes. `.env.local`, the ignored Cloud setup guide, `dist/`, `node_modules/`, and `src-tauri/target/` are ignored local configuration/build content and should not be committed.
 
 ## Last verified baseline: `b1e76caa1bde4770b4a36b4e8e1a66abc1789c23`
 

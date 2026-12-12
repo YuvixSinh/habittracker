@@ -1,6 +1,7 @@
-use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
-use rusqlite::{OptionalExtension, params};
+use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::State;
 use uuid::Uuid;
 
@@ -30,6 +31,7 @@ pub struct CalendarEvent {
     pub start_date: String,
     pub end_date: String,
     pub google_event_id: Option<String>,
+    pub todo_id: Option<String>,
     pub source: String,
     pub synced: bool,
 }
@@ -146,10 +148,11 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarEvent> {
         google_event_id: row.get(9)?,
         source: row.get(10)?,
         synced: row.get::<_, i64>(11)? != 0,
+        todo_id: row.get(12)?,
     })
 }
 
-const EVENT_COLUMNS: &str = "id,title,details,location,start_at,end_at,all_day,start_date,end_date,google_event_id,source,(google_event_id IS NOT NULL AND last_synced_at IS NOT NULL AND julianday(last_synced_at) >= julianday(updated_at))";
+const EVENT_COLUMNS: &str = "id,title,details,location,start_at,end_at,all_day,start_date,end_date,google_event_id,source,(google_event_id IS NOT NULL AND last_synced_at IS NOT NULL AND julianday(last_synced_at) >= julianday(updated_at)),todo_id";
 
 #[tauri::command]
 pub fn calendar_events_list(
@@ -355,16 +358,381 @@ fn update_local_event_fields(
     fields: &EventFields,
 ) -> Result<(), String> {
     let now = Utc::now().to_rfc3339();
-    let connection = database
+    let mut connection = database
         .0
         .lock()
         .map_err(|_| "Local database is unavailable.".to_owned())?;
-    let changed = connection.execute(
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let todo_id: Option<Option<String>> = transaction
+        .query_row(
+            "SELECT todo_id FROM calendar_events WHERE id=?1 AND source='daymark' AND is_deleted=0",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let changed = transaction.execute(
         "UPDATE calendar_events SET title=?1,details=?2,location=?3,start_at=?4,end_at=?5,all_day=0,start_ms=?6,end_ms=?7,start_date=?8,end_date=?9,updated_at=?10 WHERE id=?11 AND source='daymark' AND is_deleted=0",
         params![fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,now,id],
     ).map_err(|error| error.to_string())?;
     if changed != 1 {
         return Err("This Daymark event could not be found or is no longer editable.".into());
+    }
+    if let Some(Some(todo_id)) = todo_id
+        && !update_linked_todo_from_event(&transaction, &todo_id, fields, &now)?
+    {
+        transaction
+            .execute(
+                "UPDATE calendar_events SET todo_id=NULL WHERE id=?1 AND todo_id=?2",
+                params![id, todo_id],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn deterministic_todo_event_id_for_revision(todo_id: &str, revision: &str) -> String {
+    let digest = Sha256::digest(format!("{todo_id}\n{revision}").as_bytes());
+    let mut id = String::with_capacity(38);
+    id.push_str("dmtask");
+    for byte in digest.iter().take(16) {
+        use std::fmt::Write as _;
+        let _ = write!(id, "{byte:02x}");
+    }
+    id
+}
+
+fn new_todo_event_id(connection: &Connection) -> Result<String, String> {
+    loop {
+        let id = format!("dmtask{}", Uuid::new_v4().simple());
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM calendar_events WHERE id=?1 OR google_event_id=?1)",
+                [&id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Ok(id);
+        }
+    }
+}
+
+fn pending_replacement_event_id(event: &PendingEvent, attempt: u8) -> String {
+    if let Some(todo_id) = event.todo_id.as_deref() {
+        deterministic_todo_event_id_for_revision(
+            todo_id,
+            &format!("{}:recreate:{attempt}", event.updated_at),
+        )
+    } else {
+        Uuid::new_v4().simple().to_string()
+    }
+}
+
+fn todo_event_fields(
+    date: &str,
+    title: &str,
+    details: Option<String>,
+    start_time: &str,
+    end_time: &str,
+) -> Result<EventFields, String> {
+    crate::commands::todos::validate_schedule_times(Some(start_time), Some(end_time))
+        .map_err(|error| error.to_string())?;
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map_err(|_| "Task date must use YYYY-MM-DD format.".to_owned())?;
+    let start_time = NaiveTime::parse_from_str(start_time, "%H:%M")
+        .map_err(|_| "Task start time must use HH:MM format.".to_owned())?;
+    let end_time = NaiveTime::parse_from_str(end_time, "%H:%M")
+        .map_err(|_| "Task end time must use HH:MM format.".to_owned())?;
+    let start_local = Local
+        .from_local_datetime(&date.and_time(start_time))
+        .single()
+        .or_else(|| {
+            Local
+                .from_local_datetime(&date.and_time(start_time))
+                .earliest()
+        })
+        .ok_or_else(|| "Task start time falls in a local clock-change gap.".to_owned())?;
+    let end_local = Local
+        .from_local_datetime(&date.and_time(end_time))
+        .single()
+        .or_else(|| {
+            Local
+                .from_local_datetime(&date.and_time(end_time))
+                .earliest()
+        })
+        .ok_or_else(|| "Task end time falls in a local clock-change gap.".to_owned())?;
+    prepare_event_fields(CreateCalendarEventInput {
+        title: title.to_owned(),
+        details,
+        location: None,
+        start_at: start_local.to_rfc3339(),
+        end_at: end_local.to_rfc3339(),
+    })
+}
+
+fn todo_event_fields_match(left: &EventFields, right: &EventFields) -> bool {
+    left.title == right.title
+        && left.details == right.details
+        && left.start_at == right.start_at
+        && left.end_at == right.end_at
+        && left.all_day == right.all_day
+        && left.start_ms == right.start_ms
+        && left.end_ms == right.end_ms
+        && left.start_date == right.start_date
+        && left.end_date == right.end_date
+}
+
+fn todo_schedule_for_event(fields: &EventFields) -> Option<(String, String, String)> {
+    if fields.all_day || fields.start_date != fields.end_date {
+        return None;
+    }
+    let start = DateTime::parse_from_rfc3339(&fields.start_at)
+        .ok()?
+        .with_timezone(&Local);
+    let end = DateTime::parse_from_rfc3339(&fields.end_at)
+        .ok()?
+        .with_timezone(&Local);
+    if start.date_naive() != end.date_naive()
+        || start.second() != 0
+        || start.nanosecond() != 0
+        || end.second() != 0
+        || end.nanosecond() != 0
+        || end <= start
+    {
+        return None;
+    }
+    let date = start.format("%Y-%m-%d").to_string();
+    let start_time = start.format("%H:%M").to_string();
+    let end_time = end.format("%H:%M").to_string();
+    let regenerated = todo_event_fields(
+        &date,
+        &fields.title,
+        fields.details.clone(),
+        &start_time,
+        &end_time,
+    )
+    .ok()?;
+    if regenerated.start_ms != fields.start_ms || regenerated.end_ms != fields.end_ms {
+        return None;
+    }
+    Some((date, start_time, end_time))
+}
+
+fn update_linked_todo_from_event(
+    connection: &Connection,
+    todo_id: &str,
+    fields: &EventFields,
+    updated_at: &str,
+) -> Result<bool, String> {
+    let current: Option<(
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = connection
+        .query_row(
+            "SELECT date,title,details,start_time,end_time FROM todo_items WHERE id=?1",
+            [todo_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some((date, title, details, start_time, end_time)) = current else {
+        return Ok(false);
+    };
+    let schedule = todo_schedule_for_event(fields);
+    let representable = schedule.is_some();
+    let (next_date, next_start, next_end) = schedule
+        .map(|(date, start, end)| (date, Some(start), Some(end)))
+        .unwrap_or_else(|| (fields.start_date.clone(), None, None));
+    if (date, title, details, start_time, end_time)
+        == (
+            next_date.clone(),
+            fields.title.clone(),
+            fields.details.clone(),
+            next_start.clone(),
+            next_end.clone(),
+        )
+    {
+        return Ok(representable);
+    }
+    connection
+        .execute(
+            "UPDATE todo_items SET date=?1,title=?2,details=?3,start_time=?4,end_time=?5,updated_at=?6 WHERE id=?7",
+            params![next_date,fields.title,fields.details,next_start,next_end,updated_at,todo_id],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(representable)
+}
+
+/// Keeps the local Daymark event mirror for one scheduled task in sync with
+/// the todo row. Callers may pass either a Connection or a live Transaction.
+pub(crate) fn sync_todo_calendar_event(
+    connection: &Connection,
+    todo_id: &str,
+) -> Result<(), String> {
+    let todo: Option<(
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = connection
+        .query_row(
+            "SELECT date,title,details,start_time,end_time FROM todo_items WHERE id=?1",
+            [todo_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let existing: Option<(
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+        bool,
+        i64,
+        i64,
+        String,
+        String,
+        bool,
+    )> = connection
+        .query_row(
+            "SELECT id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,is_deleted FROM calendar_events WHERE todo_id=?1 AND source='daymark'",
+            [todo_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get::<_, i64>(6)? != 0,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                    row.get(10)?,
+                    row.get::<_, i64>(11)? != 0,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+
+    let Some((date, title, details, start_time, end_time)) = todo else {
+        if let Some((id, _, _, _, _, _, _, _, _, _, _, false)) = existing {
+            connection
+                .execute(
+                    "UPDATE calendar_events SET is_deleted=1,updated_at=?1 WHERE id=?2 AND source='daymark' AND is_deleted=0",
+                    params![Utc::now().to_rfc3339(),id],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        return Ok(());
+    };
+    let (Some(start_time), Some(end_time)) = (start_time, end_time) else {
+        if let Some((id, _, _, _, _, _, _, _, _, _, _, false)) = existing {
+            connection
+                .execute(
+                    "UPDATE calendar_events SET is_deleted=1,updated_at=?1 WHERE id=?2 AND source='daymark' AND is_deleted=0",
+                    params![Utc::now().to_rfc3339(),id],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        return Ok(());
+    };
+    let fields = todo_event_fields(&date, &title, details, &start_time, &end_time)?;
+    let now = Utc::now().to_rfc3339();
+    if let Some((
+        id,
+        current_title,
+        current_details,
+        _location,
+        current_start,
+        current_end,
+        current_all_day,
+        current_start_ms,
+        current_end_ms,
+        current_start_date,
+        current_end_date,
+        is_deleted,
+    )) = existing
+    {
+        let current = EventFields {
+            title: current_title,
+            details: current_details,
+            location: None,
+            start_at: current_start,
+            end_at: current_end,
+            all_day: current_all_day,
+            start_ms: current_start_ms,
+            end_ms: current_end_ms,
+            start_date: current_start_date,
+            end_date: current_end_date,
+        };
+        if !is_deleted && todo_event_fields_match(&current, &fields) {
+            return Ok(());
+        }
+        connection
+            .execute(
+                "UPDATE calendar_events SET title=?1,details=?2,start_at=?3,end_at=?4,all_day=0,start_ms=?5,end_ms=?6,start_date=?7,end_date=?8,is_deleted=0,updated_at=?9 WHERE id=?10 AND todo_id=?11 AND source='daymark'",
+                params![fields.title,fields.details,fields.start_at,fields.end_at,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,now,id,todo_id],
+            )
+            .map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+
+    let id = new_todo_event_id(connection)?;
+    connection
+        .execute(
+            "INSERT INTO calendar_events (id,todo_id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,?2,?3,?4,NULL,?5,?6,0,?7,?8,?9,?10,'daymark',?11,?11)",
+            params![id,todo_id,fields.title,fields.details,fields.start_at,fields.end_at,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,now],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn sync_all_todo_calendar_events(database: &Database) -> Result<(), String> {
+    let connection = database
+        .0
+        .lock()
+        .map_err(|_| "Local database is unavailable.".to_owned())?;
+    let todo_ids = {
+        let mut statement = connection
+            .prepare("SELECT id FROM todo_items UNION SELECT todo_id FROM calendar_events WHERE todo_id IS NOT NULL")
+            .map_err(|error| error.to_string())?;
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    for todo_id in todo_ids {
+        sync_todo_calendar_event(&connection, &todo_id)?;
     }
     Ok(())
 }
@@ -390,19 +758,27 @@ fn delete_local_event(database: &Database, id: &str) -> Result<bool, String> {
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
-    let row: Option<(Option<String>, bool)> = transaction
+    let row: Option<(Option<String>, bool, Option<String>)> = transaction
         .query_row(
-            "SELECT google_event_id,is_deleted FROM calendar_events WHERE id=?1 AND source='daymark'",
+            "SELECT google_event_id,is_deleted,todo_id FROM calendar_events WHERE id=?1 AND source='daymark'",
             [id],
-            |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
+            |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0, row.get(2)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?;
-    let Some((google_event_id, is_deleted)) = row else {
+    let Some((google_event_id, is_deleted, todo_id)) = row else {
         return Err("This Daymark event could not be found or deleted.".into());
     };
     if is_deleted {
         return Ok(google_event_id.is_some());
+    }
+    if let Some(todo_id) = todo_id.as_deref() {
+        transaction
+            .execute(
+                "UPDATE todo_items SET start_time=NULL,end_time=NULL,updated_at=?1 WHERE id=?2",
+                params![now, todo_id],
+            )
+            .map_err(|error| error.to_string())?;
     }
     if google_event_id.is_none() {
         transaction
@@ -684,6 +1060,7 @@ async fn sync_events(database: &Database) -> Result<CalendarSyncResult, String> 
     let _sync_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().map_err(|_| {
         "Google Calendar is busy with another operation. Try again shortly.".to_owned()
     })?;
+    sync_all_todo_calendar_events(database)?;
     let token = google_access_token().await?;
     let api = CalendarApi::new(token)?;
     let calendar_id = ensure_calendar(&api, database).await?;
@@ -870,11 +1247,11 @@ fn upsert_google_event(
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
-    let existing: Option<(String, String)> = transaction
+    let existing: Option<(String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT id,source FROM calendar_events WHERE google_event_id=?1",
+            "SELECT id,source,todo_id FROM calendar_events WHERE google_event_id=?1",
             [&remote.id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?;
@@ -886,13 +1263,13 @@ fn upsert_google_event(
     // The same reconciliation also repairs duplicates left by an older build.
     let detached_daymark_event = if existing
         .as_ref()
-        .is_none_or(|(_, source)| source == "google")
+        .is_none_or(|(_, source, _)| source == "google")
     {
         transaction
             .query_row(
-                "SELECT id,updated_at FROM calendar_events WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
+                "SELECT id,updated_at,todo_id FROM calendar_events WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
                 [&remote.id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?)),
             )
             .optional()
             .map_err(|error| error.to_string())?
@@ -900,7 +1277,7 @@ fn upsert_google_event(
         None
     };
 
-    if let Some((id, local_updated_at)) = detached_daymark_event {
+    if let Some((id, local_updated_at, todo_id)) = detached_daymark_event {
         let remote_updated_at = normalized_remote_updated(remote);
         let local_updated_at_parsed = parse_utc(&local_updated_at);
         let local_is_newer =
@@ -910,7 +1287,7 @@ fn upsert_google_event(
         // mark the pending local row synced. Delete that copy and rebind the
         // existing Daymark row in this same transaction so the unique Google
         // ID constraint is never temporarily violated.
-        if let Some((google_row_id, source)) = existing.as_ref()
+        if let Some((google_row_id, source, _)) = existing.as_ref()
             && source == "google"
             && google_row_id != &id
         {
@@ -939,6 +1316,21 @@ fn upsert_google_event(
                     params![fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.all_day,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,remote.id,last_synced,last_synced,id],
                 )
                 .map_err(|error| error.to_string())?;
+            if let Some(todo_id) = todo_id.as_deref() {
+                if !update_linked_todo_from_event(
+                    &transaction,
+                    todo_id,
+                    &fields,
+                    last_synced.as_str(),
+                )? {
+                    transaction
+                        .execute(
+                            "UPDATE calendar_events SET todo_id=NULL,source='google' WHERE id=?1 AND todo_id=?2",
+                            params![id,todo_id],
+                        )
+                        .map_err(|error| error.to_string())?;
+                }
+            }
         }
         transaction.commit().map_err(|error| error.to_string())?;
         return Ok(());
@@ -946,7 +1338,7 @@ fn upsert_google_event(
 
     // Preserve a newer local edit or deletion while the Google delta is being
     // applied. The pending local mutation is pushed after the pull completes.
-    if let Some((id, source)) = existing.as_ref()
+    if let Some((id, source, _todo_id)) = existing.as_ref()
         && source == "daymark"
     {
         let local: Option<(String, Option<String>)> = transaction
@@ -983,8 +1375,13 @@ fn upsert_google_event(
     // Google permits clients to provide event IDs, so a remote ID can collide
     // with a local Daymark primary key. Keep the Google ID only in its own
     // unique column and use a fresh local ID for newly imported rows.
+    let linked_todo = existing
+        .as_ref()
+        .filter(|(_, source, _)| source == "daymark")
+        .and_then(|(_, _, todo_id)| todo_id.clone());
     let id = existing
-        .map(|(id, _)| id)
+        .as_ref()
+        .map(|(id, _, _)| id.clone())
         .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
     let last_synced = remote
         .updated
@@ -995,6 +1392,16 @@ fn upsert_google_event(
         .clone()
         .unwrap_or_else(|| Utc::now().to_rfc3339());
     transaction.execute("INSERT INTO calendar_events (id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'google',0,?13,?14,?15) ON CONFLICT(id) DO UPDATE SET title=excluded.title,details=excluded.details,location=excluded.location,start_at=excluded.start_at,end_at=excluded.end_at,all_day=excluded.all_day,start_ms=excluded.start_ms,end_ms=excluded.end_ms,start_date=excluded.start_date,end_date=excluded.end_date,google_event_id=excluded.google_event_id,is_deleted=0,updated_at=excluded.updated_at,last_synced_at=excluded.last_synced_at", params![id,fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.all_day,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,remote.id,last_synced,updated,last_synced]).map_err(|error| error.to_string())?;
+    if let Some(todo_id) = linked_todo.as_deref()
+        && !update_linked_todo_from_event(&transaction, todo_id, &fields, &last_synced)?
+    {
+        transaction
+            .execute(
+                "UPDATE calendar_events SET todo_id=NULL,source='google' WHERE id=?1 AND todo_id=?2",
+                params![id,todo_id],
+            )
+            .map_err(|error| error.to_string())?;
+    }
     transaction.commit().map_err(|error| error.to_string())?;
     Ok(())
 }
@@ -1192,15 +1599,15 @@ fn mark_deleted_by_google_id(
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
-    let detached_daymark: Option<(String, String, Option<String>)> = transaction
+    let detached_daymark: Option<(String, String, Option<String>, Option<String>)> = transaction
         .query_row(
-            "SELECT id,updated_at,last_synced_at FROM calendar_events WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
+            "SELECT id,updated_at,last_synced_at,todo_id FROM calendar_events WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
             [google_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?;
-    if let Some((id, local_updated_at, local_last_synced_at)) = detached_daymark {
+    if let Some((id, local_updated_at, local_last_synced_at, todo_id)) = detached_daymark {
         let local_updated = parse_utc(&local_updated_at);
         let preserve_local =
             local_edit_is_pending(&local_updated_at, local_last_synced_at.as_deref())
@@ -1212,7 +1619,10 @@ fn mark_deleted_by_google_id(
             )
             .map_err(|error| error.to_string())?;
         if preserve_local {
-            let replacement_id = Uuid::new_v4().simple().to_string();
+            let replacement_id = todo_id
+                .as_deref()
+                .map(|todo_id| deterministic_todo_event_id_for_revision(todo_id, &local_updated_at))
+                .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
             let changed = transaction
                 .execute(
                     "UPDATE calendar_events SET google_event_id=?1,last_synced_at=NULL WHERE id=?2 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
@@ -1226,6 +1636,14 @@ fn mark_deleted_by_google_id(
                 );
             }
         } else {
+            if let Some(todo_id) = todo_id.as_deref() {
+                transaction
+                    .execute(
+                        "UPDATE todo_items SET start_time=NULL,end_time=NULL,updated_at=?1 WHERE id=?2",
+                        params![deleted_at,todo_id],
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
             let updated = transaction
                 .execute(
                     "UPDATE calendar_events SET google_event_id=?1,is_deleted=1,updated_at=?2,last_synced_at=?2 WHERE id=?3 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
@@ -1244,7 +1662,7 @@ fn mark_deleted_by_google_id(
 
     let daymark_rows = {
         let mut statement = transaction
-            .prepare("SELECT id,updated_at,last_synced_at FROM calendar_events WHERE google_event_id=?1 AND source='daymark' AND is_deleted=0")
+            .prepare("SELECT id,updated_at,last_synced_at,todo_id FROM calendar_events WHERE google_event_id=?1 AND source='daymark' AND is_deleted=0")
             .map_err(|error| error.to_string())?;
         let rows = statement
             .query_map([google_id], |row| {
@@ -1252,6 +1670,7 @@ fn mark_deleted_by_google_id(
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             })
             .map_err(|error| error.to_string())?;
@@ -1259,13 +1678,16 @@ fn mark_deleted_by_google_id(
             .map_err(|error| error.to_string())?
     };
     let mut updated = 0;
-    for (id, local_updated_at, local_last_synced_at) in daymark_rows {
+    for (id, local_updated_at, local_last_synced_at, todo_id) in daymark_rows {
         let local_updated = parse_utc(&local_updated_at);
         let preserve_local =
             local_edit_is_pending(&local_updated_at, local_last_synced_at.as_deref())
                 && local_timestamp_wins(local_updated.as_ref(), remote_deleted_at.as_ref());
         if preserve_local {
-            let replacement_id = Uuid::new_v4().simple().to_string();
+            let replacement_id = todo_id
+                .as_deref()
+                .map(|todo_id| deterministic_todo_event_id_for_revision(todo_id, &local_updated_at))
+                .unwrap_or_else(|| Uuid::new_v4().simple().to_string());
             let changed = transaction
                 .execute(
                     "UPDATE calendar_events SET google_event_id=?1,last_synced_at=NULL WHERE id=?2 AND source='daymark' AND google_event_id=?3 AND is_deleted=0 AND updated_at=?4",
@@ -1279,6 +1701,14 @@ fn mark_deleted_by_google_id(
                 );
             }
             continue;
+        }
+        if let Some(todo_id) = todo_id.as_deref() {
+            transaction
+                .execute(
+                    "UPDATE todo_items SET start_time=NULL,end_time=NULL,updated_at=?1 WHERE id=?2",
+                    params![deleted_at, todo_id],
+                )
+                .map_err(|error| error.to_string())?;
         }
         updated += transaction
             .execute(
@@ -1309,7 +1739,7 @@ fn remove_missing_google_events(
         .transaction()
         .map_err(|error| error.to_string())?;
     let mapped = {
-        let mut statement = transaction.prepare("SELECT id,google_event_id,source,updated_at,last_synced_at FROM calendar_events WHERE is_deleted=0 AND google_event_id IS NOT NULL").map_err(|error| error.to_string())?;
+        let mut statement = transaction.prepare("SELECT id,google_event_id,source,updated_at,last_synced_at,todo_id FROM calendar_events WHERE is_deleted=0 AND google_event_id IS NOT NULL").map_err(|error| error.to_string())?;
         let rows = statement
             .query_map([], |row| {
                 Ok((
@@ -1318,6 +1748,7 @@ fn remove_missing_google_events(
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             })
             .map_err(|error| error.to_string())?;
@@ -1326,7 +1757,7 @@ fn remove_missing_google_events(
     };
     let now = Utc::now().to_rfc3339();
     let mut removed = 0;
-    for (id, google_id, source, updated_at, last_synced_at) in mapped {
+    for (id, google_id, source, updated_at, last_synced_at, todo_id) in mapped {
         if active_ids.contains(&google_id) {
             continue;
         }
@@ -1335,6 +1766,16 @@ fn remove_missing_google_events(
             // local edit. Keep the local row dirty so push_local_events can
             // verify/recreate it instead of silently discarding the edit.
             continue;
+        }
+        if source == "daymark" {
+            if let Some(todo_id) = todo_id.as_deref() {
+                transaction
+                    .execute(
+                        "UPDATE todo_items SET start_time=NULL,end_time=NULL,updated_at=?1 WHERE id=?2",
+                        params![now,todo_id],
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
         }
         removed += transaction
             .execute(
@@ -1350,6 +1791,7 @@ fn remove_missing_google_events(
 #[derive(Debug, Clone)]
 struct PendingEvent {
     id: String,
+    todo_id: Option<String>,
     title: String,
     details: Option<String>,
     location: Option<String>,
@@ -1369,23 +1811,24 @@ fn pending_local_events(database: &Database) -> Result<Vec<PendingEvent>, String
         .0
         .lock()
         .map_err(|_| "Local database is unavailable.".to_owned())?;
-    let mut statement = connection.prepare("SELECT id,title,details,location,start_at,end_at,all_day,start_date,end_date,google_event_id,updated_at,last_synced_at,is_deleted FROM calendar_events WHERE source='daymark'").map_err(|error| error.to_string())?;
+    let mut statement = connection.prepare("SELECT id,todo_id,title,details,location,start_at,end_at,all_day,start_date,end_date,google_event_id,updated_at,last_synced_at,is_deleted FROM calendar_events WHERE source='daymark'").map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], |row| {
             Ok(PendingEvent {
                 id: row.get(0)?,
-                title: row.get(1)?,
-                details: row.get(2)?,
-                location: row.get(3)?,
-                start_at: row.get(4)?,
-                end_at: row.get(5)?,
-                all_day: row.get::<_, i64>(6)? != 0,
-                start_date: row.get(7)?,
-                end_date: row.get(8)?,
-                google_event_id: row.get(9)?,
-                updated_at: row.get(10)?,
-                last_synced_at: row.get(11)?,
-                is_deleted: row.get::<_, i64>(12)? != 0,
+                todo_id: row.get(1)?,
+                title: row.get(2)?,
+                details: row.get(3)?,
+                location: row.get(4)?,
+                start_at: row.get(5)?,
+                end_at: row.get(6)?,
+                all_day: row.get::<_, i64>(7)? != 0,
+                start_date: row.get(8)?,
+                end_date: row.get(9)?,
+                google_event_id: row.get(10)?,
+                updated_at: row.get(11)?,
+                last_synced_at: row.get(12)?,
+                is_deleted: row.get::<_, i64>(13)? != 0,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -1626,7 +2069,7 @@ async fn push_local_events(
                 && event.google_event_id.is_some()
                 && event.last_synced_at.is_some());
         let mut event_id = if replacement_needed {
-            Uuid::new_v4().simple().to_string()
+            pending_replacement_event_id(&event, 0)
         } else {
             lookup_id.clone()
         };
@@ -1724,7 +2167,7 @@ async fn push_local_events(
                     if attempts > 1 {
                         return Err("Google repeatedly rejected the replacement event ID. Your local change is still pending.".into());
                     }
-                    event_id = Uuid::new_v4().simple().to_string();
+                    event_id = pending_replacement_event_id(&event, 1);
                     mark_pending_event_for_recreation(database, &event, &event_id)?;
                     continue;
                 }
@@ -1748,7 +2191,7 @@ async fn push_local_events(
                 if attempts > 1 {
                     return Err("The Google event disappeared during sync. Your local edit is still pending; sync again to recreate it safely.".into());
                 }
-                event_id = Uuid::new_v4().simple().to_string();
+                event_id = pending_replacement_event_id(&event, 1);
                 mark_pending_event_for_recreation(database, &event, &event_id)?;
                 use_patch = false;
                 etag = None;
@@ -1886,6 +2329,337 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         apply_migrations(&connection).unwrap();
         Database(Mutex::new(connection))
+    }
+
+    #[test]
+    fn detached_old_task_event_does_not_block_a_new_schedule_mirror() {
+        let database = test_calendar_database();
+        let old_id: String;
+        {
+            let mut connection = database.0.lock().unwrap();
+            let transaction = connection.transaction().unwrap();
+            transaction
+                .execute(
+                    "INSERT INTO todo_items (id,date,title,start_time,end_time,completed,created_at,updated_at) VALUES ('task-detached','2026-12-15','Study','09:00','10:00',0,'2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                    [],
+                )
+                .unwrap();
+            sync_todo_calendar_event(&transaction, "task-detached").unwrap();
+            old_id = transaction
+                .query_row(
+                    "SELECT id FROM calendar_events WHERE todo_id='task-detached'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            transaction
+                .execute(
+                    "UPDATE calendar_events SET todo_id=NULL,source='google',google_event_id='detached-remote-id' WHERE id=?1",
+                    [&old_id],
+                )
+                .unwrap();
+            transaction
+                .execute(
+                    "UPDATE todo_items SET start_time=NULL,end_time=NULL WHERE id='task-detached'",
+                    [],
+                )
+                .unwrap();
+            transaction.commit().unwrap();
+        }
+
+        {
+            let mut connection = database.0.lock().unwrap();
+            let transaction = connection.transaction().unwrap();
+            transaction
+                .execute(
+                    "UPDATE todo_items SET start_time='11:00',end_time='12:00' WHERE id='task-detached'",
+                    [],
+                )
+                .unwrap();
+            sync_todo_calendar_event(&transaction, "task-detached").unwrap();
+            transaction.commit().unwrap();
+        }
+        let connection = database.0.lock().unwrap();
+        let new_id: String = connection
+            .query_row(
+                "SELECT id FROM calendar_events WHERE todo_id='task-detached' AND source='daymark'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let old_source: String = connection
+            .query_row(
+                "SELECT source FROM calendar_events WHERE id=?1",
+                [&old_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(new_id, old_id);
+        assert!(new_id.starts_with("dmtask"));
+        assert_eq!(old_source, "google");
+    }
+
+    #[test]
+    fn remote_second_occurrence_of_fall_back_time_is_not_mapped_lossily() {
+        let date = NaiveDate::from_ymd_opt(2026, 10, 25).unwrap();
+        let start_naive = date.and_hms_opt(1, 15, 0).unwrap();
+        let end_naive = date.and_hms_opt(1, 45, 0).unwrap();
+        let start_result = Local.from_local_datetime(&start_naive);
+        let end_result = Local.from_local_datetime(&end_naive);
+        let (chrono::LocalResult::Ambiguous(_, _), chrono::LocalResult::Ambiguous(_, _)) =
+            (&start_result, &end_result)
+        else {
+            // On a non-DST local timezone this date has no repeated hour.
+            return;
+        };
+        let start = start_result.latest().unwrap();
+        let end = end_result.latest().unwrap();
+        let fields = EventFields {
+            title: "Folded event".into(),
+            details: None,
+            location: None,
+            start_at: start.to_rfc3339(),
+            end_at: end.to_rfc3339(),
+            all_day: false,
+            start_ms: start.timestamp_millis(),
+            end_ms: end.timestamp_millis(),
+            start_date: date.format("%Y-%m-%d").to_string(),
+            end_date: date.format("%Y-%m-%d").to_string(),
+        };
+
+        assert!(todo_schedule_for_event(&fields).is_none());
+    }
+
+    #[test]
+    fn scheduled_todo_mirror_reuses_its_row_and_tombstones_on_unschedule_or_delete() {
+        let database = test_calendar_database();
+        {
+            let connection = database.0.lock().unwrap();
+            connection
+                .execute(
+                    "INSERT INTO todo_items (id,date,title,details,start_time,end_time,completed,created_at,updated_at) VALUES ('task-1','2026-12-15','Read chapter','Biology','09:00','10:00',0,'2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                    [],
+                )
+                .unwrap();
+            sync_todo_calendar_event(&connection, "task-1").unwrap();
+        }
+        let (event_id, todo_id, title, start_at, end_at, is_deleted, updated_at): (
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+            i64,
+            String,
+        ) = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id,todo_id,title,start_at,end_at,is_deleted,updated_at FROM calendar_events WHERE todo_id='task-1'",
+                [],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
+            )
+            .unwrap();
+        assert!(event_id.starts_with("dmtask"));
+        assert_eq!(event_id.len(), 38);
+        assert_eq!(todo_id.as_deref(), Some("task-1"));
+        assert_eq!(title, "Read chapter");
+        assert_eq!(start_at, "2026-12-15T09:00:00+00:00");
+        assert_eq!(end_at, "2026-12-15T10:00:00+00:00");
+        assert_eq!(is_deleted, 0);
+        assert!(
+            event_id
+                .chars()
+                .all(|character| character.is_ascii_digit() || ('a'..='v').contains(&character))
+        );
+
+        {
+            let mut connection = database.0.lock().unwrap();
+            let transaction = connection.transaction().unwrap();
+            transaction
+                .execute(
+                    "UPDATE todo_items SET completed=1,updated_at='2026-12-01T08:01:00Z' WHERE id='task-1'",
+                    [],
+                )
+                .unwrap();
+            sync_todo_calendar_event(&transaction, "task-1").unwrap();
+            transaction.commit().unwrap();
+        }
+        let after_completion: String = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT updated_at FROM calendar_events WHERE todo_id='task-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(after_completion, updated_at, "completion stays local-only");
+
+        {
+            let mut connection = database.0.lock().unwrap();
+            let transaction = connection.transaction().unwrap();
+            transaction
+                .execute(
+                    "UPDATE todo_items SET start_time=NULL,end_time=NULL WHERE id='task-1'",
+                    [],
+                )
+                .unwrap();
+            sync_todo_calendar_event(&transaction, "task-1").unwrap();
+            transaction.commit().unwrap();
+        }
+        let deleted: i64 = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT is_deleted FROM calendar_events WHERE todo_id='task-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(deleted, 1);
+
+        {
+            let mut connection = database.0.lock().unwrap();
+            let transaction = connection.transaction().unwrap();
+            transaction
+                .execute(
+                    "UPDATE todo_items SET start_time='09:00',end_time='10:00' WHERE id='task-1'",
+                    [],
+                )
+                .unwrap();
+            sync_todo_calendar_event(&transaction, "task-1").unwrap();
+            let rescheduled_id: String = transaction
+                .query_row(
+                    "SELECT id FROM calendar_events WHERE todo_id='task-1' AND is_deleted=0",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                rescheduled_id, event_id,
+                "linked tombstones revive in place"
+            );
+            transaction
+                .execute("DELETE FROM todo_items WHERE id='task-1'", [])
+                .unwrap();
+            sync_todo_calendar_event(&transaction, "task-1").unwrap();
+            transaction.commit().unwrap();
+        }
+        let deleted_after_task: i64 = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT is_deleted FROM calendar_events WHERE todo_id='task-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(deleted_after_task, 1);
+    }
+
+    #[test]
+    fn remote_linked_event_edit_updates_task_and_remote_delete_only_clears_schedule() {
+        let database = test_calendar_database();
+        let id: String;
+        {
+            let connection = database.0.lock().unwrap();
+            connection
+                .execute(
+                    "INSERT INTO todo_items (id,date,title,details,start_time,end_time,completed,created_at,updated_at) VALUES ('task-remote','2026-12-15','Study','Old notes','09:00','10:00',1,'2026-12-01T08:00:00Z','2026-12-01T08:00:00Z')",
+                    [],
+                )
+                .unwrap();
+            sync_todo_calendar_event(&connection, "task-remote").unwrap();
+            id = connection
+                .query_row(
+                    "SELECT id FROM calendar_events WHERE todo_id='task-remote'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "UPDATE calendar_events SET google_event_id=?1,last_synced_at=updated_at WHERE id=?1",
+                    [&id],
+                )
+                .unwrap();
+        }
+        let remote_updated = (Utc::now() + chrono::Duration::minutes(1)).to_rfc3339();
+        let remote = GoogleEvent {
+            id: id.clone(),
+            summary: Some("Study biology".into()),
+            description: Some("Read cell division".into()),
+            location: None,
+            status: Some("confirmed".into()),
+            updated: Some(remote_updated.clone()),
+            etag: None,
+            start: Some(GoogleEventDate {
+                date_time: Some("2026-12-16T11:15:00+00:00".into()),
+                date: None,
+            }),
+            end: Some(GoogleEventDate {
+                date_time: Some("2026-12-16T12:45:00+00:00".into()),
+                date: None,
+            }),
+        };
+        upsert_google_event(
+            &database,
+            &remote,
+            convert_google_event(&remote).unwrap().unwrap(),
+        )
+        .unwrap();
+        let task: (String, String, Option<String>, Option<String>, Option<String>, bool) = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT date,title,details,start_time,end_time,completed FROM todo_items WHERE id='task-remote'",
+                [],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            task,
+            (
+                "2026-12-16".into(),
+                "Study biology".into(),
+                Some("Read cell division".into()),
+                Some("11:15".into()),
+                Some("12:45".into()),
+                true
+            )
+        );
+
+        let deleted_at = (Utc::now() + chrono::Duration::minutes(2)).to_rfc3339();
+        assert_eq!(
+            mark_deleted_by_google_id(&database, &id, Some(&deleted_at)).unwrap(),
+            1
+        );
+        let task_after_delete: (String, String, Option<String>, Option<String>, Option<String>) = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT date,title,details,start_time,end_time FROM todo_items WHERE id='task-remote'",
+                [],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            task_after_delete,
+            (
+                "2026-12-16".into(),
+                "Study biology".into(),
+                Some("Read cell division".into()),
+                None,
+                None
+            )
+        );
     }
 
     #[test]
@@ -2601,7 +3375,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 12);
         let columns: i64 = connection.query_row("SELECT COUNT(*) FROM pragma_table_info('calendar_events') WHERE name IN ('title','start_at','google_event_id','source')", [], |row| row.get(0)).unwrap();
         assert_eq!(columns, 4);
     }

@@ -11,6 +11,10 @@ const TODO_DETAILS_SCHEMA: &str = include_str!("../../migrations/008_todo_detail
 const CALENDAR_EVENTS_SCHEMA: &str = include_str!("../../migrations/009_calendar_events.sql");
 const HABIT_HISTORY_FLOOR_SCHEMA: &str =
     include_str!("../../migrations/010_habit_history_floor.sql");
+const TODO_SCHEDULE_TIMES_SCHEMA: &str =
+    include_str!("../../migrations/011_todo_schedule_times.sql");
+const CALENDAR_EVENT_TODO_LINK_SCHEMA: &str =
+    include_str!("../../migrations/012_calendar_event_todo_link.sql");
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA),
@@ -23,6 +27,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (8, TODO_DETAILS_SCHEMA),
     (9, CALENDAR_EVENTS_SCHEMA),
     (10, HABIT_HISTORY_FLOOR_SCHEMA),
+    (11, TODO_SCHEDULE_TIMES_SCHEMA),
+    (12, CALENDAR_EVENT_TODO_LINK_SCHEMA),
 ];
 
 pub fn apply_migrations(connection: &Connection) -> rusqlite::Result<()> {
@@ -120,6 +126,95 @@ mod tests {
         assert!(error.to_string().contains(&format!(
             "newer than the latest supported version {latest_supported}"
         )));
+    }
+
+    #[test]
+    fn todo_schedule_migration_keeps_existing_tasks_untimed_and_enforces_pairs() {
+        let connection = Connection::open_in_memory().unwrap();
+        for &(version, schema) in MIGRATIONS.iter().filter(|(version, _)| *version <= 10) {
+            connection.execute_batch(schema).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                    (version, "2026-12-11T00:00:00Z"),
+                )
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO todo_items (id,date,title,completed,created_at,updated_at) VALUES ('legacy-task','2026-12-11','Legacy task',0,'now','now')",
+                [],
+            )
+            .unwrap();
+
+        apply_migrations(&connection).unwrap();
+
+        let existing: (Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT start_time,end_time FROM todo_items WHERE id='legacy-task'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(existing, (None, None));
+        assert!(
+            connection
+                .execute(
+                    "UPDATE todo_items SET start_time='09:00' WHERE id='legacy-task'",
+                    [],
+                )
+                .is_err()
+        );
+        assert!(connection
+            .execute(
+                "UPDATE todo_items SET start_time='10:00',end_time='09:00' WHERE id='legacy-task'",
+                [],
+            )
+            .is_err());
+        connection
+            .execute(
+                "UPDATE todo_items SET start_time='09:00',end_time='10:00' WHERE id='legacy-task'",
+                [],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn calendar_event_todo_link_is_nullable_and_unique_per_task() {
+        let connection = Connection::open_in_memory().unwrap();
+        apply_migrations(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO todo_items (id,date,title,completed,created_at,updated_at) VALUES ('task-1','2026-12-11','Task',0,'now','now')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES ('normal-event','Event','2026-12-11T09:00:00Z','2026-12-11T10:00:00Z',0,1,2,'2026-12-11','2026-12-11','daymark','now','now')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO calendar_events (id,todo_id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES ('task-event','task-1','Task','2026-12-11T09:00:00Z','2026-12-11T10:00:00Z',0,1,2,'2026-12-11','2026-12-11','daymark','now','now')",
+                [],
+            )
+            .unwrap();
+        let normal_link: Option<String> = connection
+            .query_row(
+                "SELECT todo_id FROM calendar_events WHERE id='normal-event'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(normal_link, None);
+        assert!(connection
+            .execute(
+                "INSERT INTO calendar_events (id,todo_id,title,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES ('duplicate-task-event','task-1','Task','2026-12-11T11:00:00Z','2026-12-11T12:00:00Z',0,3,4,'2026-12-11','2026-12-11','daymark','now','now')",
+                [],
+            )
+            .is_err());
     }
 
     #[test]

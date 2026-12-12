@@ -24,7 +24,7 @@ describe("database startup recovery gate", () => {
         return {
           ready: false,
           problem: "This database was created by a newer version of Daymark.",
-          details: "database schema version 11 is newer than the latest supported version 10",
+          details: "database schema version 13 is newer than the latest supported version 12",
         };
       }
       if (command === "database_retry_startup") {
@@ -33,7 +33,7 @@ describe("database startup recovery gate", () => {
           return {
             ready: false,
             problem: "This database was created by a newer version of Daymark.",
-            details: "database schema version 11 is newer than the latest supported version 10",
+            details: "database schema version 13 is newer than the latest supported version 12",
           };
         }
         return { ready: true, problem: null, details: null };
@@ -55,9 +55,9 @@ describe("database startup recovery gate", () => {
     expect(recoveryAlert.textContent).toContain(
       "This database was created by a newer version of Daymark.",
     );
-    expect(within(recoveryAlert).queryByText(/schema version 11 is newer/)).toBeNull();
+    expect(within(recoveryAlert).queryByText(/schema version 13 is newer/)).toBeNull();
     expect(within(recoveryAlert).queryByRole("button")).toBeNull();
-    expect(within(recoveryRegion).getByText(/schema version 11 is newer/)).toBeTruthy();
+    expect(within(recoveryRegion).getByText(/schema version 13 is newer/)).toBeTruthy();
     expect(
       within(recoveryRegion).getByText(
         /This copy of Daymark is older than the one that last used this data\. Open that newer version to continue\./,
@@ -72,7 +72,7 @@ describe("database startup recovery gate", () => {
     expect(invokeMock.mock.calls.map(([command]) => command)).toEqual(["database_startup_status"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Retry database access" }));
-    await screen.findByText(/newer than the latest supported version 10/);
+    await screen.findByText(/newer than the latest supported version 12/);
     expect(screen.queryByText("Habit dashboard data")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry database access" }));

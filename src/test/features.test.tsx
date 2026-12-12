@@ -174,6 +174,8 @@ function installMockBridge() {
       case "todo_item_delete":
         state.todos = state.todos.filter((item) => item.id !== args?.id);
         return undefined;
+      case "google_tasks_snapshot":
+        return { taskLists: [] };
       case "calendar_events_list":
         if (state.calendarEventsListHandler) return state.calendarEventsListHandler(args);
         if (state.calendarEventsListGate) await state.calendarEventsListGate;

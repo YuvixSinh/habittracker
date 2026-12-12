@@ -50,6 +50,8 @@ export type TodoItem = {
   date: string;
   title: string;
   details: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
   completed: boolean;
   createdAt: string;
   updatedAt: string;
@@ -57,6 +59,7 @@ export type TodoItem = {
 
 export type CalendarEvent = {
   id: string;
+  todoId?: string | null;
   title: string;
   details: string | null;
   location: string | null;

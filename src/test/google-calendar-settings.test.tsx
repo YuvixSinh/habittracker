@@ -98,7 +98,11 @@ describe("Google Calendar connection settings", () => {
       }),
     );
     expect(await screen.findByText("Connected")).toBeTruthy();
-    expect(screen.getByText(/Tasks and study sessions stay local\./)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Calendar events and timed Daymark tasks sync to the dedicated calendar; Google Tasks completion changes sync back\./,
+      ),
+    ).toBeTruthy();
     expect(
       screen.getByText(
         /checks IDs, names, and descriptions in your Google Calendar list, requesting only those fields and the page token/i,

@@ -74,11 +74,16 @@ describe("Planner task postponing", () => {
     const detailsInput = screen.getByLabelText(/A note for this task/);
     expect((detailsInput as HTMLTextAreaElement).value).toBe("Review the lecture");
     fireEvent.change(detailsInput, { target: { value: "Read chapter three" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save task" }));
 
     await waitFor(() => expect(tasks[0].details).toBe("Read chapter three"));
     expect(invokeMock).toHaveBeenCalledWith("todo_item_update", {
-      input: { id: "task-open", details: "Read chapter three" },
+      input: {
+        id: "task-open",
+        details: "Read chapter three",
+        startTime: null,
+        endTime: null,
+      },
     });
     expect(screen.getByText("Read chapter three")).toBeTruthy();
 

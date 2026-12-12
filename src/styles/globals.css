@@ -332,6 +332,83 @@ h2 {
   display: flex;
   gap: 8px;
 }
+.todo-add-form.todo-scheduled-add-form {
+  display: grid;
+  gap: 8px;
+}
+.todo-add-main-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.todo-add-main-row > input {
+  min-width: 0;
+  flex: 1;
+}
+.todo-schedule-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color 160ms var(--motion-ease),
+    background-color 160ms var(--motion-ease),
+    border-color 160ms var(--motion-ease);
+}
+.todo-schedule-toggle:hover {
+  border-color: var(--border);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.todo-schedule-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.todo-schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 10px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-raised) 42%, transparent);
+}
+.todo-schedule-fields label {
+  display: grid;
+  gap: 4px;
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+.todo-schedule-fields input {
+  width: 100%;
+  min-height: 32px;
+  flex: none;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  color-scheme: inherit;
+}
+.todo-schedule-fields small {
+  grid-column: 1 / -1;
+  color: var(--ink-subtle);
+  font-size: 10px;
+}
+.todo-schedule-label {
+  color: var(--accent) !important;
+  font-variant-numeric: tabular-nums;
+}
 .todo-add-form input {
   flex: 1;
   min-width: 0;
@@ -345,6 +422,12 @@ h2 {
   border-color: var(--accent);
   outline: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.todo-add-form .todo-schedule-fields input {
+  width: 100%;
+  min-height: 32px;
+  flex: none;
+  padding: 6px 8px;
 }
 .todo-add-form .primary-button {
   min-height: 40px;
@@ -5442,6 +5525,16 @@ button:not(:disabled):active {
   border-color: color-mix(in srgb, var(--success) 34%, var(--border));
   background: color-mix(in srgb, var(--success) 18%, var(--surface));
 }
+.planner-panel .planner-add-form .todo-schedule-toggle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-muted);
+}
+.planner-panel .planner-add-form .todo-schedule-toggle:hover {
+  border-color: var(--border);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
 .study-subject-picker {
   display: flex;
   align-items: end;
@@ -5758,6 +5851,11 @@ button:not(:disabled):active {
 .main-content[data-page="today"] .todo-heading h2 {
   font-size: 17px;
   font-weight: 580;
+}
+.todo-calendar-sync-message {
+  margin: -2px 0 8px;
+  color: var(--ink-muted);
+  font-size: 11px;
 }
 .main-content[data-page="today"] .todo-add-form {
   margin-bottom: 8px;

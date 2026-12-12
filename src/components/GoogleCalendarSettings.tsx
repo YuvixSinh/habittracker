@@ -100,18 +100,18 @@ export function GoogleCalendarSettings() {
       </div>
       <p className="google-calendar-copy">
         {!clientId
-          ? "Google sign-in is not configured for this build. Add a Google OAuth desktop client ID to enable event sync from the Planner. Tasks and study sessions stay local."
+          ? "Google sign-in is not configured for this build. Add a Google Desktop OAuth client ID to enable Calendar and Google Tasks sync. Study sessions remain local."
           : statusLoading
-            ? "Checking your Google Calendar sign-in status…"
+            ? "Checking your Google account sign-in status…"
             : statusError
               ? desktopAvailable
-                ? "We couldn’t confirm whether Google Calendar is connected. Retry the status check below. Tasks and study sessions stay local."
+                ? "We couldn’t confirm whether Google is connected. Retry the status check below."
                 : statusError
               : status?.needsReconnect
-                ? "Your Google sign-in expired. Reconnect to sync events from the Planner. Tasks and study sessions stay local."
+                ? "Your Google sign-in expired. Reconnect to sync Calendar events, timed Daymark tasks, and Google Tasks completion."
                 : status?.connected
-                  ? "Your Google account is connected securely. Import events and send events you create from the Planner. Tasks and study sessions stay local."
-                  : "Connect your Google account to import events and send events you create from the Planner. Tasks and study sessions stay local."}
+                  ? "Your Google account is connected securely. Calendar events and timed Daymark tasks sync to the dedicated calendar; Google Tasks completion changes sync back."
+                  : "Connect your Google account to import calendar events and Google Tasks. Timed Daymark tasks can be sent to your dedicated calendar."}
       </p>
       <p className="google-calendar-copy">
         To find its calendar, Daymark checks IDs, names, and descriptions in your Google Calendar
@@ -171,14 +171,17 @@ export function GoogleCalendarSettings() {
       <small id="google-calendar-requirement" className="google-calendar-requirement">
         {!clientId ? (
           <>
-            Setup required: enable the Google Calendar API and create a Desktop app OAuth client in
-            Google Cloud. Configure its public ID as <code>VITE_GOOGLE_CALENDAR_CLIENT_ID</code>.
-            The app must never include a client secret.
+            Setup required: enable the Google Calendar API and Google Tasks API, then create a
+            Desktop app OAuth client in Google Cloud. Configure its public ID as{" "}
+            <code>VITE_GOOGLE_CALENDAR_CLIENT_ID</code>. A Desktop-client secret is optional; if
+            Google requires it, Daymark can read a local compatibility value during the native
+            build. It is embedded in the executable and is not confidential.
           </>
         ) : (
           <>
             Sign-in opens in your system browser. Tokens are stored in Windows Credential Manager.
-            Sync calendar events from the Planner; tasks and study sessions remain local.
+            Sync calendar events and timed Daymark tasks from the Planner. Google Tasks appear in
+            the Planner and their completion status syncs; study sessions remain local.
           </>
         )}
       </small>

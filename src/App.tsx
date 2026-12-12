@@ -5,6 +5,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   LayoutDashboard,
   ListChecks,
   NotebookPen,
@@ -17,6 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { errorMessage } from "./api/backup";
+import { calendarEventsApi } from "./api/calendarEvents";
 import { capturesApi } from "./api/captures";
 import { habitsApi } from "./api/habits";
 import { journalApi, validateJournalContent } from "./api/journal";
@@ -31,6 +33,7 @@ import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { MoodHoursCard } from "./components/MoodTracking";
 import { PlannerPage } from "./components/PlannerPage";
 import { type QuickCommand, QuickCommandPalette } from "./components/QuickCommandPalette";
+import { TodoScheduleFields } from "./components/TodoScheduleFields";
 import { WeeklyReviewCard } from "./components/WeeklyReviewCard";
 import {
   formatLocalDate,
@@ -226,6 +229,10 @@ function DaymarkApp() {
   const [homeMoodEntries, setHomeMoodEntries] = useState<MoodEntry[]>([]);
   const [todoItems, setTodoItems] = useState<TodoItem[]>([]);
   const [todoDraft, setTodoDraft] = useState("");
+  const [todoStartTime, setTodoStartTime] = useState("");
+  const [todoEndTime, setTodoEndTime] = useState("");
+  const [todoScheduleOpen, setTodoScheduleOpen] = useState(false);
+  const [todoCalendarSyncMessage, setTodoCalendarSyncMessage] = useState("");
   const [captures, setCaptures] = useState<DailyCapture[]>([]);
   const [captureKind, setCaptureKind] = useState<DailyCapture["kind"]>("thought");
   const [moodHour, setMoodHour] = useState<number | null>(null);
@@ -405,10 +412,32 @@ function DaymarkApp() {
     event.preventDefault();
     const title = todoDraft.trim();
     if (!title) return;
+    setTodoCalendarSyncMessage("");
+    if (Boolean(todoStartTime) !== Boolean(todoEndTime)) {
+      setError("Add both a start time and an end time, or leave both empty.");
+      return;
+    }
     try {
-      await todosApi.create(date, title);
+      const schedule =
+        todoStartTime && todoEndTime
+          ? { startTime: todoStartTime, endTime: todoEndTime }
+          : undefined;
+      await todosApi.create(date, title, undefined, schedule);
       setTodoDraft("");
+      setTodoStartTime("");
+      setTodoEndTime("");
+      setTodoScheduleOpen(false);
       await reloadTodos();
+      if (schedule) {
+        try {
+          await calendarEventsApi.sync();
+          setTodoCalendarSyncMessage("Scheduled task synced to Google Calendar.");
+        } catch {
+          setTodoCalendarSyncMessage(
+            "Task saved in Daymark; its calendar block is pending. Use Sync Google Calendar to retry.",
+          );
+        }
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -422,9 +451,21 @@ function DaymarkApp() {
     }
   }
   async function removeTodo(item: TodoItem) {
+    const wasScheduled = Boolean(item.startTime && item.endTime);
+    setTodoCalendarSyncMessage("");
     try {
       await todosApi.remove(item.id);
       await reloadTodos();
+      if (wasScheduled) {
+        try {
+          await calendarEventsApi.sync();
+          setTodoCalendarSyncMessage("Scheduled task removed from Google Calendar.");
+        } catch {
+          setTodoCalendarSyncMessage(
+            "Task deleted in Daymark; its calendar removal is pending. Use Sync Google Calendar to retry.",
+          );
+        }
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -1225,7 +1266,7 @@ function DaymarkApp() {
         </nav>
         <div className="rail-bottom">
           <SunMoon size={18} aria-hidden="true" />
-          <span>Stored here · optional Google Calendar sync</span>
+          <span>Stored here · optional Google sync</span>
         </div>
       </aside>
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -1642,18 +1683,44 @@ function DaymarkApp() {
                     {todoItems.filter((item) => !item.completed).length} open
                   </span>
                 </div>
-                <form className="todo-add-form" onSubmit={(event) => void addTodo(event)}>
-                  <input
-                    aria-label="Add a task"
-                    maxLength={160}
-                    value={todoDraft}
-                    onChange={(event) => setTodoDraft(event.target.value)}
-                    placeholder="Add a task…"
-                  />
-                  <button className="secondary-button" type="submit" disabled={!todoDraft.trim()}>
-                    Add
-                  </button>
+                <form
+                  className="todo-add-form todo-scheduled-add-form"
+                  onSubmit={(event) => void addTodo(event)}
+                >
+                  <div className="todo-add-main-row">
+                    <input
+                      aria-label="Add a task"
+                      maxLength={160}
+                      value={todoDraft}
+                      onChange={(event) => setTodoDraft(event.target.value)}
+                      placeholder="Add a task…"
+                    />
+                    <button
+                      className="todo-schedule-toggle"
+                      type="button"
+                      aria-expanded={todoScheduleOpen}
+                      onClick={() => setTodoScheduleOpen((open) => !open)}
+                    >
+                      <Clock3 size={14} /> {todoScheduleOpen ? "Hide time" : "Add time"}
+                    </button>
+                    <button className="secondary-button" type="submit" disabled={!todoDraft.trim()}>
+                      Add
+                    </button>
+                  </div>
+                  {todoScheduleOpen && (
+                    <TodoScheduleFields
+                      startTime={todoStartTime}
+                      endTime={todoEndTime}
+                      onStartTimeChange={setTodoStartTime}
+                      onEndTimeChange={setTodoEndTime}
+                    />
+                  )}
                 </form>
+                {todoCalendarSyncMessage && (
+                  <p className="todo-calendar-sync-message" role="status">
+                    {todoCalendarSyncMessage}
+                  </p>
+                )}
                 {todoItems.length > 0 && (
                   <ul className="todo-list">
                     {todoItems.map((item) => (
@@ -1670,6 +1737,11 @@ function DaymarkApp() {
                           />
                           <span className="daily-todo-copy">
                             <span>{item.title}</span>
+                            {item.startTime && item.endTime && (
+                              <small className="todo-schedule-label">
+                                {item.startTime}–{item.endTime}
+                              </small>
+                            )}
                             {item.details && <small>{item.details}</small>}
                           </span>
                         </label>

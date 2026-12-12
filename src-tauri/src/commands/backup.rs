@@ -1,12 +1,14 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     fs::OpenOptions,
     io::{Read, Write},
     path::Path,
 };
 
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use chrono::{
+    DateTime, Duration, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Timelike, Utc,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
@@ -17,7 +19,7 @@ use crate::{
     commands::google_auth::GOOGLE_CALENDAR_OPERATION_LOCK, database::Database, error::AppError,
 };
 
-const BACKUP_VERSION: u32 = 7;
+const BACKUP_VERSION: u32 = 8;
 const MAX_JOURNAL_CHARS: usize = 100_000;
 const MAX_BACKUP_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_STUDY_DATA_BYTES: usize = 16 * 1024 * 1024;
@@ -126,6 +128,10 @@ struct BackupTodoItem {
     title: String,
     #[serde(default)]
     details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end_time: Option<String>,
     completed: bool,
     created_at: String,
     updated_at: String,
@@ -150,6 +156,8 @@ struct BackupDailyCapture {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BackupCalendarEvent {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    todo_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     google_event_id: Option<String>,
     title: String,
@@ -438,6 +446,11 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
                 .details
                 .as_ref()
                 .is_some_and(|details| details.chars().count() > 2000)
+            || crate::commands::todos::validate_schedule_times(
+                row.start_time.as_deref(),
+                row.end_time.as_deref(),
+            )
+            .is_err()
             || !valid_timestamp(&row.created_at)
             || !valid_timestamp(&row.updated_at)
         {
@@ -457,8 +470,30 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
             ));
         }
     }
+    let todos_by_id: HashMap<&str, &BackupTodoItem> = data
+        .todo_items
+        .iter()
+        .map(|row| (row.id.as_str(), row))
+        .collect();
+    let mut linked_todo_ids = HashSet::new();
     let mut calendar_event_ids = HashSet::new();
     for row in &data.calendar_events {
+        if row.todo_id.as_deref().is_some_and(|todo_id| {
+            !todos_by_id.contains_key(todo_id) || !linked_todo_ids.insert(todo_id)
+        }) {
+            return Err(validation_error(
+                "Backup contains an invalid or duplicate to-do calendar link.",
+            ));
+        }
+        if let Some(todo_id) = row.todo_id.as_deref()
+            && !todos_by_id
+                .get(todo_id)
+                .is_some_and(|todo| backup_todo_event_matches(row, todo))
+        {
+            return Err(validation_error(
+                "Backup contains a task calendar event that does not match its task schedule.",
+            ));
+        }
         if row
             .google_event_id
             .as_deref()
@@ -515,6 +550,36 @@ fn validate_rows(data: &BackupData) -> Result<(), AppError> {
         }
     }
     Ok(())
+}
+
+fn backup_todo_event_matches(event: &BackupCalendarEvent, todo: &BackupTodoItem) -> bool {
+    let (Some(task_start), Some(task_end)) = (todo.start_time.as_deref(), todo.end_time.as_deref())
+    else {
+        return false;
+    };
+    if event.all_day
+        || event.title != todo.title
+        || event.details != todo.details
+        || event.start_date != todo.date
+        || event.end_date != todo.date
+    {
+        return false;
+    }
+    let (Ok(start), Ok(end), Ok(date)) = (
+        DateTime::parse_from_rfc3339(&event.start_at),
+        DateTime::parse_from_rfc3339(&event.end_at),
+        NaiveDate::parse_from_str(&todo.date, "%Y-%m-%d"),
+    ) else {
+        return false;
+    };
+    start.date_naive() == date
+        && end.date_naive() == date
+        && start.second() == 0
+        && start.nanosecond() == 0
+        && end.second() == 0
+        && end.nanosecond() == 0
+        && start.format("%H:%M").to_string() == task_start
+        && end.format("%H:%M").to_string() == task_end
 }
 
 fn validate_record_counts(
@@ -1144,7 +1209,7 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut todo_statement = connection.prepare(
-        "SELECT id, date, title, details, completed, created_at, updated_at FROM todo_items ORDER BY date, created_at",
+        "SELECT id, date, title, details, start_time, end_time, completed, created_at, updated_at FROM todo_items ORDER BY date, created_at",
     )?;
     let todo_items = todo_statement
         .query_map([], |row| {
@@ -1153,9 +1218,11 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
                 date: row.get(1)?,
                 title: row.get(2)?,
                 details: row.get(3)?,
-                completed: row.get(4)?,
-                created_at: row.get(5)?,
-                updated_at: row.get(6)?,
+                start_time: row.get(4)?,
+                end_time: row.get(5)?,
+                completed: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1177,12 +1244,12 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
 
     let google_calendar_fingerprint = connected_calendar_fingerprint(connection)?;
     let mut calendar_statement = connection.prepare(
-        "SELECT id,title,details,location,start_at,end_at,all_day,start_date,end_date,created_at,updated_at,google_event_id FROM calendar_events WHERE source='daymark' AND is_deleted=0 ORDER BY start_ms,id",
+        "SELECT id,todo_id,title,details,location,start_at,end_at,all_day,start_date,end_date,created_at,updated_at,google_event_id FROM calendar_events WHERE source='daymark' AND is_deleted=0 ORDER BY start_ms,id",
     )?;
     let calendar_events = calendar_statement
         .query_map([], |row| {
             let id: String = row.get(0)?;
-            let google_event_id: Option<String> = row.get(11)?;
+            let google_event_id: Option<String> = row.get(12)?;
             Ok(BackupCalendarEvent {
                 google_event_id: google_event_id.filter(|google_id| {
                     google_calendar_fingerprint.is_some()
@@ -1190,16 +1257,17 @@ fn read_backup_data(connection: &Connection) -> Result<BackupData, AppError> {
                         && is_google_event_id(google_id)
                 }),
                 id,
-                title: row.get(1)?,
-                details: row.get(2)?,
-                location: row.get(3)?,
-                start_at: row.get(4)?,
-                end_at: row.get(5)?,
-                all_day: row.get::<_, i64>(6)? != 0,
-                start_date: row.get(7)?,
-                end_date: row.get(8)?,
-                created_at: row.get(9)?,
-                updated_at: row.get(10)?,
+                todo_id: row.get(1)?,
+                title: row.get(2)?,
+                details: row.get(3)?,
+                location: row.get(4)?,
+                start_at: row.get(5)?,
+                end_at: row.get(6)?,
+                all_day: row.get::<_, i64>(7)? != 0,
+                start_date: row.get(8)?,
+                end_date: row.get(9)?,
+                created_at: row.get(10)?,
+                updated_at: row.get(11)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1277,14 +1345,25 @@ fn insert_backup(
     }
     for row in &data.todo_items {
         transaction.execute(
-            "INSERT INTO todo_items (id,date,title,details,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![row.id, row.date, row.title, row.details, row.completed, row.created_at, row.updated_at],
+            "INSERT INTO todo_items (id,date,title,details,start_time,end_time,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![row.id, row.date, row.title, row.details, row.start_time, row.end_time, row.completed, row.created_at, row.updated_at],
         )?;
     }
     for row in &data.daily_captures {
         transaction.execute("INSERT INTO daily_captures (id,date,kind,content,completed,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![row.id,row.date,row.kind,row.content,row.completed,row.created_at,row.updated_at])?;
     }
+    let todo_ids: HashSet<&str> = data.todo_items.iter().map(|row| row.id.as_str()).collect();
+    let mut linked_todo_ids = HashSet::new();
     for row in &data.calendar_events {
+        if row
+            .todo_id
+            .as_deref()
+            .is_some_and(|todo_id| !todo_ids.contains(todo_id) || !linked_todo_ids.insert(todo_id))
+        {
+            return Err(validation_error(
+                "Backup contains an invalid or duplicate to-do calendar link.",
+            ));
+        }
         let id = Uuid::new_v4().simple().to_string();
         let google_event_id = if reuse_google_event_ids {
             backup_google_event_id(row)
@@ -1315,9 +1394,13 @@ fn insert_backup(
             (start.timestamp_millis(), end.timestamp_millis())
         };
         transaction.execute(
-            "INSERT INTO calendar_events (id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'daymark',0,?13,?14,NULL)",
-            params![id, row.title, row.details, row.location, row.start_at, row.end_at, row.all_day, start_ms, end_ms, row.start_date, row.end_date, google_event_id, row.created_at, row.updated_at],
+            "INSERT INTO calendar_events (id,todo_id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,google_event_id,source,is_deleted,created_at,updated_at,last_synced_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'daymark',0,?14,?15,NULL)",
+            params![id, row.todo_id, row.title, row.details, row.location, row.start_at, row.end_at, row.all_day, start_ms, end_ms, row.start_date, row.end_date, google_event_id, row.created_at, row.updated_at],
         )?;
+    }
+    for row in &data.todo_items {
+        crate::commands::calendar_events::sync_todo_calendar_event(transaction, &row.id)
+            .map_err(AppError::Database)?;
     }
     Ok(())
 }
@@ -1438,6 +1521,7 @@ fn verify_source_sha256(actual: &str, expected: &str) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
+    use super::BackupTodoItem;
     use chrono::{Local, LocalResult, NaiveDate, TimeZone};
     use rusqlite::{Connection, params};
     use std::{
@@ -1531,6 +1615,7 @@ mod tests {
                 daily_captures: vec![],
                 calendar_events: vec![super::BackupCalendarEvent {
                     id: "event-source-id".into(),
+                    todo_id: None,
                     google_event_id: None,
                     title: "Planning".into(),
                     details: Some("Review the week".into()),
@@ -1618,21 +1703,70 @@ mod tests {
         let mut connection = database();
         let seed = sample_backup();
         replace_data(&mut connection, &seed.data).unwrap();
+        connection
+            .execute(
+                "INSERT INTO todo_items (id,date,title,start_time,end_time,completed,created_at,updated_at) VALUES ('scheduled-task','2026-11-18','Read chapter','09:15','10:00',0,?1,?1)",
+                [STAMP],
+            )
+            .unwrap();
         let backup = create_backup(&connection, None).unwrap();
         let json = serde_json::to_string(&backup).unwrap();
         let parsed: BackupEnvelope = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.app, "Daymark");
-        assert_eq!(parsed.version, 7);
+        assert_eq!(parsed.version, 8);
         assert!(super::valid_timestamp(&parsed.exported_at));
         assert_eq!(parsed.data.habits.len(), 1);
         assert_eq!(parsed.data.habit_entries.len(), 1);
         assert_eq!(parsed.data.mood_entries.len(), 1);
         assert_eq!(parsed.data.journal_entries.len(), 1);
         assert_eq!(parsed.data.calendar_events.len(), 1);
+        assert_eq!(parsed.data.todo_items.len(), 1);
+        assert_eq!(
+            parsed.data.todo_items[0].start_time.as_deref(),
+            Some("09:15")
+        );
+        assert_eq!(parsed.data.todo_items[0].end_time.as_deref(), Some("10:00"));
         assert!(json.contains("calendarEvents"));
         assert!(!json.contains("googleEventId"));
         assert!(!json.contains("syncToken"));
         assert!(!json.contains("daymark.sqlite3"));
+    }
+
+    #[test]
+    fn version_seven_backup_without_todo_schedule_restores_untimed_tasks() {
+        let mut backup = sample_backup();
+        backup.version = 7;
+        backup.data.todo_items.push(BackupTodoItem {
+            id: "legacy-task".into(),
+            date: "2026-11-18".into(),
+            title: "Legacy task".into(),
+            details: None,
+            start_time: None,
+            end_time: None,
+            completed: false,
+            created_at: STAMP.into(),
+            updated_at: STAMP.into(),
+        });
+        let mut json = serde_json::to_value(backup).unwrap();
+        let task = json["data"]["todoItems"][0].as_object_mut().unwrap();
+        task.remove("startTime");
+        task.remove("endTime");
+
+        let parsed = parse_backup(&serde_json::to_string(&json).unwrap()).unwrap();
+        assert_eq!(parsed.version, 7);
+        assert_eq!(parsed.data.todo_items[0].start_time, None);
+        assert_eq!(parsed.data.todo_items[0].end_time, None);
+
+        let mut connection = database();
+        replace_data(&mut connection, &parsed.data).unwrap();
+        let times: (Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT start_time,end_time FROM todo_items WHERE id='legacy-task'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(times, (None, None));
     }
 
     #[test]
@@ -2119,6 +2253,38 @@ mod tests {
         assert_eq!(restored.calendar_events.len(), 1);
         assert_ne!(restored.calendar_events[0].id, "event-source-id");
         assert_eq!(count(&connection, "habits"), 1);
+    }
+
+    #[test]
+    fn version_eight_backup_round_trips_linked_scheduled_todo_events() {
+        let mut backup = sample_backup();
+        backup.data.todo_items.push(BackupTodoItem {
+            id: "task-1".into(),
+            date: "2026-11-18".into(),
+            title: "Planning".into(),
+            details: Some("Review the week".into()),
+            start_time: Some("10:00".into()),
+            end_time: Some("11:00".into()),
+            completed: false,
+            created_at: STAMP.into(),
+            updated_at: STAMP.into(),
+        });
+        backup.data.calendar_events[0].todo_id = Some("task-1".into());
+        super::validate_rows(&backup.data).unwrap();
+
+        let mut inconsistent = backup.clone();
+        inconsistent.data.calendar_events[0].title = "Unmatched title".into();
+        assert!(super::validate_rows(&inconsistent.data).is_err());
+
+        let mut connection = database();
+        replace_data(&mut connection, &backup.data).unwrap();
+        let restored = read_backup_data(&connection).unwrap();
+        assert_eq!(
+            restored.calendar_events[0].todo_id.as_deref(),
+            Some("task-1")
+        );
+        assert_eq!(restored.todo_items[0].start_time.as_deref(), Some("10:00"));
+        assert_eq!(restored.todo_items[0].end_time.as_deref(), Some("11:00"));
     }
 
     #[test]

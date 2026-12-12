@@ -1,6 +1,6 @@
 # Daymark
 
-Daymark is a local-first Windows desktop workspace for habits, daily reflection, planning, and study sessions. It keeps personal records on the user's computer and supports optional Google Calendar event sync. Creating, editing, or deleting a Daymark Planner event while connected triggers an immediate sync; pending changes stay local when Google is unavailable and can be retried later. Use the Sync action to import later Google-side changes.
+Daymark is a local-first Windows desktop workspace for habits, daily reflection, planning, and study sessions. It keeps personal records on the user's computer and supports optional Google Calendar and Google Tasks connections. Calendar events use a dedicated Daymark calendar; Google Tasks can be viewed and checked off in Daymark; scheduled Daymark tasks can be mirrored as events on the dedicated calendar.
 
 > **Development status:** Daymark v2 is being rebuilt on `main`. The previous app is preserved on the `v1` branch. No signed installer or public release is currently available. Check the release checklist before sharing a build or presenting it as ready for sale.
 
@@ -14,7 +14,8 @@ Daymark is a local-first Windows desktop workspace for habits, daily reflection,
 - Focus and break timers, subject labels, session notes, local study history, and an optional weekly study-time target.
 - A current-week review combining habits, tasks, mood, energy, and study time with a day-by-day rhythm view.
 - Quick actions for navigating pages and running common actions (`Ctrl+K`).
-- Optional Google Calendar event sync through a dedicated Daymark calendar. Tasks and study sessions stay local.
+- Optional Google Calendar event sync through a dedicated Daymark calendar, including scheduled Daymark tasks.
+- Google Tasks lists and items in the Planner, with completion changes written back to Google Tasks; study sessions remain local.
 - Dark, light, and system appearance settings, plus local JSON backup and restore.
 
 The feature set on `main` is changing during the v2 rebuild. Verify the exact commit and build before testing or sharing it.
@@ -36,13 +37,15 @@ npm ci
 npm run tauri dev
 ```
 
-To enable Google Calendar connection in a local build, add a public Desktop OAuth client ID to `.env.local`:
+To enable Google Calendar and Google Tasks in a local build, add your Desktop OAuth client ID to `.env.local`:
 
 ```dotenv
 VITE_GOOGLE_CALENDAR_CLIENT_ID=your-desktop-client-id.apps.googleusercontent.com
+# Optional compatibility parameter if Google's token endpoint requires it
+DAYMARK_GOOGLE_CALENDAR_CLIENT_SECRET=your-desktop-client-secret
 ```
 
-The current repository does not include an OAuth client ID, so live sign-in and remote sync are not available in an unconfigured build. Never add or ship a client secret. See [Google Calendar setup](docs/google-calendar-setup.md).
+The repository does not include either value. The client secret is optional for Google's Desktop OAuth flow, but Daymark can send it for compatibility when the token endpoint requests it. Keep it out of Git and do not use a Web application client's secret. The `DAYMARK_` value is read only by the Rust build script and compiled into the executable; it is recoverable and cannot be kept confidential in a desktop app. Google treats Desktop apps as public clients and relies on PKCE. Enable both the Google Calendar API and Google Tasks API in the same Cloud project. See [Google Calendar setup](docs/google-calendar-setup.md).
 
 To build a Windows release package:
 
@@ -54,7 +57,7 @@ Build files are written under `src-tauri/target` and are ignored by Git.
 
 ## Data and privacy
 
-Habit, mood, journal, capture, task, and calendar-event records are stored locally in SQLite. Study history and the optional weekly study target are kept in local webview storage; the target is not included in JSON backups. Mood/activity summaries are calculated from local records. OAuth credentials are stored in the current Windows user's Credential Manager. Google Calendar is optional and only transfers events to or from the dedicated Daymark calendar. Creating, editing, or deleting a Daymark Planner event while connected triggers an immediate sync; pending changes stay local if Google is unavailable. Use the Sync action for later imports and retries. JSON backups are plaintext; store them securely. Backup format v7 includes Daymark-created calendar events and optional local study data (sessions and subjects), and excludes Google-imported event data, raw account/calendar IDs, OAuth credentials, and sync tokens. It may include opaque Google event IDs and a one-way SHA-256 fingerprint of the dedicated calendar ID, allowing remote ID reuse only when restoring to the same connected calendar.
+Habit, mood, journal, capture, task, and calendar-event records are stored locally in SQLite. Study history and the optional weekly study target are kept in local webview storage; the target is not included in JSON backups. Mood/activity summaries are calculated from local records. OAuth credentials are stored in the current Windows user's Credential Manager. Google Calendar event sync uses only the dedicated Daymark calendar. Google Tasks titles, notes, due dates, and completion status are loaded into the Planner; completion changes are sent back to Google Tasks. A Daymark task with a selected time range is mirrored to the dedicated Daymark calendar, while an unscheduled task stays local. JSON backups are plaintext; store them securely. Backup format v8 includes scheduled task times, Daymark-created calendar events, and optional local study data (sessions and subjects), and excludes Google-imported event data, Google Tasks snapshots, raw account/calendar IDs, OAuth credentials, and sync tokens.
 
 Read the [privacy overview](docs/privacy.md) for the data inventory and sync details.
 

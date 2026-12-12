@@ -114,6 +114,8 @@ pub struct TodoItem {
     pub date: String,
     pub title: String,
     pub details: Option<String>,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
     pub completed: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -125,6 +127,8 @@ pub struct CreateTodoInput {
     pub date: String,
     pub title: String,
     pub details: Option<String>,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -134,7 +138,39 @@ pub struct UpdateTodoInput {
     pub date: Option<String>,
     pub title: Option<String>,
     pub details: Option<String>,
+    #[serde(default)]
+    pub start_time: OptionalField<String>,
+    #[serde(default)]
+    pub end_time: OptionalField<String>,
     pub completed: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OptionalField<T> {
+    Missing,
+    Null,
+    Value(T),
+}
+
+impl<T> Default for OptionalField<T> {
+    fn default() -> Self {
+        Self::Missing
+    }
+}
+
+impl<'de, T> Deserialize<'de> for OptionalField<T>
+where
+    T: Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Ok(match Option::<T>::deserialize(deserializer)? {
+            Some(value) => Self::Value(value),
+            None => Self::Null,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
