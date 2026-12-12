@@ -5888,6 +5888,12 @@ button:not(:disabled):active {
   translate: 0 0;
 }
 
+.main-content .scroll-reveal:focus-within {
+  opacity: 1;
+  translate: 0 0;
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .main-content .scroll-reveal,
   .main-content .scroll-reveal.is-revealed {

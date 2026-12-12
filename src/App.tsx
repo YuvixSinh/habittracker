@@ -1238,7 +1238,7 @@ export default function App() {
       </aside>
       <main ref={mainContentRef} className="main-content" data-page={page} key={page} tabIndex={-1}>
         {page === "dashboard" && (
-          <div className="dashboard-greeting">
+          <div className="dashboard-greeting" data-scroll-reveal>
             <p>
               Hi,{" "}
               <button className="dashboard-name-button" type="button" onClick={changeUserName}>
@@ -1250,7 +1250,7 @@ export default function App() {
           </div>
         )}
         {page !== "dashboard" && (
-          <header className="topbar">
+          <header className="topbar" data-scroll-reveal>
             <div>
               <p className="eyebrow">DAYMARK</p>
               <h1>
@@ -1329,6 +1329,7 @@ export default function App() {
           <>
             <div
               className="dashboard-section-switcher"
+              data-scroll-reveal
               role="tablist"
               aria-label="Dashboard sections"
             >

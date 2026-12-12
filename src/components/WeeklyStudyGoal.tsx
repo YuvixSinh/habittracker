@@ -89,7 +89,11 @@ export function WeeklyStudyGoal({ studySessions, today = new Date() }: WeeklyStu
       : `${formatStudyTime(weeklySeconds)} of ${formatGoal(goalMinutes ?? 0)} · ${formatStudyTime(remainingSeconds)} remaining`;
 
   return (
-    <section className="weekly-study-goal" aria-labelledby="weekly-study-goal-title">
+    <section
+      className="weekly-study-goal"
+      data-scroll-reveal
+      aria-labelledby="weekly-study-goal-title"
+    >
       <header className="weekly-study-goal-header">
         <div>
           <h2 id="weekly-study-goal-title">Weekly study target</h2>
