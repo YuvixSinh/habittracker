@@ -39,7 +39,15 @@ class FakeIntersectionObserver {
   }
 }
 
-function RevealTestApp({ stage, page }: { stage: "welcome" | "main"; page: string }) {
+function RevealTestApp({
+  stage,
+  page,
+  includeExtra = false,
+}: {
+  stage: "welcome" | "main";
+  page: string;
+  includeExtra?: boolean;
+}) {
   useScrollReveal();
   if (stage === "welcome") {
     return <main className="welcome-screen">Welcome</main>;
@@ -50,6 +58,11 @@ function RevealTestApp({ stage, page }: { stage: "welcome" | "main"; page: strin
       <section className="panel" data-testid={`reveal-target-${page}`}>
         Reveal {page}
       </section>
+      {includeExtra && (
+        <section data-scroll-reveal data-testid="reveal-target-added">
+          Reveal added content
+        </section>
+      )}
     </main>
   );
 }
@@ -102,5 +115,41 @@ describe("scroll reveal", () => {
     expect(newTarget.classList.contains("is-revealed")).toBe(false);
     act(() => observer.trigger(newTarget, true));
     expect(newTarget.classList.contains("is-revealed")).toBe(true);
+  });
+
+  it("observes data-marked content added inside the existing page root", async () => {
+    const { rerender } = render(<RevealTestApp stage="main" page="dashboard" />);
+    const observer = FakeIntersectionObserver.instances[0];
+    const main = document.querySelector("main.main-content");
+    expect(main).toBeTruthy();
+
+    rerender(<RevealTestApp stage="main" page="dashboard" includeExtra />);
+    const addedTarget = await screen.findByTestId("reveal-target-added");
+    expect(document.querySelector("main.main-content")).toBe(main);
+    await waitFor(() => expect(observer.targets.has(addedTarget)).toBe(true));
+
+    act(() => observer.trigger(addedTarget, true));
+    expect(addedTarget.classList.contains("is-revealed")).toBe(true);
+  });
+
+  it("skips observer setup and reveal classes when reduced motion is enabled", () => {
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    render(<RevealTestApp stage="main" page="dashboard" />);
+
+    const target = screen.getByTestId("reveal-target-dashboard");
+    expect(window.matchMedia).toHaveBeenCalledWith("(prefers-reduced-motion: reduce)");
+    expect(FakeIntersectionObserver.instances).toHaveLength(0);
+    expect(target.classList.contains("scroll-reveal")).toBe(false);
+    expect(target.classList.contains("is-revealed")).toBe(false);
   });
 });
