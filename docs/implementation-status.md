@@ -14,7 +14,7 @@ The product direction is a local-first daily workspace covering habit tracking, 
 
 ### Latest verification for pushed code commit `22848af`
 
-The following results apply to code commit `22848af`, pushed to `main`. The working tree has pending documentation changes only. GitHub Actions [run 48970137290](https://github.com/YuvixSinh/habittracker/actions/runs/48970137290) completed successfully on 2026-12-12; frontend and Rust checks passed, including `cargo test --locked` and `cargo check --locked`.
+The following results apply to code commit `22848af`, pushed to `main`. Documentation was updated in commit `647cf0b`; the working tree was clean after that push. GitHub Actions [run 48970137290](https://github.com/YuvixSinh/habittracker/actions/runs/48970137290) completed successfully on 2026-12-12; frontend and Rust checks passed, including `cargo test --locked` and `cargo check --locked`.
 
 - Frontend verification: `npm test` passed **249 tests across 27 files**; `npm run check` passed with TypeScript clean and **124 existing Biome warnings**; `npm run build` passed with **1,626 modules transformed**.
 - Rust verification (`cargo fmt --check`, `cargo clippy`, and `cargo test`) passed on `eb3032c`: **70 unit and 3 integration tests** with localhost access enabled. No later Rust changes are present through `22848af`.
