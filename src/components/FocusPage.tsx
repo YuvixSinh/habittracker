@@ -1344,12 +1344,6 @@ export function FocusPage({
             </button>
           </div>
         )}
-        <p className="focus-session-count">
-          {formatDuration(
-            saved.sessions.reduce((sum, session) => sum + session.durationSeconds, 0),
-          )}{" "}
-          logged · {saved.sessions.length} sessions
-        </p>
       </section>
     </div>
   );

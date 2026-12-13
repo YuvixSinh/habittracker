@@ -92,6 +92,7 @@ export function WeeklyStudyGoal({ studySessions, today = new Date() }: WeeklyStu
     <section
       className="weekly-study-goal"
       data-scroll-reveal
+      role="region"
       aria-labelledby="weekly-study-goal-title"
     >
       <header className="weekly-study-goal-header">

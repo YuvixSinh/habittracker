@@ -92,9 +92,9 @@ describe("GoogleTasksPanel", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create group" }));
     await waitFor(() =>
-      expect(
-        (screen.getByRole("combobox", { name: "Task group" }) as HTMLSelectElement).value,
-      ).toBe("university"),
+      expect(screen.getByRole("combobox", { name: "Task group" }).textContent).toContain(
+        "University",
+      ),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Add task" }));

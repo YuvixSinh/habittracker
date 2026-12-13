@@ -401,6 +401,7 @@
   font-size: 10px;
 }
 .google-task-group-toolbar select,
+.google-task-group-select,
 .google-task-add-form input,
 .google-task-add-form textarea,
 .google-task-edit-form input,
@@ -419,6 +420,7 @@
     background-color 160ms var(--motion-ease);
 }
 .google-task-group-toolbar select:focus-visible,
+.google-task-group-select:focus-visible,
 .google-task-add-form input:focus-visible,
 .google-task-add-form textarea:focus-visible,
 .google-task-edit-form input:focus-visible,
@@ -426,6 +428,106 @@
   border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
   outline: 2px solid color-mix(in srgb, var(--accent) 24%, transparent);
   outline-offset: 1px;
+}
+.google-task-group-picker {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+.google-task-group-label {
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+.google-task-group-select {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.google-task-group-select > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.google-task-group-select > svg {
+  flex: 0 0 auto;
+  color: var(--ink-subtle);
+  transition: transform 180ms var(--motion-ease);
+}
+.google-task-group-select[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.google-task-group-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.google-task-group-options {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 5px);
+  right: 0;
+  left: 0;
+  display: grid;
+  max-height: 230px;
+  gap: 3px;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-raised) 96%, #000);
+  box-shadow: 0 12px 26px #0009;
+  animation: google-task-menu-in 150ms var(--motion-ease) both;
+}
+.google-task-group-options > button {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  overflow: hidden;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 150ms var(--motion-ease),
+    background-color 150ms var(--motion-ease),
+    border-color 150ms var(--motion-ease);
+}
+.google-task-group-options > button > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.google-task-group-options > button:hover,
+.google-task-group-options > button:focus-visible,
+.google-task-group-options > button.selected {
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  outline: none;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  color: var(--ink);
+}
+.google-task-group-options > button:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 35%, transparent);
+}
+@keyframes google-task-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 .google-task-group-toolbar > span {
   padding-bottom: 8px;
@@ -731,6 +833,9 @@
   .google-task-group-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+  .google-task-group-picker {
+    grid-column: 1 / -1;
+  }
   .google-task-group-toolbar > span {
     grid-column: 1;
     grid-row: 2;
@@ -738,9 +843,11 @@
   }
   .google-task-group-toolbar > button {
     grid-column: 2;
+    grid-row: 2;
   }
   .google-task-group-toolbar > button:last-child {
-    grid-row: 2;
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
   .google-task-group-toolbar > span {
     align-self: center;

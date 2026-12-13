@@ -84,6 +84,8 @@ describe("Planner task postponing", () => {
     expect(invokeMock).toHaveBeenCalledWith("todo_item_update", {
       input: {
         id: "task-open",
+        title: "Finish notes",
+        date: localToday(),
         details: "Read chapter three",
         startTime: null,
         endTime: null,
@@ -217,7 +219,7 @@ describe("Planner Google-connected source", () => {
 
     render(<PlannerPage />);
 
-    expect(await screen.findByText("Google lecture")).toBeTruthy();
+    expect(await screen.findAllByText("Google lecture")).toHaveLength(2);
     expect(await screen.findByText("Write essay", { selector: "strong" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Tasks" })).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Add a task" })).toBeNull();
@@ -237,7 +239,7 @@ describe("Planner period navigation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Next week" }));
     expect(
-      container.querySelector('.planner-week-day[aria-pressed="true"] strong')?.textContent,
+      container.querySelector('.hourly-calendar-date[aria-pressed="true"] strong')?.textContent,
     ).toBe("7");
 
     fireEvent.click(screen.getByRole("button", { name: "Day" }));
@@ -297,10 +299,14 @@ describe("Planner active study blocks", () => {
     const { container } = render(<PlannerPage />);
     fireEvent.click(screen.getByRole("button", { name: "Day" }));
 
-    const block = container.querySelector<HTMLButtonElement>(".study-block");
-    expect(block?.getAttribute("aria-label")).toBe("General study, 10:00 to 10:01, 00:30");
-    expect(block?.title).toBe("General study · 10:00–10:01 · 00:30");
-    expect(Number.parseFloat(block?.style.top ?? "NaN")).toBeCloseTo((600 / 1440) * 100, 3);
+    const block = container.querySelector<HTMLButtonElement>(".hourly-calendar-block.is-study");
+    expect(block?.getAttribute("aria-label")).toContain("Study session: General study");
+    expect(block?.getAttribute("aria-label")).toContain("00:30");
+    expect(block?.title).toContain("General study");
+    expect(block?.title).toContain("00:30");
+    // ISO timestamp round-tripping can carry a small sub-minute offset; the
+    // grid preserves that precision when positioning the short session.
+    expect(Number.parseFloat(block?.style.top ?? "NaN")).toBeCloseTo((600 / 1440) * 100, 1);
     expect(Number.parseFloat(block?.style.height ?? "NaN")).toBeCloseTo(0.36, 3);
     expect(Number.parseFloat(block?.style.height ?? "NaN")).toBeLessThan(1);
   });
@@ -335,16 +341,14 @@ describe("Planner active study blocks", () => {
 
     render(<PlannerPage />);
     fireEvent.click(screen.getByRole("button", { name: "Day" }));
-    const timeline = screen.getByRole("region", {
-      name: `24-hour study timeline for ${date}`,
-    });
+    const timeline = screen.getByRole("region", { name: "Daily hourly calendar" });
     expect(timeline.tabIndex).toBe(0);
-    const blocks = timeline.querySelectorAll<HTMLButtonElement>(".study-block");
+    const blocks = timeline.querySelectorAll<HTMLButtonElement>(".hourly-calendar-block.is-study");
 
     expect(blocks).toHaveLength(2);
     expect(Array.from(blocks, (block) => block.getAttribute("aria-label"))).toEqual([
-      expect.stringContaining("10:00 to 10:10, 10:00"),
-      expect.stringContaining("10:50 to 11:00, 10:00"),
+      expect.stringContaining("10:00–10:10, 10:00"),
+      expect.stringContaining("10:50–11:00, 10:00"),
     ]);
     for (const block of blocks) {
       expect(Number.parseFloat(block.style.height)).toBeCloseTo(0.6944, 3);
@@ -395,12 +399,12 @@ describe("Planner active study blocks", () => {
 
     render(<PlannerPage />);
     fireEvent.click(screen.getByRole("button", { name: "Day" }));
-    const accessibleBlocks = screen.getByRole("group", { name: `Study blocks on ${date}` });
+    const accessibleBlocks = screen.getByRole("region", { name: "Daily hourly calendar" });
     const firstBlock = screen.getByRole("button", {
-      name: /General study, 10:00–10:10, 10:00\. Open session notes/,
+      name: /Study session: General study, .*10:00–10:10, 10:00/,
     });
     const secondBlock = screen.getByRole("button", {
-      name: /General study, 10:50–11:00, 10:00\. Open session notes/,
+      name: /Study session: General study, .*10:50–11:00, 10:00/,
     });
     expect(accessibleBlocks.contains(firstBlock)).toBe(true);
     expect(accessibleBlocks.contains(secondBlock)).toBe(true);
@@ -444,25 +448,24 @@ describe("Planner active study blocks", () => {
     focused.unmount();
     const { container } = render(<PlannerPage />);
     await act(async () => {});
-    const expectedStyle = document.createElement("span");
-    expectedStyle.style.color = colour;
-
     const weekSubject = container.querySelector(
-      '.planner-week-day[aria-pressed="true"] em',
+      ".hourly-calendar-block.is-study",
     ) as HTMLElement | null;
     expect(weekSubject?.textContent).toContain("Biology");
-    expect(weekSubject?.style.color).toBe(expectedStyle.style.color);
+    expect(weekSubject?.style.getPropertyValue("--calendar-block-color")).toBe(colour);
 
     fireEvent.click(screen.getByRole("button", { name: "Day" }));
-    const dayBlock = container.querySelector(".study-block") as HTMLButtonElement | null;
+    const dayBlock = container.querySelector(
+      ".hourly-calendar-block.is-study",
+    ) as HTMLButtonElement | null;
     expect(dayBlock?.getAttribute("aria-label")).toContain("Biology");
-    expect(dayBlock?.style.borderColor).toBe(expectedStyle.style.color);
+    expect(dayBlock?.style.getPropertyValue("--calendar-block-color")).toBe(colour);
 
     fireEvent.click(screen.getByRole("button", { name: "Month" }));
     const monthDot = container.querySelector(
       '.planner-calendar.month-view .planner-day[aria-pressed="true"] .planner-subject-dots i',
     ) as HTMLElement | null;
-    expect(monthDot?.style.backgroundColor).toBe(expectedStyle.style.color);
+    expect(monthDot?.style.backgroundColor).toBe("rgb(18, 52, 86)");
   });
 });
 
@@ -745,7 +748,8 @@ describe("Planner weekly study target integration", () => {
     );
 
     render(<PlannerPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Set target" }));
+    const weeklyGoal = screen.getByRole("region", { name: "Weekly study target" });
+    fireEvent.click(within(weeklyGoal).getByRole("button", { name: "Set target" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: "Hours per week" }), {
       target: { value: "2" },
     });

@@ -4868,12 +4868,6 @@ button:not(:disabled):active {
 .focus-actions button {
   min-height: 40px;
 }
-.focus-session-count {
-  margin: 0;
-  color: var(--ink-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
 .focus-storage-warning {
   display: flex;
   align-items: center;
@@ -5050,6 +5044,243 @@ button:not(:disabled):active {
   background: color-mix(in srgb, var(--surface) 62%, transparent);
   scrollbar-gutter: stable;
   scrollbar-width: thin;
+}
+.hourly-calendar-scroll {
+  height: clamp(340px, 54vh, 580px);
+  margin: 12px 0 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+.hourly-calendar-frame {
+  min-width: 0;
+}
+.hourly-calendar-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.hourly-calendar {
+  width: 100%;
+}
+.hourly-calendar-scroll.is-week .hourly-calendar {
+  min-width: 842px;
+}
+.hourly-calendar-scroll.is-day .hourly-calendar {
+  min-width: 320px;
+}
+.hourly-calendar-header,
+.hourly-calendar-all-day,
+.hourly-calendar-body {
+  display: grid;
+  width: 100%;
+  grid-column: 1 / -1;
+  min-width: max-content;
+}
+.hourly-calendar-header {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  min-height: 55px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-raised) 96%, #000);
+}
+.hourly-calendar-timezone {
+  display: grid;
+  place-items: center;
+  color: var(--ink-subtle);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+}
+.hourly-calendar-date {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px;
+  border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background-color 180ms var(--motion-ease), color 180ms var(--motion-ease);
+}
+.hourly-calendar-date > span {
+  font-size: 10px;
+  text-transform: uppercase;
+}
+.hourly-calendar-date > strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+.hourly-calendar-date:hover,
+.hourly-calendar-date.selected {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent);
+}
+.hourly-calendar-all-day {
+  min-height: 38px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+}
+.hourly-calendar-all-day > span {
+  padding: 8px 5px;
+  color: var(--ink-subtle);
+  font-size: 9px;
+}
+.hourly-calendar-all-day-cell {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.hourly-calendar-body {
+  height: 1440px;
+}
+.hourly-calendar-time-column {
+  display: grid;
+  grid-template-rows: repeat(24, 60px);
+  padding-right: 5px;
+  color: var(--ink-subtle);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.hourly-calendar-hour-label {
+  display: block;
+  padding-top: 4px;
+  transform: translateY(-50%);
+}
+.hourly-calendar-day-column {
+  position: relative;
+  min-width: 0;
+  height: 1440px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 59px,
+    color-mix(in srgb, var(--border) 72%, transparent) 59px,
+    color-mix(in srgb, var(--border) 72%, transparent) 60px
+  );
+}
+.hourly-calendar-block {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  overflow: hidden;
+  padding: 5px 6px;
+  border: 1px solid color-mix(in srgb, var(--calendar-block-color) 55%, var(--border));
+  border-left: 3px solid var(--calendar-block-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--calendar-block-color) 22%, var(--surface-raised));
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 3px 9px #0003;
+  transition:
+    filter 180ms var(--motion-ease),
+    transform 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease);
+}
+.hourly-calendar-block:hover,
+.hourly-calendar-block:focus-visible {
+  z-index: 3;
+  filter: brightness(1.12);
+  transform: scale(1.025);
+  box-shadow: 0 7px 16px #0005;
+}
+.hourly-calendar-block:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.hourly-calendar-block > strong,
+.hourly-calendar-block > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hourly-calendar-block > strong {
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 620;
+  line-height: 1.3;
+}
+.hourly-calendar-block > span,
+.hourly-calendar-block > small {
+  color: color-mix(in srgb, var(--ink) 78%, var(--ink-muted));
+  font-size: 9px;
+  line-height: 1.2;
+}
+.hourly-calendar-block.is-completed {
+  opacity: 0.58;
+  text-decoration: line-through;
+}
+.hourly-calendar-block.is-all-day {
+  position: relative;
+  width: 100%;
+  min-height: 24px;
+  padding: 4px 6px;
+  border-left-width: 2px;
+}
+.hourly-calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 13px;
+  padding: 8px 10px 9px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+.hourly-calendar-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.hourly-calendar-legend > span::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+.hourly-calendar-legend .is-task {
+  color: #b8a16a;
+}
+.hourly-calendar-legend .is-event {
+  color: #9583a2;
+}
+.hourly-calendar-legend .is-study {
+  color: var(--accent);
+}
+.planner-event-row.is-calendar-selection {
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-raised));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.planner-event-row.is-calendar-task {
+  border-left-color: #b8a16a;
+}
+.planner-event-row.is-calendar-event {
+  border-left-color: #9583a2;
+}
+.daily-study-goal-card {
+  padding: 16px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 .study-timeline-box:focus-visible {
   outline: 2px solid var(--focus);
@@ -5894,6 +6125,24 @@ button:not(:disabled):active {
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
   background: color-mix(in srgb, var(--surface) 65%, transparent);
+}
+.planner-task-details input {
+  width: 100%;
+  min-height: 36px;
+  margin: 4px 0 10px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+.planner-task-details > label {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink-muted);
+  font-size: 10px;
 }
 .planner-task-details .secondary-button {
   min-height: 34px;

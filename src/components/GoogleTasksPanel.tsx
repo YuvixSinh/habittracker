@@ -1,4 +1,4 @@
-import { CheckSquare2, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { CheckSquare2, ChevronDown, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calendarEventsApi } from "../api/calendarEvents";
 import { type GoogleTask, type GoogleTaskList, googleTasksApi } from "../api/googleTasks";
@@ -7,6 +7,8 @@ import type { CalendarEvent, TodoItem } from "../types/models";
 type GoogleTasksPanelProps = {
   connected: boolean;
   selectedDate: string;
+  calendarTaskEditRequest?: { listId: string; taskId: string } | null;
+  onCalendarTaskEditRequestHandled?: () => void;
   onTasksChange: (tasks: TodoItem[]) => void;
   onCalendarChange?: () => void;
   onLoadingChange?: (loading: boolean) => void;
@@ -91,6 +93,8 @@ function taskScheduleError(date: string, startTime: string, endTime: string) {
 export function GoogleTasksPanel({
   connected,
   selectedDate,
+  calendarTaskEditRequest = null,
+  onCalendarTaskEditRequestHandled = noop,
   onTasksChange,
   onCalendarChange = noop,
   onLoadingChange = noop,
@@ -101,6 +105,7 @@ export function GoogleTasksPanel({
   const [error, setError] = useState("");
   const [busyTaskKey, setBusyTaskKey] = useState<string | null>(null);
   const [selectedListId, setSelectedListId] = useState("");
+  const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const [groupFormOpen, setGroupFormOpen] = useState(false);
   const [taskFormOpen, setTaskFormOpen] = useState(false);
   const [taskFormError, setTaskFormError] = useState("");
@@ -119,6 +124,10 @@ export function GoogleTasksPanel({
   const [editScheduleEnd, setEditScheduleEnd] = useState("");
   const [scheduledEvents, setScheduledEvents] = useState<Record<string, CalendarEvent>>({});
   const taskDialogWasOpenRef = useRef(false);
+  const groupPickerRef = useRef<HTMLDivElement>(null);
+  const groupPickerButtonRef = useRef<HTMLButtonElement>(null);
+  const groupOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const handledCalendarTaskRequestRef = useRef("");
   const addTaskButtonRef = useRef<HTMLButtonElement>(null);
   const taskTitleRef = useRef<HTMLInputElement>(null);
 
@@ -126,6 +135,83 @@ export function GoogleTasksPanel({
     () => taskLists.find((list) => list.id === selectedListId) ?? taskLists[0] ?? null,
     [selectedListId, taskLists],
   );
+
+  useEffect(() => {
+    if (!calendarTaskEditRequest) {
+      handledCalendarTaskRequestRef.current = "";
+      return;
+    }
+    if (loading) return;
+    const requestKey = `${calendarTaskEditRequest.listId}:${calendarTaskEditRequest.taskId}`;
+    if (handledCalendarTaskRequestRef.current === requestKey) return;
+    const list = taskLists.find((item) => item.id === calendarTaskEditRequest.listId);
+    const task = list?.tasks.find((item) => item.id === calendarTaskEditRequest.taskId);
+    if (!list || !task) return;
+    handledCalendarTaskRequestRef.current = requestKey;
+    setSelectedListId(list.id);
+    setEditingTaskId(task.id);
+    setEditTitle(task.title);
+    setEditNotes(task.notes ?? "");
+    setEditDue(dueDate(task.due));
+    const scheduled = scheduledEvents[taskReference(list.id, task.id)];
+    if (scheduled) {
+      const start = new Date(scheduled.startAt);
+      const end = new Date(scheduled.endAt);
+      const localDate = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
+      setEditScheduleDate(localDate);
+      setEditScheduleStart(
+        `${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`,
+      );
+      setEditScheduleEnd(
+        `${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}`,
+      );
+    } else {
+      setEditScheduleDate(dueDate(task.due) || selectedDate);
+      setEditScheduleStart("");
+      setEditScheduleEnd("");
+    }
+    onCalendarTaskEditRequestHandled();
+    requestAnimationFrame(() =>
+      document.getElementById(`google-task-${task.id}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      }),
+    );
+  }, [
+    calendarTaskEditRequest,
+    loading,
+    onCalendarTaskEditRequestHandled,
+    scheduledEvents,
+    selectedDate,
+    taskLists,
+  ]);
+
+  useEffect(() => {
+    if (!groupPickerOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !groupPickerRef.current?.contains(event.target))
+        setGroupPickerOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setGroupPickerOpen(false);
+      groupPickerButtonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [groupPickerOpen]);
+
+  function focusGroupOption(index: number) {
+    if (taskLists.length === 0) return;
+    const nextIndex = (index + taskLists.length) % taskLists.length;
+    setGroupPickerOpen(true);
+    requestAnimationFrame(() => groupOptionRefs.current[nextIndex]?.focus());
+  }
 
   async function saveTaskSchedule(
     list: GoogleTaskList,
@@ -464,21 +550,77 @@ export function GoogleTasksPanel({
       ) : (
         <>
           <div className="google-task-group-toolbar">
-            <label>
-              Task group
-              <select
+            <div className="google-task-group-picker" ref={groupPickerRef}>
+              <span className="google-task-group-label" id="google-task-group-label">
+                Task group
+              </span>
+              <button
+                ref={groupPickerButtonRef}
+                type="button"
+                className="google-task-group-select"
+                role="combobox"
                 aria-label="Task group"
-                value={selectedList?.id ?? ""}
-                onChange={(event) => setSelectedListId(event.target.value)}
+                aria-labelledby="google-task-group-label"
+                aria-haspopup="listbox"
+                aria-expanded={groupPickerOpen}
+                aria-controls="google-task-group-options"
                 disabled={taskLists.length === 0}
+                onClick={() => setGroupPickerOpen((open) => !open)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    const current = Math.max(
+                      0,
+                      taskLists.findIndex((list) => list.id === selectedList?.id),
+                    );
+                    focusGroupOption(current + (event.key === "ArrowDown" ? 1 : -1));
+                  } else if (event.key === "Home" || event.key === "End") {
+                    event.preventDefault();
+                    focusGroupOption(event.key === "Home" ? 0 : taskLists.length - 1);
+                  }
+                }}
               >
-                {taskLists.map((list) => (
-                  <option key={list.id} value={list.id}>
-                    {list.title}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <span>{selectedList?.title ?? "No task groups"}</span>
+                <ChevronDown size={15} aria-hidden="true" />
+              </button>
+              {groupPickerOpen && (
+                <div
+                  className="google-task-group-options"
+                  id="google-task-group-options"
+                  role="listbox"
+                  aria-labelledby="google-task-group-label"
+                >
+                  {taskLists.map((list, index) => (
+                    <button
+                      ref={(node) => {
+                        groupOptionRefs.current[index] = node;
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={list.id === selectedList?.id}
+                      className={list.id === selectedList?.id ? "selected" : ""}
+                      key={list.id}
+                      onClick={() => {
+                        setSelectedListId(list.id);
+                        setGroupPickerOpen(false);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                          event.preventDefault();
+                          focusGroupOption(index + (event.key === "ArrowDown" ? 1 : -1));
+                        } else if (event.key === "Home" || event.key === "End") {
+                          event.preventDefault();
+                          focusGroupOption(event.key === "Home" ? 0 : taskLists.length - 1);
+                        }
+                      }}
+                    >
+                      <span>{list.title}</span>
+                      {list.id === selectedList?.id && <span aria-hidden="true">✓</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <span>
               {openCount} open · {doneCount} done
             </span>
@@ -671,6 +813,7 @@ export function GoogleTasksPanel({
                 const scheduledEvent = scheduledEvents[taskReference(selectedList.id, task.id)];
                 return (
                   <li
+                    id={`google-task-${task.id}`}
                     className={`google-task-row${task.completed ? " completed" : ""}`}
                     key={task.id}
                   >
