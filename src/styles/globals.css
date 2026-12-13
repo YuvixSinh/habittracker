@@ -5125,9 +5125,13 @@ button:not(:disabled):active {
   color: var(--accent);
 }
 .hourly-calendar-all-day {
+  position: sticky;
+  top: 55px;
+  z-index: 3;
   min-height: 38px;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  box-shadow: 0 4px 10px #0004;
 }
 .hourly-calendar-all-day > span {
   padding: 8px 5px;
@@ -5135,11 +5139,9 @@ button:not(:disabled):active {
   font-size: 9px;
 }
 .hourly-calendar-all-day-cell {
-  display: grid;
-  align-content: start;
-  gap: 3px;
+  display: block;
   min-width: 0;
-  padding: 3px;
+  padding: 0;
   border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 .hourly-calendar-body {
@@ -5234,6 +5236,7 @@ button:not(:disabled):active {
   position: relative;
   width: 100%;
   min-height: 24px;
+  z-index: 2;
   padding: 4px 6px;
   border-left-width: 2px;
 }

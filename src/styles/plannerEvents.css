@@ -415,9 +415,15 @@
   color: var(--ink);
   font: inherit;
   font-size: 11px;
+  color-scheme: dark;
   transition:
     border-color 160ms var(--motion-ease),
     background-color 160ms var(--motion-ease);
+}
+.google-task-group-toolbar select option,
+.google-task-group-toolbar select optgroup {
+  background: var(--surface-raised);
+  color: var(--ink);
 }
 .google-task-group-toolbar select:focus-visible,
 .google-task-group-select:focus-visible,
@@ -475,12 +481,32 @@
   max-height: 230px;
   gap: 3px;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
   border-radius: 9px;
   background: color-mix(in srgb, var(--surface-raised) 96%, #000);
   box-shadow: 0 12px 26px #0009;
+  scrollbar-color: color-mix(in srgb, var(--ink-subtle) 52%, var(--border)) transparent;
+  scrollbar-width: thin;
   animation: google-task-menu-in 150ms var(--motion-ease) both;
+}
+.google-task-group-options::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.google-task-group-options::-webkit-scrollbar-track {
+  background: transparent;
+}
+.google-task-group-options::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-subtle) 52%, var(--border));
+  background-clip: padding-box;
+}
+.google-task-group-options::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 54%, var(--border));
+  background-clip: padding-box;
 }
 .google-task-group-options > button {
   display: flex;
@@ -754,7 +780,7 @@
   place-items: center;
   cursor: pointer;
 }
-.google-task-row input {
+.google-task-row input[type="checkbox"] {
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
@@ -762,8 +788,6 @@
   accent-color: var(--success);
 }
 .google-task-row input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
   min-height: 0;
   padding: 0;
   border: 0;

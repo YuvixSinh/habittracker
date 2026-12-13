@@ -11,7 +11,7 @@ import { FocusPage } from "../components/FocusPage";
 import { PlannerPage } from "../components/PlannerPage";
 import { formatLocalDate, shiftLocalDate } from "../domain/dates";
 import { STUDY_SESSIONS_EVENT, STUDY_STORAGE_KEY } from "../domain/studySessions";
-import type { TodoItem } from "../types/models";
+import type { CalendarEvent, TodoItem } from "../types/models";
 
 const tasks: TodoItem[] = [];
 
@@ -159,6 +159,43 @@ describe("Planner task postponing", () => {
       ).toBeTruthy();
     },
   );
+});
+
+describe("Planner all-day calendar items", () => {
+  it("spans a multi-day all-day event across date columns and opens around 6 AM", async () => {
+    const event: CalendarEvent = {
+      id: "three-day-event",
+      todoId: null,
+      title: "Three day project",
+      details: "",
+      location: null,
+      startAt: "2026-12-07",
+      endAt: "2026-12-10",
+      allDay: true,
+      startDate: "2026-12-07",
+      endDate: "2026-12-10",
+      googleEventId: null,
+      source: "daymark",
+      synced: false,
+    };
+    invokeMock.mockImplementation(async (command: string, args?: { date?: string }) => {
+      if (command === "todo_items_list") return tasks.filter((task) => task.date === args?.date);
+      if (command === "calendar_events_list") return [event];
+      return undefined;
+    });
+
+    const { container } = render(<PlannerPage />);
+    const calendar = await screen.findByRole("region", { name: "Weekly hourly calendar" });
+    const block = await screen.findByRole("button", {
+      name: /Event: Three day project, all day, 2026-12-07 to 2026-12-10/,
+    });
+
+    expect(block.style.gridColumn).toBe("3 / 6");
+    expect(calendar.scrollTop).toBe(360);
+    expect(
+      container.querySelector(".hourly-calendar-all-day")?.nextElementSibling?.className,
+    ).toContain("hourly-calendar-body");
+  });
 });
 
 describe("Planner Google-connected source", () => {

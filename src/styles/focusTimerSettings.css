@@ -24,6 +24,7 @@
   background: var(--surface-raised);
   color: var(--ink);
   font: inherit;
+  color-scheme: dark;
 }
 .timer-sound-row .secondary-button {
   min-width: 86px;

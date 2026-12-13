@@ -87,6 +87,10 @@
 .pomodoro-duration-control button:disabled {
   opacity: 0.45;
 }
+.focus-task-label select,
+.study-subject-picker select {
+  color-scheme: dark;
+}
 .pomodoro-duration-control button:focus-visible,
 .study-subject-picker select:focus-visible,
 .study-add-subject:focus-visible,

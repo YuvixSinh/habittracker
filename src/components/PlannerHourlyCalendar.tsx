@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import {
   formatDuration,
   studySessionBlocksForDate,
@@ -26,6 +26,9 @@ type AllDayItem = {
   id: string;
   kind: "task" | "event";
   title: string;
+  startDate: string;
+  endDate: string;
+  lane?: number;
   task?: TodoItem;
   event?: CalendarEvent;
 };
@@ -50,6 +53,64 @@ function eventIsOnDate(event: CalendarEvent, date: string) {
   const start = new Date(`${date}T00:00:00`).getTime();
   const end = new Date(`${dateAfter(date)}T00:00:00`).getTime();
   return Date.parse(event.startAt) < end && Date.parse(event.endAt) > start;
+}
+
+function makeAllDayItems(
+  dates: string[],
+  tasksByDate: Record<string, TodoItem[]>,
+  events: CalendarEvent[],
+) {
+  if (dates.length === 0) return [];
+  const rangeStart = dates[0];
+  const rangeEnd = dateAfter(dates[dates.length - 1]);
+  const spanningEvents = events.filter(
+    (event) => event.allDay && event.startDate < rangeEnd && event.endDate > rangeStart,
+  );
+  const mirroredTaskIds = new Set(
+    spanningEvents.flatMap((event) => (event.todoId ? [event.todoId] : [])),
+  );
+  const items: AllDayItem[] = spanningEvents.map((event) => {
+    const task = event.todoId
+      ? dates.flatMap((date) => tasksByDate[date] ?? []).find((item) => item.id === event.todoId)
+      : undefined;
+    return {
+      id: `all-day-event:${event.id}`,
+      kind: event.todoId ? "task" : "event",
+      title: task?.title ?? event.title,
+      startDate: event.startDate,
+      endDate: event.endDate,
+      task,
+      event,
+    };
+  });
+
+  for (const date of dates) {
+    for (const task of tasksByDate[date] ?? []) {
+      if (task.completed || task.startTime || task.endTime || mirroredTaskIds.has(task.id))
+        continue;
+      items.push({
+        id: `all-day-task:${task.id}`,
+        kind: "task",
+        title: task.title,
+        startDate: date,
+        endDate: dateAfter(date),
+        task,
+      });
+    }
+  }
+
+  const laneEnds: string[] = [];
+  return items
+    .sort(
+      (left, right) =>
+        left.startDate.localeCompare(right.startDate) || right.endDate.localeCompare(left.endDate),
+    )
+    .map((item) => {
+      let lane = laneEnds.findIndex((endDate) => endDate <= item.startDate);
+      if (lane < 0) lane = laneEnds.length;
+      laneEnds[lane] = item.endDate;
+      return { ...item, lane };
+    });
 }
 
 function withLanes(blocks: CalendarBlock[]) {
@@ -129,17 +190,6 @@ function makeDayBlocks(
   const mirroredTaskIds = new Set(
     dayEvents.flatMap((event) => (event.todoId ? [event.todoId] : [])),
   );
-  const allDayEvents = dayEvents.filter((event) => event.allDay);
-  const allDayItems: AllDayItem[] = allDayEvents.map((event) => {
-    const task = event.todoId ? tasks.find((item) => item.id === event.todoId) : undefined;
-    return {
-      id: `all-day-event:${event.id}`,
-      kind: event.todoId ? "task" : "event",
-      title: task?.title ?? event.title,
-      task,
-      event,
-    };
-  });
   const blocks: CalendarBlock[] = [];
 
   for (const event of dayEvents) {
@@ -158,10 +208,7 @@ function makeDayBlocks(
 
   for (const task of tasks) {
     if (task.completed || mirroredTaskIds.has(task.id)) continue;
-    if (!task.startTime && !task.endTime) {
-      allDayItems.push({ id: `all-day-task:${task.id}`, kind: "task", title: task.title, task });
-      continue;
-    }
+    if (!task.startTime && !task.endTime) continue;
     const block = taskBlock(task, date);
     if (block) blocks.push(block);
   }
@@ -185,7 +232,7 @@ function makeDayBlocks(
     }
   }
 
-  return { allDayItems, blocks: withLanes(blocks) };
+  return { blocks: withLanes(blocks) };
 }
 
 type PlannerHourlyCalendarProps = {
@@ -213,15 +260,30 @@ export function PlannerHourlyCalendar({
 }: PlannerHourlyCalendarProps) {
   const isWeek = dates.length > 1;
   const columns = `58px repeat(${dates.length}, minmax(${isWeek ? "112px" : "220px"}, 1fr))`;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const initialScrollApplied = useRef(false);
+  const allDayItems = useMemo(
+    () => makeAllDayItems(dates, tasksByDate, events),
+    [dates, tasksByDate, events],
+  );
+  const allDayLaneCount = Math.max(1, ...allDayItems.map((item) => (item.lane ?? 0) + 1));
+
+  useLayoutEffect(() => {
+    if (initialScrollApplied.current || !scrollRef.current) return;
+    // Keep a normal waking-day section in view while the date and all-day rows stay pinned.
+    scrollRef.current.scrollTop = 6 * 60;
+    initialScrollApplied.current = true;
+  }, []);
+
   const dayData = dates.map((date) => ({
     date,
     ...makeDayBlocks(date, tasksByDate[date] ?? [], events, sessionsByDate(date)),
   }));
-  const eventsWithAllDay = dayData.some((day) => day.allDayItems.length > 0);
 
   return (
     <div className="hourly-calendar-frame">
       <div
+        ref={scrollRef}
         className={`hourly-calendar-scroll ${isWeek ? "is-week" : "is-day"}`}
         role="region"
         aria-label={`${isWeek ? "Weekly" : "Daily"} hourly calendar`}
@@ -248,34 +310,55 @@ export function PlannerHourlyCalendar({
             })}
           </div>
 
-          {eventsWithAllDay && (
-            <div className="hourly-calendar-all-day" style={{ gridTemplateColumns: columns }}>
-              <span>All day</span>
-              {dayData.map(({ date, allDayItems }) => (
-                <div className="hourly-calendar-all-day-cell" key={date}>
-                  {allDayItems.map((item) => (
-                    <button
-                      type="button"
-                      key={item.id}
-                      className={`hourly-calendar-block is-${item.kind} is-all-day`}
-                      style={
-                        {
-                          "--calendar-block-color": item.kind === "task" ? TASK_COLOR : EVENT_COLOR,
-                        } as CSSProperties
-                      }
-                      onClick={() => {
-                        if (item.task) onSelectTask(item.task, date);
-                        else if (item.event) onSelectEvent(item.event, date);
-                      }}
-                      title={`${item.title} · All day`}
-                    >
-                      {item.title}
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
+          <div
+            className="hourly-calendar-all-day"
+            style={{
+              gridTemplateColumns: columns,
+              gridTemplateRows: `repeat(${allDayLaneCount}, minmax(28px, auto))`,
+            }}
+          >
+            <span style={{ gridRow: `1 / ${allDayLaneCount + 1}` }}>All day</span>
+            {dates.map((date, index) => (
+              <span
+                className="hourly-calendar-all-day-cell"
+                key={date}
+                aria-hidden="true"
+                style={{ gridColumn: index + 2, gridRow: `1 / ${allDayLaneCount + 1}` }}
+              />
+            ))}
+            {allDayItems.map((item) => {
+              const visibleStartIndex = Math.max(
+                0,
+                dates.findIndex((date) => date >= item.startDate),
+              );
+              const endIndex = dates.findIndex((date) => date >= item.endDate);
+              const visibleEndIndex = endIndex < 0 ? dates.length : endIndex;
+              const columnStart = visibleStartIndex + 2;
+              const columnEnd = Math.max(columnStart + 1, visibleEndIndex + 2);
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={`hourly-calendar-block is-${item.kind} is-all-day`}
+                  style={
+                    {
+                      gridColumn: `${columnStart} / ${columnEnd}`,
+                      gridRow: (item.lane ?? 0) + 1,
+                      "--calendar-block-color": item.kind === "task" ? TASK_COLOR : EVENT_COLOR,
+                    } as CSSProperties
+                  }
+                  onClick={() => {
+                    if (item.task) onSelectTask(item.task, item.startDate);
+                    else if (item.event) onSelectEvent(item.event, item.startDate);
+                  }}
+                  aria-label={`${item.kind === "task" ? "Task" : "Event"}: ${item.title}, all day, ${item.startDate}${item.endDate > dateAfter(item.startDate) ? ` to ${item.endDate}` : ""}`}
+                  title={`${item.title} · All day`}
+                >
+                  {item.title}
+                </button>
+              );
+            })}
+          </div>
 
           <div className="hourly-calendar-body" style={{ gridTemplateColumns: columns }}>
             <div className="hourly-calendar-time-column" aria-hidden="true">
