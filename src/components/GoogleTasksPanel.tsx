@@ -1,5 +1,5 @@
-import { CheckSquare2, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { CheckSquare2, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calendarEventsApi } from "../api/calendarEvents";
 import { type GoogleTask, type GoogleTaskList, googleTasksApi } from "../api/googleTasks";
 import type { CalendarEvent, TodoItem } from "../types/models";
@@ -102,6 +102,8 @@ export function GoogleTasksPanel({
   const [busyTaskKey, setBusyTaskKey] = useState<string | null>(null);
   const [selectedListId, setSelectedListId] = useState("");
   const [groupFormOpen, setGroupFormOpen] = useState(false);
+  const [taskFormOpen, setTaskFormOpen] = useState(false);
+  const [taskFormError, setTaskFormError] = useState("");
   const [groupDraft, setGroupDraft] = useState("");
   const [taskDraft, setTaskDraft] = useState("");
   const [notesDraft, setNotesDraft] = useState("");
@@ -116,6 +118,9 @@ export function GoogleTasksPanel({
   const [editScheduleStart, setEditScheduleStart] = useState("");
   const [editScheduleEnd, setEditScheduleEnd] = useState("");
   const [scheduledEvents, setScheduledEvents] = useState<Record<string, CalendarEvent>>({});
+  const taskDialogWasOpenRef = useRef(false);
+  const addTaskButtonRef = useRef<HTMLButtonElement>(null);
+  const taskTitleRef = useRef<HTMLInputElement>(null);
 
   const selectedList = useMemo(
     () => taskLists.find((list) => list.id === selectedListId) ?? taskLists[0] ?? null,
@@ -248,6 +253,25 @@ export function GoogleTasksPanel({
     if (!taskDraft.trim()) setDueDraft(selectedDate);
   }, [selectedDate, taskDraft]);
 
+  useEffect(() => {
+    if (!taskFormOpen) {
+      if (taskDialogWasOpenRef.current && busyTaskKey !== "create") {
+        taskDialogWasOpenRef.current = false;
+        addTaskButtonRef.current?.focus();
+      }
+      return;
+    }
+    taskDialogWasOpenRef.current = true;
+    taskTitleRef.current?.focus();
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && busyTaskKey !== "create") {
+        setTaskFormOpen(false);
+      }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [taskFormOpen, busyTaskKey]);
+
   async function createGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const title = groupDraft.trim();
@@ -272,11 +296,11 @@ export function GoogleTasksPanel({
     if (!selectedList || !taskDraft.trim()) return;
     const invalidSchedule = taskScheduleError(dueDraft || selectedDate, scheduleStart, scheduleEnd);
     if (invalidSchedule) {
-      setError(invalidSchedule);
+      setTaskFormError(invalidSchedule);
       return;
     }
     setBusyTaskKey("create");
-    setError("");
+    setTaskFormError("");
     try {
       const created = await googleTasksApi.create(selectedList.id, {
         title: taskDraft.trim(),
@@ -288,6 +312,7 @@ export function GoogleTasksPanel({
       setDueDraft(selectedDate);
       setScheduleStart("");
       setScheduleEnd("");
+      setTaskFormOpen(false);
       try {
         await saveTaskSchedule(
           selectedList,
@@ -298,13 +323,14 @@ export function GoogleTasksPanel({
         );
       } catch (cause) {
         await loadTasks(false);
-        throw new Error(
+        setError(
           `Task saved to Google Tasks, but its calendar time was not saved. ${errorText(cause)}`,
         );
+        return;
       }
       await loadTasks(false);
     } catch (cause) {
-      setError(errorText(cause));
+      setTaskFormError(errorText(cause));
     } finally {
       setBusyTaskKey(null);
     }
@@ -489,65 +515,145 @@ export function GoogleTasksPanel({
             </form>
           )}
 
-          <form className="google-task-add-form" onSubmit={(event) => void createTask(event)}>
-            <label htmlFor="google-task-title">
-              Add to {selectedList?.title ?? "a task group"}
-            </label>
-            <div className="google-task-add-row">
-              <input
-                id="google-task-title"
-                value={taskDraft}
-                onChange={(event) => setTaskDraft(event.target.value)}
-                maxLength={160}
-                placeholder="Add a task…"
-                disabled={!selectedList}
-                required
-              />
-              <input
-                type="date"
-                aria-label="Task due date"
-                value={dueDraft}
-                onChange={(event) => setDueDraft(event.target.value)}
-              />
-              <button
-                className="secondary-button"
-                type="submit"
-                disabled={!selectedList || !taskDraft.trim() || busyTaskKey !== null}
+          <div className="google-task-add-action">
+            <button
+              ref={addTaskButtonRef}
+              className="secondary-button"
+              type="button"
+              disabled={!selectedList || busyTaskKey !== null}
+              onClick={() => {
+                setTaskFormError("");
+                setTaskFormOpen(true);
+              }}
+            >
+              <Plus size={15} /> Add task
+            </button>
+          </div>
+
+          {taskFormOpen && (
+            <div
+              className="google-task-modal-backdrop"
+              role="presentation"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget && busyTaskKey !== "create") {
+                  setTaskFormOpen(false);
+                }
+              }}
+            >
+              <section
+                className="google-task-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="google-task-modal-title"
+                onKeyDown={(event) => {
+                  if (event.key !== "Tab") return;
+                  const focusable = event.currentTarget.querySelectorAll<HTMLElement>(
+                    "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled)",
+                  );
+                  const first = focusable[0];
+                  const last = focusable[focusable.length - 1];
+                  if (event.shiftKey && document.activeElement === first) {
+                    event.preventDefault();
+                    last?.focus();
+                  } else if (!event.shiftKey && document.activeElement === last) {
+                    event.preventDefault();
+                    first?.focus();
+                  }
+                }}
               >
-                <Plus size={15} /> Add task
-              </button>
+                <header className="google-task-modal-heading">
+                  <div>
+                    <span>New task</span>
+                    <h4 id="google-task-modal-title">Add to {selectedList?.title ?? "tasks"}</h4>
+                  </div>
+                  <button
+                    className="google-task-modal-close"
+                    type="button"
+                    aria-label="Close task form"
+                    disabled={busyTaskKey === "create"}
+                    onClick={() => {
+                      setTaskFormOpen(false);
+                    }}
+                  >
+                    <X size={17} />
+                  </button>
+                </header>
+                <form className="google-task-add-form" onSubmit={(event) => void createTask(event)}>
+                  <label htmlFor="google-task-title">Task name</label>
+                  <div className="google-task-add-row">
+                    <input
+                      ref={taskTitleRef}
+                      id="google-task-title"
+                      value={taskDraft}
+                      onChange={(event) => setTaskDraft(event.target.value)}
+                      maxLength={160}
+                      placeholder="What needs to get done?"
+                      disabled={!selectedList}
+                      required
+                    />
+                    <input
+                      type="date"
+                      aria-label="Task due date"
+                      value={dueDraft}
+                      onChange={(event) => setDueDraft(event.target.value)}
+                    />
+                  </div>
+                  <textarea
+                    aria-label="Task details"
+                    value={notesDraft}
+                    onChange={(event) => setNotesDraft(event.target.value)}
+                    maxLength={2000}
+                    placeholder="Details (optional)"
+                  />
+                  <div className="google-task-schedule-fields">
+                    <label>
+                      Start time
+                      <input
+                        type="time"
+                        aria-label="Task start time"
+                        value={scheduleStart}
+                        onChange={(event) => setScheduleStart(event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      End time
+                      <input
+                        type="time"
+                        aria-label="Task end time"
+                        value={scheduleEnd}
+                        onChange={(event) => setScheduleEnd(event.target.value)}
+                      />
+                    </label>
+                    <small>Add times to put this task on your Daymark Google Calendar.</small>
+                  </div>
+                  {taskFormError && (
+                    <p className="google-task-modal-error" role="alert">
+                      {taskFormError}
+                    </p>
+                  )}
+                  <footer className="google-task-modal-actions">
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      disabled={busyTaskKey === "create"}
+                      onClick={() => {
+                        setTaskFormOpen(false);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      className="primary-button"
+                      type="submit"
+                      disabled={!selectedList || !taskDraft.trim() || busyTaskKey !== null}
+                    >
+                      <Plus size={15} /> Create task
+                    </button>
+                  </footer>
+                </form>
+              </section>
             </div>
-            <textarea
-              aria-label="Task details"
-              value={notesDraft}
-              onChange={(event) => setNotesDraft(event.target.value)}
-              maxLength={2000}
-              placeholder="Details (optional)"
-            />
-            <div className="google-task-schedule-fields">
-              <label>
-                Start time
-                <input
-                  type="time"
-                  aria-label="Task start time"
-                  value={scheduleStart}
-                  onChange={(event) => setScheduleStart(event.target.value)}
-                />
-              </label>
-              <label>
-                End time
-                <input
-                  type="time"
-                  aria-label="Task end time"
-                  value={scheduleEnd}
-                  onChange={(event) => setScheduleEnd(event.target.value)}
-                />
-              </label>
-              <small>
-                Optional times also create a matching event in your Daymark Google Calendar.
-              </small>
-            </div>
-          </form>
+          )}
 
           {!selectedList ? (
             <div className="planner-empty">

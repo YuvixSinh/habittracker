@@ -85,6 +85,7 @@ describe("GoogleTasksPanel", () => {
     );
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "Tasks" })).toBeTruthy());
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New group" }));
     fireEvent.change(screen.getByRole("textbox", { name: "New task group" }), {
       target: { value: "University" },
@@ -96,13 +97,15 @@ describe("GoogleTasksPanel", () => {
       ).toBe("university"),
     );
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Add to University" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+    expect(await screen.findByRole("dialog", { name: "Add to University" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Task name" }), {
       target: { value: "Write essay" },
     });
     fireEvent.change(screen.getByRole("textbox", { name: "Task details" }), {
       target: { value: "Draft an introduction" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
 
     await waitFor(() => expect(screen.getByText("Write essay")).toBeTruthy());
     expect(invokeMock).toHaveBeenCalledWith("google_task_create", {
@@ -159,7 +162,9 @@ describe("GoogleTasksPanel", () => {
     );
 
     await screen.findByRole("heading", { name: "Tasks" });
-    fireEvent.change(screen.getByRole("textbox", { name: "Add to Inbox" }), {
+    expect(screen.queryByLabelText("Task start time")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Task name" }), {
       target: { value: "Write essay" },
     });
     fireEvent.change(screen.getByLabelText("Task start time"), {
@@ -168,7 +173,7 @@ describe("GoogleTasksPanel", () => {
     fireEvent.change(screen.getByLabelText("Task end time"), {
       target: { value: "10:00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
 
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith(

@@ -979,6 +979,7 @@ struct GoogleCalendarListItem {
     id: String,
     summary: Option<String>,
     description: Option<String>,
+    primary: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1135,19 +1136,27 @@ fn save_calendar_state(
 async fn response_error(response: reqwest::Response, fallback: &str) -> String {
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
-    let detail = serde_json::from_str::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|value| {
-            value
-                .pointer("/error/message")
-                .and_then(|message| message.as_str())
-                .map(str::to_owned)
-        });
+    let error_payload = serde_json::from_str::<serde_json::Value>(&body).ok();
+    let detail = error_payload.as_ref().and_then(|value| {
+        value
+            .pointer("/error/message")
+            .and_then(|message| message.as_str())
+            .map(str::to_owned)
+    });
+    let reason = error_payload.as_ref().and_then(|value| {
+        value
+            .pointer("/error/errors/0/reason")
+            .and_then(|reason| reason.as_str())
+            .map(str::to_owned)
+    });
     format!(
-        "{} (HTTP {}{})",
+        "{} (HTTP {}{}{})",
         fallback,
         status,
-        detail.map(|value| format!(": {value}")).unwrap_or_default()
+        detail.map(|value| format!(": {value}")).unwrap_or_default(),
+        reason
+            .map(|value| format!(" [{value}]"))
+            .unwrap_or_default()
     )
 }
 
@@ -1255,65 +1264,120 @@ async fn list_primary_events(
     let end = DateTime::<Utc>::from_timestamp_millis(end_ms)
         .ok_or_else(|| "Calendar end date is invalid.".to_owned())?
         .to_rfc3339();
+    let mut calendar_id = "primary".to_owned();
+    let mut resolved_primary_fallback = false;
+    'calendar: loop {
+        let mut page_token: Option<String> = None;
+        let mut seen_page_tokens = std::collections::HashSet::new();
+        let mut events = Vec::new();
+        loop {
+            let mut request = api
+                .request(
+                    reqwest::Method::GET,
+                    &["calendars", calendar_id.as_str(), "events"],
+                )?
+                .query(&[
+                    ("maxResults", "2500"),
+                    ("singleEvents", "true"),
+                    ("orderBy", "startTime"),
+                    ("timeMin", start.as_str()),
+                    ("timeMax", end.as_str()),
+                ]);
+            if let Some(token) = page_token.as_deref() {
+                request = request.query(&[("pageToken", token)]);
+            }
+            let response = request
+                .send()
+                .await
+                .map_err(|error| transport_error("Could not load Google Calendar events", error))?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND && !resolved_primary_fallback {
+                if let Some(primary_id) = find_primary_calendar_id(api).await? {
+                    if primary_id != calendar_id {
+                        calendar_id = primary_id;
+                        resolved_primary_fallback = true;
+                        continue 'calendar;
+                    }
+                }
+            }
+            if !response.status().is_success() {
+                return Err(
+                    response_error(response, "Could not load Google Calendar events").await,
+                );
+            }
+            let page: GoogleEventPage = response.json().await.map_err(|error| {
+                transport_error("Google returned invalid calendar events", error)
+            })?;
+            for event in page.items.unwrap_or_default() {
+                if event.status.as_deref() == Some("cancelled") {
+                    continue;
+                }
+                let Some(fields) = convert_google_event(&event)? else {
+                    continue;
+                };
+                events.push(CalendarEvent {
+                    id: format!("primary:{}", event.id),
+                    title: fields.title,
+                    details: fields.details,
+                    location: fields.location,
+                    start_at: fields.start_at,
+                    end_at: fields.end_at,
+                    all_day: fields.all_day,
+                    start_date: fields.start_date,
+                    end_date: fields.end_date,
+                    google_event_id: Some(event.id),
+                    todo_id: None,
+                    source: "google".to_owned(),
+                    synced: true,
+                });
+            }
+            let Some(next) = page.next_page_token.filter(|token| !token.is_empty()) else {
+                return Ok(events);
+            };
+            if !seen_page_tokens.insert(next.clone()) {
+                return Err("Google repeated a calendar page token. Try syncing again.".into());
+            }
+            page_token = Some(next);
+        }
+    }
+}
+
+async fn find_primary_calendar_id(api: &CalendarApi) -> Result<Option<String>, String> {
     let mut page_token: Option<String> = None;
-    let mut seen_page_tokens = std::collections::HashSet::new();
-    let mut events = Vec::new();
     loop {
         let mut request = api
-            .request(reqwest::Method::GET, &["calendars", "primary", "events"])?
+            .request(reqwest::Method::GET, &["users", "me", "calendarList"])?
             .query(&[
-                ("maxResults", "2500"),
-                ("singleEvents", "true"),
-                ("orderBy", "startTime"),
-                ("timeMin", start.as_str()),
-                ("timeMax", end.as_str()),
+                ("maxResults", "250"),
+                ("fields", "items(id,primary),nextPageToken"),
             ]);
         if let Some(token) = page_token.as_deref() {
             request = request.query(&[("pageToken", token)]);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| transport_error("Could not load Google Calendar events", error))?;
+        let response = request.send().await.map_err(|error| {
+            transport_error("Could not find the primary Google Calendar", error)
+        })?;
         if !response.status().is_success() {
-            return Err(response_error(response, "Could not load Google Calendar events").await);
+            return Err(
+                response_error(response, "Could not find the primary Google Calendar").await,
+            );
         }
-        let page: GoogleEventPage = response
+        let calendars: GoogleCalendarList = response
             .json()
             .await
-            .map_err(|error| transport_error("Google returned invalid calendar events", error))?;
-        for event in page.items.unwrap_or_default() {
-            if event.status.as_deref() == Some("cancelled") {
-                continue;
-            }
-            let Some(fields) = convert_google_event(&event)? else {
-                continue;
-            };
-            events.push(CalendarEvent {
-                id: format!("primary:{}", event.id),
-                title: fields.title,
-                details: fields.details,
-                location: fields.location,
-                start_at: fields.start_at,
-                end_at: fields.end_at,
-                all_day: fields.all_day,
-                start_date: fields.start_date,
-                end_date: fields.end_date,
-                google_event_id: Some(event.id),
-                todo_id: None,
-                source: "google".to_owned(),
-                synced: true,
-            });
+            .map_err(|error| transport_error("Google returned an invalid calendar list", error))?;
+        if let Some(primary) = calendars
+            .items
+            .unwrap_or_default()
+            .into_iter()
+            .find(|calendar| calendar.primary == Some(true))
+        {
+            return Ok(Some(primary.id));
         }
-        let Some(next) = page.next_page_token.filter(|token| !token.is_empty()) else {
-            break;
+        let Some(next_page) = calendars.next_page_token else {
+            return Ok(None);
         };
-        if !seen_page_tokens.insert(next.clone()) {
-            return Err("Google repeated a calendar page token. Try syncing again.".into());
-        }
-        page_token = Some(next);
+        page_token = Some(next_page);
     }
-    Ok(events)
 }
 
 struct EventFields {
@@ -2525,6 +2589,35 @@ mod tests {
             requests[0]
                 .to_ascii_lowercase()
                 .contains("authorization: bearer test-access-token")
+        );
+    }
+
+    #[test]
+    fn resolves_primary_calendar_id_when_google_rejects_the_primary_alias() {
+        let (base, server) = mock_http_server(vec![
+            (404, r#"{"error":{"message":"Not Found"}}"#),
+            (
+                200,
+                r#"{"items":[{"id":"user-primary-calendar","primary":true}]}"#,
+            ),
+            (
+                200,
+                r#"{"items":[{"id":"meeting-2","summary":"Planning","start":{"dateTime":"2026-12-13T09:00:00Z"},"end":{"dateTime":"2026-12-13T10:00:00Z"}}]}"#,
+            ),
+        ]);
+        let api = CalendarApi::with_base("test-access-token".into(), base).unwrap();
+        let start = date_midnight_ms("2026-12-13").unwrap();
+        let end = date_midnight_ms("2026-12-14").unwrap();
+
+        let events = tauri::async_runtime::block_on(list_primary_events(&api, start, end)).unwrap();
+        let requests = server.join().unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "primary:meeting-2");
+        assert!(requests[0].starts_with("GET /calendar/v3/calendars/primary/events?"));
+        assert!(requests[1].starts_with("GET /calendar/v3/users/me/calendarList?"));
+        assert!(
+            requests[2].starts_with("GET /calendar/v3/calendars/user-primary-calendar/events?")
         );
     }
 
