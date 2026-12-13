@@ -16,6 +16,7 @@ use crate::database::Database;
 const AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 const AUTH_SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/tasks";
+const CALENDAR_EVENTS_READ_SCOPE: &str = "https://www.googleapis.com/auth/calendar.events.readonly";
 const CREDENTIAL_TARGET: &str = "Daymark.GoogleCalendar.OAuth";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_OAUTH_TOKEN_BLOB_BYTES: usize = 64 * 1024;
@@ -134,22 +135,37 @@ fn google_auth_status_from_tokens(
 ) -> Result<GoogleAuthStatus, String> {
     let tokens = tokens_result.map_err(|_| AUTH_STATUS_READ_ERROR.to_owned())?;
     Ok(match tokens {
-        Some(tokens) => {
-            let now = unix_now();
-            GoogleAuthStatus {
-                connected: true,
-                expires_at: Some(tokens.expires_at),
-                needs_reconnect: tokens.needs_reconnect
-                    || (tokens.refresh_token.is_none() && tokens.expires_at <= now + 30),
-                notice: None,
-            }
-        }
+        Some(tokens) => google_auth_status_for_token(&tokens),
         None => GoogleAuthStatus {
             connected: false,
             expires_at: None,
             needs_reconnect: false,
             notice: None,
         },
+    })
+}
+
+fn google_auth_status_for_token(tokens: &OAuthTokens) -> GoogleAuthStatus {
+    let now = unix_now();
+    let missing_events_scope =
+        calendar_event_read_scope_granted_for_scope(tokens.scope.as_deref()) == Some(false);
+    GoogleAuthStatus {
+        connected: true,
+        expires_at: Some(tokens.expires_at),
+        needs_reconnect: tokens.needs_reconnect
+            || (tokens.refresh_token.is_none() && tokens.expires_at <= now + 30)
+            || missing_events_scope,
+        notice: missing_events_scope.then(|| {
+            "Your saved Google connection is missing permission to read calendar events. Refresh permissions and reconnect Google Calendar.".to_owned()
+        }),
+    }
+}
+
+fn calendar_event_read_scope_granted_for_scope(scope: Option<&str>) -> Option<bool> {
+    scope.map(|scope| {
+        scope
+            .split_whitespace()
+            .any(|item| item == CALENDAR_EVENTS_READ_SCOPE)
     })
 }
 
@@ -171,12 +187,7 @@ pub async fn google_calendar_connect(
     }
     clear_google_calendar_cache(&database)?;
     write_tokens(&tokens)?;
-    Ok(GoogleAuthStatus {
-        connected: true,
-        expires_at: Some(tokens.expires_at),
-        needs_reconnect: tokens.refresh_token.is_none(),
-        notice: None,
-    })
+    Ok(google_auth_status_for_token(&tokens))
 }
 
 #[tauri::command]
@@ -294,6 +305,13 @@ pub async fn google_access_token() -> Result<String, String> {
     tokens.needs_reconnect = false;
     write_tokens(&tokens)?;
     Ok(tokens.access_token)
+}
+
+/// Reports only whether the saved OAuth grant includes Calendar event reads.
+/// This intentionally does not expose any credential or token contents.
+pub(crate) fn calendar_event_read_scope_granted() -> Result<Option<bool>, String> {
+    Ok(read_tokens()?
+        .and_then(|tokens| calendar_event_read_scope_granted_for_scope(tokens.scope.as_deref())))
 }
 
 pub(crate) fn google_calendar_has_saved_tokens() -> Result<bool, String> {
@@ -781,6 +799,20 @@ mod tests {
                 .unwrap_err();
         assert_eq!(error, AUTH_STATUS_READ_ERROR);
         assert!(!error.contains("internal credential store detail"));
+    }
+
+    #[test]
+    fn auth_status_requires_refresh_when_saved_grant_lacks_calendar_event_read_scope() {
+        let tokens: OAuthTokens = serde_json::from_str(
+            r#"{"accessToken":"access","refreshToken":"refresh","expiresAt":9999999999,"scope":"https://www.googleapis.com/auth/calendar.calendarlist.readonly","clientId":"id"}"#,
+        )
+        .unwrap();
+
+        let status = google_auth_status_for_token(&tokens);
+
+        assert!(status.connected);
+        assert!(status.needs_reconnect);
+        assert!(status.notice.unwrap().contains("missing permission"));
     }
 
     #[test]

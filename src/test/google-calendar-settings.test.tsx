@@ -114,6 +114,34 @@ describe("Google Calendar connection settings", () => {
     expect(await screen.findByText("Not connected")).toBeTruthy();
   });
 
+  it("prompts a connected account to refresh permissions when event access is missing", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "google_calendar_auth_status")
+        return {
+          connected: true,
+          expiresAt: Date.now() + 60_000,
+          needsReconnect: true,
+          notice:
+            "Your saved Google connection is missing permission to read calendar events. Refresh permissions and reconnect Google Calendar.",
+        };
+      if (command === "google_calendar_connect")
+        return { connected: true, expiresAt: Date.now() + 60_000, needsReconnect: false };
+      return undefined;
+    });
+    const { GoogleCalendarSettings } = await import("../components/GoogleCalendarSettings");
+    render(<GoogleCalendarSettings />);
+
+    expect(await screen.findByText("Reconnect required")).toBeTruthy();
+    expect(screen.getByText(/missing permission to read calendar events/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("google_calendar_connect", {
+        clientId: "daymark-public-client-id",
+      }),
+    );
+  });
+
   it("labels a pending disconnect as Disconnecting", async () => {
     let finishDisconnect: (() => void) | undefined;
     invokeMock.mockImplementation((command: string) => {

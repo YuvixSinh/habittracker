@@ -388,9 +388,9 @@
 }
 .google-task-group-toolbar {
   display: grid;
-  grid-template-columns: minmax(110px, 1fr) auto auto;
+  grid-template-columns: minmax(110px, 1fr) auto auto auto;
   align-items: end;
-  gap: 9px;
+  gap: 8px;
   margin: 2px 0;
 }
 .google-task-group-toolbar > label,
@@ -482,12 +482,7 @@
   font-size: 10px;
   white-space: nowrap;
 }
-.google-task-add-action {
-  display: flex;
-  justify-content: flex-end;
-  margin: 4px 0;
-}
-.google-task-add-action .secondary-button {
+.google-task-group-toolbar .google-task-add-trigger {
   min-height: 35px;
   padding-inline: 12px;
   font-size: 11px;
@@ -743,7 +738,12 @@
   }
   .google-task-group-toolbar > button {
     grid-column: 2;
-    grid-row: 1 / span 2;
+  }
+  .google-task-group-toolbar > button:last-child {
+    grid-row: 2;
+  }
+  .google-task-group-toolbar > span {
+    align-self: center;
   }
   .google-task-add-form > .google-task-add-row {
     grid-template-columns: minmax(0, 1fr) 120px;
@@ -785,7 +785,7 @@
   .google-task-modal {
     animation: none;
   }
-  .google-task-add-action .secondary-button,
+  .google-task-group-toolbar .google-task-add-trigger,
   .google-task-modal-close {
     transition: none;
   }

@@ -4,11 +4,13 @@ This temporary file summarizes the major changes for review. You can delete it a
 
 ## Current checkpoint
 
-At commit `49392d9`, task creation opens in an animated dialog instead of leaving its fields on the Planner page. The dialog retains task group, due date, details, and optional Calendar start/end times. Google Calendar event loading now falls back to the account's concrete primary calendar ID if Google's `primary` alias returns 404, and surfaced errors include Google's reason when available. The exact cause of the screenshot's 404 still needs a live Google account response.
+Latest local update: the Google Tasks toolbar now keeps the group selector, New group, and Add task buttons in one compact row. Calendar event reads resolve the primary calendar to its concrete ID; the app detects a saved Google grant missing `calendar.events.readonly` and prompts to refresh permissions rather than repeatedly showing a 404.
 
-Focused verification for this update passed: the Google Tasks panel tests (3 tests), both focused Calendar primary-events Rust tests, `npm run build`, and the no-bundle Windows Tauri build. The Desktop shortcut now points to `src-tauri/target/latest-desktop-refresh/release/daymark.exe` (10,106,368 bytes; SHA-256 `A1B454E198CB5D980644A10EBF5F2FB24A17834AF85921F781F08C816A48F612`; built 2026-12-13 14:17:41 UTC). The Windows installer smoke workflow and live Google account verification remain pending.
+The live, read-only Google check found that the connected account can list its primary calendar metadata and owns that calendar, but the saved OAuth grant does not include the event-read scope. Google returns `404 notFound` for event reads in this state. No Calendar data was changed. The calendar is not yet verified working: refresh permissions in Daymark Settings, accept the Calendar events permission in Google's consent screen, then rerun the live smoke test.
 
-Earlier GitHub Actions results apply to earlier commits only: run 49027389189 had a passing frontend job and a Rust failure from two test compilation errors; run 49029752245 also failed in Rust; code commit `6440aed` passed both Rust and frontend checks in run 49032091521. These historical runs do not replace verification of the current uncommitted worktree.
+Verification for this update: 141 Rust command tests passed (one live account test is ignored by default), 9 Google Tasks/Calendar UI tests passed, `npm run build` passed, and the no-bundle Windows Tauri build passed. The Desktop shortcut points to `src-tauri/target/latest-desktop-refresh/release/daymark.exe` (10,115,584 bytes; SHA-256 `2CABF56344F658159009866FC07CBD6FE47F7B7DD092A63AEC32C701E9A0DE39`; built 2026-12-13 14:44:17 UTC). The Windows installer smoke workflow remains pending.
+
+Earlier GitHub Actions results apply to earlier commits only: run 49027389189 had a passing frontend job and a Rust failure from two test compilation errors; run 49029752245 also failed in Rust; code commit `6440aed` passed both Rust and frontend checks in run 49032091521. The focused local checks above cover the current changes.
 
 ## Product
 

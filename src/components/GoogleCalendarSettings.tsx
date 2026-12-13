@@ -52,7 +52,9 @@ export function GoogleCalendarSettings() {
     setError("");
     setNotice("");
     try {
-      setStatus(await invoke<GoogleAuthStatus>("google_calendar_connect", { clientId }));
+      const next = await invoke<GoogleAuthStatus>("google_calendar_connect", { clientId });
+      setStatus(next);
+      setNotice(next.notice ?? "");
     } catch (cause) {
       setError(typeof cause === "string" ? cause : "Could not connect to Google Calendar.");
     } finally {

@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::{
     commands::google_auth::{
-        GOOGLE_CALENDAR_OPERATION_LOCK, google_access_token, google_calendar_has_saved_tokens,
+        GOOGLE_CALENDAR_OPERATION_LOCK, calendar_event_read_scope_granted, google_access_token,
+        google_calendar_has_saved_tokens,
     },
     database::Database,
 };
@@ -265,6 +266,11 @@ pub async fn google_calendar_primary_events_list(
     let _operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().map_err(|_| {
         "Google Calendar is busy with another operation. Try again shortly.".to_owned()
     })?;
+    if calendar_event_read_scope_granted()? == Some(false) {
+        return Err(
+            "Your saved Google connection is missing permission to read calendar events. In Daymark Settings, refresh permissions and reconnect Google Calendar.".into(),
+        );
+    }
     let api = CalendarApi::new(google_access_token().await?)?;
     list_primary_events(&api, start_ms, end_ms).await
 }
@@ -975,11 +981,14 @@ struct GoogleCalendarList {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GoogleCalendarListItem {
     id: String,
     summary: Option<String>,
     description: Option<String>,
     primary: Option<bool>,
+    #[cfg(test)]
+    access_role: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1264,102 +1273,120 @@ async fn list_primary_events(
     let end = DateTime::<Utc>::from_timestamp_millis(end_ms)
         .ok_or_else(|| "Calendar end date is invalid.".to_owned())?
         .to_rfc3339();
-    let mut calendar_id = "primary".to_owned();
-    let mut resolved_primary_fallback = false;
-    'calendar: loop {
-        let mut page_token: Option<String> = None;
-        let mut seen_page_tokens = std::collections::HashSet::new();
-        let mut events = Vec::new();
-        loop {
-            let mut request = api
-                .request(
-                    reqwest::Method::GET,
-                    &["calendars", calendar_id.as_str(), "events"],
-                )?
-                .query(&[
-                    ("maxResults", "2500"),
-                    ("singleEvents", "true"),
-                    ("orderBy", "startTime"),
-                    ("timeMin", start.as_str()),
-                    ("timeMax", end.as_str()),
-                ]);
-            if let Some(token) = page_token.as_deref() {
-                request = request.query(&[("pageToken", token)]);
-            }
-            let response = request
-                .send()
-                .await
-                .map_err(|error| transport_error("Could not load Google Calendar events", error))?;
-            if response.status() == reqwest::StatusCode::NOT_FOUND && !resolved_primary_fallback {
-                if let Some(primary_id) = find_primary_calendar_id(api).await? {
-                    if primary_id != calendar_id {
-                        calendar_id = primary_id;
-                        resolved_primary_fallback = true;
-                        continue 'calendar;
-                    }
-                }
-            }
-            if !response.status().is_success() {
-                return Err(
-                    response_error(response, "Could not load Google Calendar events").await,
-                );
-            }
-            let page: GoogleEventPage = response.json().await.map_err(|error| {
-                transport_error("Google returned invalid calendar events", error)
-            })?;
-            for event in page.items.unwrap_or_default() {
-                if event.status.as_deref() == Some("cancelled") {
-                    continue;
-                }
-                let Some(fields) = convert_google_event(&event)? else {
-                    continue;
-                };
-                events.push(CalendarEvent {
-                    id: format!("primary:{}", event.id),
-                    title: fields.title,
-                    details: fields.details,
-                    location: fields.location,
-                    start_at: fields.start_at,
-                    end_at: fields.end_at,
-                    all_day: fields.all_day,
-                    start_date: fields.start_date,
-                    end_date: fields.end_date,
-                    google_event_id: Some(event.id),
-                    todo_id: None,
-                    source: "google".to_owned(),
-                    synced: true,
-                });
-            }
-            let Some(next) = page.next_page_token.filter(|token| !token.is_empty()) else {
-                return Ok(events);
-            };
-            if !seen_page_tokens.insert(next.clone()) {
-                return Err("Google repeated a calendar page token. Try syncing again.".into());
-            }
-            page_token = Some(next);
-        }
-    }
-}
-
-async fn find_primary_calendar_id(api: &CalendarApi) -> Result<Option<String>, String> {
+    // Resolve the primary alias through CalendarList and use its concrete ID
+    // for events.list, so event requests always use an account-specific ID.
+    let calendar_id = find_primary_calendar_id(api).await?;
     let mut page_token: Option<String> = None;
+    let mut seen_page_tokens = std::collections::HashSet::new();
+    let mut events = Vec::new();
     loop {
         let mut request = api
-            .request(reqwest::Method::GET, &["users", "me", "calendarList"])?
+            .request(
+                reqwest::Method::GET,
+                &["calendars", calendar_id.as_str(), "events"],
+            )?
             .query(&[
-                ("maxResults", "250"),
-                ("fields", "items(id,primary),nextPageToken"),
+                ("maxResults", "2500"),
+                ("singleEvents", "true"),
+                ("orderBy", "startTime"),
+                ("timeMin", start.as_str()),
+                ("timeMax", end.as_str()),
             ]);
         if let Some(token) = page_token.as_deref() {
             request = request.query(&[("pageToken", token)]);
         }
-        let response = request.send().await.map_err(|error| {
-            transport_error("Could not find the primary Google Calendar", error)
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| transport_error("Could not load Google Calendar events", error))?;
         if !response.status().is_success() {
-            return Err(
-                response_error(response, "Could not find the primary Google Calendar").await,
-            );
+            let not_found = response.status() == reqwest::StatusCode::NOT_FOUND;
+            let error = response_error(response, "Could not load Google Calendar events").await;
+            if not_found {
+                return Err(format!(
+                    "{error}. Google cannot find or access the selected calendar. In Daymark Settings, refresh Google permissions and reconnect your account."
+                ));
+            }
+            return Err(error);
+        }
+        let page: GoogleEventPage = response
+            .json()
+            .await
+            .map_err(|error| transport_error("Google returned invalid calendar events", error))?;
+        for event in page.items.unwrap_or_default() {
+            if event.status.as_deref() == Some("cancelled") {
+                continue;
+            }
+            let Some(fields) = convert_google_event(&event)? else {
+                continue;
+            };
+            events.push(CalendarEvent {
+                id: format!("primary:{}", event.id),
+                title: fields.title,
+                details: fields.details,
+                location: fields.location,
+                start_at: fields.start_at,
+                end_at: fields.end_at,
+                all_day: fields.all_day,
+                start_date: fields.start_date,
+                end_date: fields.end_date,
+                google_event_id: Some(event.id),
+                todo_id: None,
+                source: "google".to_owned(),
+                synced: true,
+            });
+        }
+        let Some(next) = page.next_page_token.filter(|token| !token.is_empty()) else {
+            return Ok(events);
+        };
+        if !seen_page_tokens.insert(next.clone()) {
+            return Err("Google repeated a calendar page token. Try syncing again.".into());
+        }
+        page_token = Some(next);
+    }
+}
+
+async fn find_primary_calendar_id(api: &CalendarApi) -> Result<String, String> {
+    let direct_response = api
+        .request(
+            reqwest::Method::GET,
+            &["users", "me", "calendarList", "primary"],
+        )?
+        .query(&[("fields", "id,primary")])
+        .send()
+        .await
+        .map_err(|error| {
+            transport_error("Could not identify your primary Google Calendar", error)
+        })?;
+    if direct_response.status().is_success() {
+        let calendar: GoogleCalendarListItem = direct_response.json().await.map_err(|error| {
+            transport_error("Google returned an invalid primary calendar", error)
+        })?;
+        return Ok(calendar.id);
+    }
+    if direct_response.status() != reqwest::StatusCode::NOT_FOUND {
+        return Err(response_error(
+            direct_response,
+            "Could not identify your primary Google Calendar",
+        )
+        .await);
+    }
+
+    let mut page_token: Option<String> = None;
+    let mut seen_page_tokens = std::collections::HashSet::new();
+    loop {
+        let mut request = api
+            .request(reqwest::Method::GET, &["users", "me", "calendarList"])?
+            .query(&[("maxResults", "250")]);
+        if let Some(token) = page_token.as_deref() {
+            request = request.query(&[("pageToken", token)]);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| transport_error("Could not list Google Calendars", error))?;
+        if !response.status().is_success() {
+            return Err(response_error(response, "Could not list Google Calendars").await);
         }
         let calendars: GoogleCalendarList = response
             .json()
@@ -1371,11 +1398,18 @@ async fn find_primary_calendar_id(api: &CalendarApi) -> Result<Option<String>, S
             .into_iter()
             .find(|calendar| calendar.primary == Some(true))
         {
-            return Ok(Some(primary.id));
+            return Ok(primary.id);
         }
         let Some(next_page) = calendars.next_page_token else {
-            return Ok(None);
+            return Err(
+                "Google did not return a primary calendar. In Daymark Settings, refresh Google permissions and reconnect your account, then try again.".into(),
+            );
         };
+        if !seen_page_tokens.insert(next_page.clone()) {
+            return Err(
+                "Google repeated a calendar list page token. Reconnect and try again.".into(),
+            );
+        }
         page_token = Some(next_page);
     }
 }
@@ -2442,7 +2476,9 @@ async fn push_local_events(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::google_auth::GOOGLE_CALENDAR_OPERATION_TEST_LOCK;
+    use crate::commands::google_auth::{
+        GOOGLE_CALENDAR_OPERATION_TEST_LOCK, calendar_event_read_scope_granted,
+    };
     use crate::database::migrations::apply_migrations;
     use rusqlite::Connection;
     use std::{
@@ -2564,10 +2600,13 @@ mod tests {
 
     #[test]
     fn lists_primary_google_calendar_events_for_the_visible_date_range() {
-        let (base, server) = mock_http_server(vec![(
-            200,
-            r#"{"items":[{"id":"meeting-1","summary":"Lecture","description":"Bring notes","location":"Library","start":{"dateTime":"2026-12-13T09:00:00Z"},"end":{"dateTime":"2026-12-13T10:00:00Z"},"status":"confirmed"},{"id":"cancelled-1","summary":"Removed","start":{"dateTime":"2026-12-13T11:00:00Z"},"end":{"dateTime":"2026-12-13T12:00:00Z"},"status":"cancelled"}]}"#,
-        )]);
+        let (base, server) = mock_http_server(vec![
+            (200, r#"{"id":"user@example.test","primary":true}"#),
+            (
+                200,
+                r#"{"items":[{"id":"meeting-1","summary":"Lecture","description":"Bring notes","location":"Library","start":{"dateTime":"2026-12-13T09:00:00Z"},"end":{"dateTime":"2026-12-13T10:00:00Z"},"status":"confirmed"},{"id":"cancelled-1","summary":"Removed","start":{"dateTime":"2026-12-13T11:00:00Z"},"end":{"dateTime":"2026-12-13T12:00:00Z"},"status":"cancelled"}]}"#,
+            ),
+        ]);
         let api = CalendarApi::with_base("test-access-token".into(), base).unwrap();
         let start = date_midnight_ms("2026-12-13").unwrap();
         let end = date_midnight_ms("2026-12-14").unwrap();
@@ -2582,13 +2621,69 @@ mod tests {
         assert_eq!(events[0].location.as_deref(), Some("Library"));
         assert_eq!(events[0].source, "google");
         assert!(events[0].synced);
-        assert!(requests[0].starts_with("GET /calendar/v3/calendars/primary/events?"));
-        assert!(requests[0].contains("timeMin="));
-        assert!(requests[0].contains("timeMax="));
+        assert!(requests[0].starts_with("GET /calendar/v3/users/me/calendarList/primary?"));
+        assert!(requests[1].starts_with("GET /calendar/v3/calendars/user@example.test/events?"));
+        assert!(requests[1].contains("timeMin="));
+        assert!(requests[1].contains("timeMax="));
         assert!(
-            requests[0]
+            requests[1]
                 .to_ascii_lowercase()
                 .contains("authorization: bearer test-access-token")
+        );
+    }
+
+    #[test]
+    #[ignore = "live read-only check; requires a Google account connected to Daymark"]
+    fn live_google_calendar_events_read_smoke() {
+        let _test_guard = GOOGLE_CALENDAR_OPERATION_TEST_LOCK.lock().unwrap();
+        let today = Local::now().date_naive();
+        let tomorrow = today.succ_opt().expect("the current date has a successor");
+        let start = date_midnight_ms(&today.format("%Y-%m-%d").to_string()).unwrap();
+        let end = date_midnight_ms(&tomorrow.format("%Y-%m-%d").to_string()).unwrap();
+
+        let (api, events_scope, calendar) = tauri::async_runtime::block_on(async {
+            let events_scope = calendar_event_read_scope_granted()?;
+            let api = CalendarApi::new(google_access_token().await?)?;
+            let response = api
+                .request(
+                    reqwest::Method::GET,
+                    &["users", "me", "calendarList", "primary"],
+                )?
+                .query(&[("fields", "id,primary,accessRole")])
+                .send()
+                .await
+                .map_err(|error| {
+                    transport_error("Could not inspect primary calendar access", error)
+                })?;
+            if !response.status().is_success() {
+                return Err(
+                    response_error(response, "Could not inspect primary calendar access").await,
+                );
+            }
+            let calendar: GoogleCalendarListItem = response
+                .json()
+                .await
+                .map_err(|error| transport_error("Google returned an invalid calendar", error))?;
+            Ok::<_, String>((api, events_scope, calendar))
+        })
+        .expect("read-only Google Calendar metadata request should succeed");
+
+        println!(
+            "Calendar read-scope present: {}; primary flag: {}; calendar access role: {}. Calendar ID and event details omitted.",
+            events_scope.map_or("unknown", |granted| if granted { "yes" } else { "no" }),
+            calendar
+                .primary
+                .map_or("unknown", |primary| if primary { "yes" } else { "no" }),
+            calendar.access_role.as_deref().unwrap_or("unknown")
+        );
+
+        let events =
+            tauri::async_runtime::block_on(async { list_primary_events(&api, start, end).await })
+                .expect("read-only Google Calendar request should succeed");
+
+        println!(
+            "Read {} Google Calendar event(s) for today; event data omitted.",
+            events.len()
         );
     }
 
@@ -2614,11 +2709,27 @@ mod tests {
 
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id, "primary:meeting-2");
-        assert!(requests[0].starts_with("GET /calendar/v3/calendars/primary/events?"));
+        assert!(requests[0].starts_with("GET /calendar/v3/users/me/calendarList/primary?"));
         assert!(requests[1].starts_with("GET /calendar/v3/users/me/calendarList?"));
         assert!(
             requests[2].starts_with("GET /calendar/v3/calendars/user-primary-calendar/events?")
         );
+    }
+
+    #[test]
+    fn explains_when_google_returns_no_primary_calendar() {
+        let (base, server) = mock_http_server(vec![
+            (404, r#"{"error":{"message":"Not Found"}}"#),
+            (200, r#"{"items":[]}"#),
+        ]);
+        let api = CalendarApi::with_base("test-access-token".into(), base).unwrap();
+
+        let result = tauri::async_runtime::block_on(find_primary_calendar_id(&api));
+        let requests = server.join().unwrap();
+
+        assert!(result.unwrap_err().contains("refresh Google permissions"));
+        assert!(requests[0].starts_with("GET /calendar/v3/users/me/calendarList/primary?"));
+        assert!(requests[1].starts_with("GET /calendar/v3/users/me/calendarList?"));
     }
 
     #[test]

@@ -490,6 +490,18 @@ export function GoogleTasksPanel({
             >
               <Plus size={14} /> {groupFormOpen ? "Close" : "New group"}
             </button>
+            <button
+              ref={addTaskButtonRef}
+              className="secondary-button google-task-add-trigger"
+              type="button"
+              disabled={!selectedList || busyTaskKey !== null}
+              onClick={() => {
+                setTaskFormError("");
+                setTaskFormOpen(true);
+              }}
+            >
+              <Plus size={15} /> Add task
+            </button>
           </div>
 
           {groupFormOpen && (
@@ -514,21 +526,6 @@ export function GoogleTasksPanel({
               </div>
             </form>
           )}
-
-          <div className="google-task-add-action">
-            <button
-              ref={addTaskButtonRef}
-              className="secondary-button"
-              type="button"
-              disabled={!selectedList || busyTaskKey !== null}
-              onClick={() => {
-                setTaskFormError("");
-                setTaskFormOpen(true);
-              }}
-            >
-              <Plus size={15} /> Add task
-            </button>
-          </div>
 
           {taskFormOpen && (
             <div

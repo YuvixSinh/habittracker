@@ -42,7 +42,7 @@ type GoogleCalendarAuthAction = "connect" | "reconnect";
 function googleCalendarAuthActionForError(message: string): GoogleCalendarAuthAction | null {
   const normalized = message.toLocaleLowerCase();
   if (
-    /expired|revoked|reconnect|insufficient permission|insufficient authentication scopes/.test(
+    /expired|revoked|reconnect|insufficient permission|insufficient authentication scopes|notfound|not found/.test(
       normalized,
     )
   )
@@ -528,7 +528,12 @@ export function PlannerPage() {
     const refreshConnection = async () => {
       try {
         const status = await invoke<GoogleCalendarConnectStatus>("google_calendar_auth_status");
-        if (active) setGoogleAccountConnected(status.connected && !status.needsReconnect);
+        if (active) {
+          setGoogleAccountConnected(status.connected && !status.needsReconnect);
+          setGoogleCalendarAuthAction(
+            status.connected && status.needsReconnect ? "reconnect" : null,
+          );
+        }
       } catch {
         if (active) setGoogleAccountConnected(false);
       } finally {
@@ -584,6 +589,7 @@ export function PlannerPage() {
             : cause instanceof Error
               ? cause.message
               : "Try changing the date or syncing again.";
+        setGoogleCalendarAuthAction(googleCalendarAuthActionForError(reason));
         setCalendarEventsError(`Could not load calendar events: ${reason}`);
         return "failed";
       } finally {
@@ -1149,7 +1155,7 @@ export function PlannerPage() {
           >
             <p>
               {googleCalendarAuthAction === "reconnect"
-                ? "Google sign-in expired. Reconnect to resume event sync."
+                ? "Google needs refreshed access to your primary calendar. Refresh permissions and reconnect to resume event sync."
                 : "Connect Google Calendar to sync your events."}
             </p>
             <button
@@ -1169,7 +1175,7 @@ export function PlannerPage() {
               {reconnectBusy
                 ? "Opening Google sign-in…"
                 : googleCalendarAuthAction === "reconnect"
-                  ? "Reconnect Google Calendar"
+                  ? "Refresh Google permissions"
                   : "Connect Google Calendar"}
             </button>
             {(!googleCalendarClientId || !desktopAvailable) && (
