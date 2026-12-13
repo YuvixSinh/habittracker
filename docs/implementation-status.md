@@ -2,11 +2,14 @@
 
 ## Current working batch
 
+- Latest main commit `49392d9` moves task creation into an animated Add task dialog and retries Google Calendar event loading with the concrete primary calendar ID if Google returns 404 for the `primary` alias. The precise cause of the reported 404 still requires a live Google account response.
+- Focused verification for this update passed: the Google Tasks panel tests (3 tests), Calendar primary-alias fallback Rust test, primary-events Rust test, `npm run build`, and the no-bundle Windows Tauri build.
+- The current Desktop Daymark shortcut now targets `src-tauri/target/latest-desktop-refresh/release/daymark.exe` (10,106,368 bytes; SHA-256 `A1B454E198CB5D980644A10EBF5F2FB24A17834AF85921F781F08C816A48F612`; built 2026-12-13 14:17:41 UTC).
 - The current `main` update adds Google Tasks read/completion support, optional Daymark task schedules and their dedicated-calendar event mirrors, OAuth scope/configuration updates, tests, and documentation.
 - Current verification passed: `npm run check` (TypeScript passed; 143 Biome warnings), `npm test` (298 tests across 35 files), `cargo test --locked` (141 unit tests and 3 integration tests), `cargo fmt`, and `cargo check --tests`.
 - The preserved v1 app remains at `v1` (`3831f5b` locally and in the cached `origin/v1` ref).
 - The app remains local-first. Calendar event sync targets only the dedicated Daymark calendar. Google Tasks are fetched into Planner memory and completion changes write back; timed Daymark tasks are mirrored as dedicated-calendar events. Untimed tasks, habits, journal entries, check-ins, captures, and Focus sessions remain local. See [architecture](architecture.md) and [privacy](privacy.md).
-- The no-bundle executable at the Desktop Daymark shortcut target was rebuilt: `src-tauri/target/latest-desktop/release/daymark.exe` (9,994,240 bytes; SHA-256 `D57E931479AC64F5B9036AF727E706F22118CAE69D5CFFEED5E3AAC2A855B6B8`; built 2026-12-12 23:41:58 UTC). Live account sign-in/sync, visual QA, and the installer smoke workflow remain to be verified.
+- The previous no-bundle executable at `src-tauri/target/latest-desktop/release/daymark.exe` (9,994,240 bytes; SHA-256 `D57E931479AC64F5B9036AF727E706F22118CAE69D5CFFEED5E3AAC2A855B6B8`) is retained as the earlier build. Live account sign-in/sync, visual QA, and the installer smoke workflow remain to be verified.
 - `docs/architecture.md` contains a Mermaid component/data-flow diagram and module ownership notes. `.env.local`, the ignored Cloud setup guide, `dist/`, `node_modules/`, and `src-tauri/target/` are ignored local configuration/build content and should not be committed.
 
 ## Last verified baseline: `b1e76caa1bde4770b4a36b4e8e1a66abc1789c23`
