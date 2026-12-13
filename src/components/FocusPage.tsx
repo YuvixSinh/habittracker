@@ -573,6 +573,11 @@ export function FocusPage({
     listedTask ?? (saved.activeTaskSnapshot?.id === saved.taskId ? saved.activeTaskSnapshot : null);
   const subject = saved.subjects.find((item) => item.id === saved.subjectId) ?? null;
   const running = saved.endsAt !== null;
+  const timerHasProgress =
+    saved.startedAt !== null ||
+    saved.closedSegments.length > 0 ||
+    saved.activeSegmentStartedAt !== null;
+  const canChangeTimerStyle = !running && !timerHasProgress && pendingSession === null;
   const canConfigureIntervals = !running && saved.startedAt === null && pendingSession === null;
   const elapsed =
     saved.style === "stopwatch"
@@ -707,7 +712,7 @@ export function FocusPage({
     setSaved((state) => ({
       ...state,
       subjects: [...state.subjects, created],
-      subjectId: running || elapsed > 0 ? state.subjectId : created.id,
+      subjectId: running || timerHasProgress ? state.subjectId : created.id,
     }));
     setSubjectNameDraft("");
     setSubjectFormOpen(false);
@@ -1041,7 +1046,7 @@ export function FocusPage({
           <button
             className={saved.style === "stopwatch" ? "selected" : ""}
             aria-pressed={saved.style === "stopwatch"}
-            disabled={running || elapsed > 0}
+            disabled={!canChangeTimerStyle}
             onClick={() => changeStyle("stopwatch")}
           >
             Stopwatch
@@ -1049,7 +1054,7 @@ export function FocusPage({
           <button
             className={saved.style === "pomodoro" ? "selected" : ""}
             aria-pressed={saved.style === "pomodoro"}
-            disabled={running || elapsed > 0}
+            disabled={!canChangeTimerStyle}
             onClick={() => changeStyle("pomodoro")}
           >
             Pomodoro
@@ -1137,7 +1142,7 @@ export function FocusPage({
           className={`focus-clock ${running ? "is-running" : ""}`}
           onClick={start}
           disabled={running || pendingSession !== null}
-          aria-label={`${running ? "Timer running" : elapsed > 0 ? "Resume" : "Start"} ${saved.style === "pomodoro" ? saved.mode : "stopwatch"}; ${timeLabel} ${saved.style === "stopwatch" ? "elapsed" : "remaining"}`}
+          aria-label={`${running ? "Timer running" : timerHasProgress ? "Resume" : "Start"} ${saved.style === "pomodoro" ? saved.mode : "stopwatch"}; ${timeLabel} ${saved.style === "stopwatch" ? "elapsed" : "remaining"}`}
         >
           <svg viewBox="0 0 220 220" aria-hidden="true">
             <circle className="focus-clock-track" cx="110" cy="110" r="96" />
@@ -1169,7 +1174,7 @@ export function FocusPage({
           <label className="focus-task-label">
             Study subject
             <select
-              disabled={pendingSession !== null || running || elapsed > 0}
+              disabled={pendingSession !== null || running || timerHasProgress}
               value={saved.subjectId}
               onChange={(event) =>
                 setSaved((state) => ({ ...state, subjectId: event.target.value }))
@@ -1222,7 +1227,7 @@ export function FocusPage({
         <label className="focus-task-label">
           Task <span className="optional-label">optional</span>
           <select
-            disabled={tasksLoading || pendingSession !== null || running || elapsed > 0}
+            disabled={tasksLoading || pendingSession !== null || running || timerHasProgress}
             aria-busy={tasksLoading}
             value={saved.taskId}
             onChange={(event) => setSaved((state) => ({ ...state, taskId: event.target.value }))}
@@ -1254,7 +1259,7 @@ export function FocusPage({
             </button>
           ) : (
             <button className="primary-button" onClick={start} disabled={pendingSession !== null}>
-              {elapsed > 0 ? "Resume" : "Start studying"}
+              {timerHasProgress ? "Resume" : "Start studying"}
             </button>
           )}
           <button

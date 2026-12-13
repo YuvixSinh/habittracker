@@ -56,7 +56,7 @@ describe("Focus timer accessibility announcements", () => {
     render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Pomodoro" }));
-    fireEvent.click(screen.getByRole("button", { name: /Resume focus/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Start focus/ }));
     const status = screen.getByRole("status");
     expect(status.textContent).toBe("Focus timer started.");
 

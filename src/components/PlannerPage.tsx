@@ -41,7 +41,12 @@ type GoogleCalendarAuthAction = "connect" | "reconnect";
 
 function googleCalendarAuthActionForError(message: string): GoogleCalendarAuthAction | null {
   const normalized = message.toLocaleLowerCase();
-  if (/expired|revoked|reconnect/.test(normalized)) return "reconnect";
+  if (
+    /expired|revoked|reconnect|insufficient permission|insufficient authentication scopes/.test(
+      normalized,
+    )
+  )
+    return "reconnect";
   if (normalized.includes("connect google calendar before syncing")) return "connect";
   return null;
 }
@@ -338,6 +343,11 @@ export function PlannerPage() {
   const [month, setMonth] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(() => formatLocalDate(new Date()));
   const [tasksByDate, setTasksByDate] = useState<Record<string, TodoItem[]>>({});
+  const [googleAccountConnected, setGoogleAccountConnected] = useState(false);
+  const [googleConnectionReady, setGoogleConnectionReady] = useState(!desktopAvailable);
+  const [googleTasks, setGoogleTasks] = useState<TodoItem[]>([]);
+  const [googleTasksLoading, setGoogleTasksLoading] = useState(true);
+  const [googleTasksFailed, setGoogleTasksFailed] = useState(false);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [taskLoadFailed, setTaskLoadFailed] = useState(false);
   const taskLoadRevision = useRef(0);
@@ -358,6 +368,7 @@ export function PlannerPage() {
   const [calendarEventsLoading, setCalendarEventsLoading] = useState(true);
   const [calendarEventsError, setCalendarEventsError] = useState("");
   const eventLoadRevision = useRef(0);
+  const initialCalendarSyncDone = useRef(false);
   const [eventFormOpen, setEventFormOpen] = useState(false);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [eventMutationBusy, setEventMutationBusy] = useState(false);
@@ -507,6 +518,30 @@ export function PlannerPage() {
   useEffect(() => {
     void loadMonth();
   }, [loadMonth]);
+  useEffect(() => {
+    if (!desktopAvailable) {
+      setGoogleAccountConnected(false);
+      setGoogleConnectionReady(true);
+      return;
+    }
+    let active = true;
+    const refreshConnection = async () => {
+      try {
+        const status = await invoke<GoogleCalendarConnectStatus>("google_calendar_auth_status");
+        if (active) setGoogleAccountConnected(status.connected && !status.needsReconnect);
+      } catch {
+        if (active) setGoogleAccountConnected(false);
+      } finally {
+        if (active) setGoogleConnectionReady(true);
+      }
+    };
+    void refreshConnection();
+    window.addEventListener("focus", refreshConnection);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshConnection);
+    };
+  }, [desktopAvailable]);
   const loadCalendarEvents = useCallback(
     async (
       requestedRange: readonly [string, string] = rangeRef.current,
@@ -514,7 +549,17 @@ export function PlannerPage() {
       const revision = ++eventLoadRevision.current;
       setCalendarEventsLoading(true);
       try {
-        const events = await calendarEventsApi.list(requestedRange[0], requestedRange[1]);
+        const localEvents = await calendarEventsApi.list(requestedRange[0], requestedRange[1]);
+        const googleEvents = googleAccountConnected
+          ? await calendarEventsApi.listGooglePrimary(requestedRange[0], requestedRange[1])
+          : [];
+        const uniqueEvents = new Map<string, CalendarEvent>();
+        for (const event of [...localEvents, ...googleEvents]) {
+          uniqueEvents.set(event.googleEventId ?? event.id, event);
+        }
+        const events = [...uniqueEvents.values()].sort((left, right) =>
+          left.startAt.localeCompare(right.startAt),
+        );
         if (
           revision !== eventLoadRevision.current ||
           requestedRange[0] !== rangeRef.current[0] ||
@@ -525,7 +570,7 @@ export function PlannerPage() {
         setCalendarEvents(events);
         setCalendarEventsError("");
         return "loaded";
-      } catch {
+      } catch (cause) {
         if (
           revision !== eventLoadRevision.current ||
           requestedRange[0] !== rangeRef.current[0] ||
@@ -533,19 +578,55 @@ export function PlannerPage() {
         ) {
           return "superseded";
         }
-        setCalendarEventsError(
-          "Could not load calendar events. Try changing the date or syncing again.",
-        );
+        const reason =
+          typeof cause === "string"
+            ? cause
+            : cause instanceof Error
+              ? cause.message
+              : "Try changing the date or syncing again.";
+        setCalendarEventsError(`Could not load calendar events: ${reason}`);
         return "failed";
       } finally {
         if (revision === eventLoadRevision.current) setCalendarEventsLoading(false);
       }
     },
-    [],
+    [googleAccountConnected],
   );
+  const refreshCalendarEvents = useCallback(() => {
+    void loadCalendarEvents();
+  }, [loadCalendarEvents]);
   useEffect(() => {
     void loadCalendarEvents(range);
   }, [range, loadCalendarEvents]);
+  useEffect(() => {
+    if (!googleConnectionReady || !googleAccountConnected || initialCalendarSyncDone.current)
+      return;
+    initialCalendarSyncDone.current = true;
+    let active = true;
+    setSyncBusy(true);
+    void (async () => {
+      try {
+        await calendarEventsApi.sync();
+        if (active) await loadCalendarEvents(rangeRef.current);
+      } catch (cause) {
+        if (active) {
+          const syncError =
+            typeof cause === "string"
+              ? cause
+              : cause instanceof Error
+                ? cause.message
+                : "Could not sync Google Calendar.";
+          setGoogleCalendarAuthAction(googleCalendarAuthActionForError(syncError));
+          setEventActionError(syncError);
+        }
+      } finally {
+        if (active) setSyncBusy(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [googleAccountConnected, googleConnectionReady, loadCalendarEvents]);
   useEffect(() => {
     if (!reconnectBusy && restoreSyncFocusRef.current) {
       restoreSyncFocusRef.current = false;
@@ -588,6 +669,7 @@ export function PlannerPage() {
   }, []);
 
   async function syncScheduledTaskCalendar() {
+    if (!googleAccountConnected) return;
     setTaskCalendarSyncMessage("");
     try {
       await calendarEventsApi.sync();
@@ -765,10 +847,14 @@ export function PlannerPage() {
           (editedEventId
             ? result.synced
               ? "Event updated in Daymark and Google Calendar."
-              : "Event updated in Daymark; Google sync is pending."
+              : googleAccountConnected
+                ? "Event updated in Daymark; Google sync is pending."
+                : "Event updated in your local calendar."
             : result.synced
               ? "Event added to Daymark and Google Calendar."
-              : "Event saved in Daymark; Google sync is pending."),
+              : googleAccountConnected
+                ? "Event saved in Daymark; Google sync is pending."
+                : "Event saved in your local calendar."),
       );
     } catch (cause) {
       setEventActionError(
@@ -895,7 +981,10 @@ export function PlannerPage() {
       } else {
         restoreSyncFocusRef.current = true;
         setGoogleCalendarAuthAction(null);
-        setEventMessage("Google Calendar reconnected. Sync again to finish updating events.");
+        initialCalendarSyncDone.current = false;
+        setGoogleAccountConnected(true);
+        setGoogleConnectionReady(true);
+        setEventMessage("Google Calendar reconnected. Syncing your events now.");
       }
     } catch (cause) {
       setEventActionError(
@@ -910,7 +999,18 @@ export function PlannerPage() {
     }
   }
 
-  const tasks = tasksByDate[selectedDate] ?? [];
+  const googleTasksByDate = useMemo(() => {
+    const grouped: Record<string, TodoItem[]> = {};
+    for (const task of googleTasks) {
+      if (task.date === "undated") continue;
+      grouped[task.date] = [...(grouped[task.date] ?? []), task];
+    }
+    return grouped;
+  }, [googleTasks]);
+  const activeTasksByDate = googleAccountConnected ? googleTasksByDate : tasksByDate;
+  const tasks = activeTasksByDate[selectedDate] ?? [];
+  const activeTasksLoading = googleAccountConnected ? googleTasksLoading : tasksLoading;
+  const activeTaskLoadFailed = googleAccountConnected ? googleTasksFailed : taskLoadFailed;
   const openTasks = tasks.filter((task) => !task.completed);
   const completedTasks = tasks.filter((task) => task.completed);
   const sessionsOn = (date: string) =>
@@ -1004,18 +1104,24 @@ export function PlannerPage() {
             <CalendarPlus size={15} />
             {eventFormOpen ? "Close event form" : "Add event"}
           </button>
-          <button
-            ref={syncCalendarButtonRef}
-            type="button"
-            className="secondary-button planner-sync-button"
-            onClick={() => void syncGoogleEvents()}
-            disabled={syncBusy || reconnectBusy || eventMutationBusy || eventFormOpen}
-            aria-describedby={eventFormOpen ? "planner-event-sync-hint" : undefined}
-            title={eventFormOpen ? "Save or close the event form before syncing." : undefined}
-          >
-            <RefreshCw size={14} className={syncBusy ? "is-spinning" : ""} />
-            {syncBusy ? "Syncing…" : "Sync Google Calendar"}
-          </button>
+          {googleAccountConnected ? (
+            <button
+              ref={syncCalendarButtonRef}
+              type="button"
+              className="secondary-button planner-sync-button"
+              onClick={() => void syncGoogleEvents()}
+              disabled={syncBusy || reconnectBusy || eventMutationBusy || eventFormOpen}
+              aria-describedby={eventFormOpen ? "planner-event-sync-hint" : undefined}
+              title={eventFormOpen ? "Save or close the event form before syncing." : undefined}
+            >
+              <RefreshCw size={14} className={syncBusy ? "is-spinning" : ""} />
+              {syncBusy ? "Syncing…" : "Sync Google Calendar"}
+            </button>
+          ) : (
+            <span className="planner-calendar-local-status" role="status">
+              {googleConnectionReady ? "Local calendar" : "Checking connection…"}
+            </span>
+          )}
         </div>
         <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {reconnectBusy ? "Opening Google sign-in…" : ""}
@@ -1188,7 +1294,9 @@ export function PlannerPage() {
               aria-label={monthLabel(month)}
             >
               {days.map((date) => {
-                const open = (tasksByDate[date] ?? []).filter((task) => !task.completed).length;
+                const open = (activeTasksByDate[date] ?? []).filter(
+                  (task) => !task.completed,
+                ).length;
                 const seconds = daySeconds(date);
                 const day = new Date(`${date}T12:00:00`);
                 const colors = [
@@ -1235,7 +1343,7 @@ export function PlannerPage() {
               const seconds = daySeconds(date);
               const dateSessions = sessionsOn(date);
               const dateEvents = eventsOn(date);
-              const dateTasks = (tasksByDate[date] ?? []).filter((task) => !task.completed);
+              const dateTasks = (activeTasksByDate[date] ?? []).filter((task) => !task.completed);
               const mirroredTaskIds = new Set(
                 dateEvents.flatMap((calendarEvent) =>
                   calendarEvent.todoId ? [calendarEvent.todoId] : [],
@@ -1337,8 +1445,16 @@ export function PlannerPage() {
                   {event.location && <small>{event.location}</small>}
                   {event.details && <p>{event.details}</p>}
                 </div>
-                <span className={`planner-event-source ${event.synced ? "is-synced" : ""}`}>
-                  {event.todoId ? "Task" : event.synced ? "Google" : "Pending"}
+                <span
+                  className={`planner-event-source ${event.synced || !googleAccountConnected ? "is-synced" : ""}`}
+                >
+                  {event.todoId
+                    ? "Task"
+                    : event.synced
+                      ? "Google"
+                      : googleAccountConnected
+                        ? "Pending"
+                        : "Local"}
                 </span>
                 {event.source === "daymark" && !event.todoId && (
                   <div className="planner-event-row-actions">
@@ -1405,166 +1521,130 @@ export function PlannerPage() {
             ))}
           </section>
         )}
-        <div className="planner-task-heading">
-          <div>
-            <h3>
-              {new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, {
-                weekday: "long",
-                month: "long",
-                day: "numeric",
-              })}
-            </h3>
-            <span>
-              {openTasks.length} open · {completedTasks.length} done
-            </span>
-          </div>
-        </div>
-        <form
-          className="todo-add-form planner-add-form todo-scheduled-add-form"
-          onSubmit={(event) => void addTask(event)}
-        >
-          <div className="todo-add-main-row">
-            <input
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              maxLength={160}
-              placeholder="Add a task…"
-              aria-label="Add a task"
-            />
-            <button
-              className="todo-schedule-toggle"
-              type="button"
-              aria-expanded={taskScheduleOpen}
-              onClick={() => setTaskScheduleOpen((open) => !open)}
-            >
-              <Clock3 size={14} /> {taskScheduleOpen ? "Hide time" : "Add time"}
-            </button>
-            <button className="secondary-button" type="submit" disabled={!draft.trim()}>
-              <Plus size={16} /> Add
-            </button>
-          </div>
-          {taskScheduleOpen && (
-            <TodoScheduleFields
-              startTime={taskStartTime}
-              endTime={taskEndTime}
-              onStartTimeChange={setTaskStartTime}
-              onEndTimeChange={setTaskEndTime}
-            />
-          )}
-        </form>
-        {error && (
-          <p className="error-message" role="alert">
-            {error}
-          </p>
-        )}
-        {tasks.length === 0 && tasksLoading ? (
-          <div className="planner-empty" role="status" aria-live="polite">
-            <p>Loading tasks…</p>
-          </div>
-        ) : tasks.length === 0 && taskLoadFailed ? (
+        {!googleConnectionReady ? (
           <div className="planner-empty" role="status">
-            <p>Tasks could not be loaded.</p>
-            <button type="button" className="secondary-button" onClick={() => void loadMonth()}>
-              Try again
-            </button>
+            <p>Checking task and calendar connection…</p>
           </div>
-        ) : tasks.length === 0 ? (
-          <div className="planner-empty">
-            <p>No tasks for this day yet.</p>
-            <small>Add a task or start a study session when you’re ready.</small>
-          </div>
+        ) : googleAccountConnected ? (
+          <GoogleTasksPanel
+            connected={googleAccountConnected}
+            selectedDate={selectedDate}
+            onTasksChange={setGoogleTasks}
+            onCalendarChange={refreshCalendarEvents}
+            onLoadingChange={setGoogleTasksLoading}
+            onFailureChange={setGoogleTasksFailed}
+          />
         ) : (
-          <ul className="todo-list planner-task-list" aria-busy={tasksLoading}>
-            {openTasks.map((task) => (
-              <li key={task.id} className="todo-item planner-task-item">
-                <div className="planner-task-row planner-task-row-with-actions">
-                  <label className="planner-check">
-                    <input
-                      type="checkbox"
-                      checked={task.completed}
-                      onChange={() => void completeTask(task)}
-                    />
-                    <span className="sr-only">Complete {task.title}</span>
-                  </label>
-                  <button
-                    className="planner-task-main"
-                    aria-expanded={expandedTask === task.id}
-                    aria-label={`${expandedTask === task.id ? "Hide" : "View or edit"} details for ${task.title}`}
-                    onClick={() => {
-                      setExpandedTask(expandedTask === task.id ? null : task.id);
-                      setDetailsDraft(task.details ?? "");
-                      setDetailsStartTime(task.startTime ?? "");
-                      setDetailsEndTime(task.endTime ?? "");
-                    }}
-                  >
-                    <strong className="planner-task-title">{task.title}</strong>
-                    <small>
-                      {taskScheduleLabel(task) ? `${taskScheduleLabel(task)} · ` : ""}
-                      {task.details || "Add a note"}
-                    </small>
-                  </button>
-                  <button
-                    type="button"
-                    className="planner-task-postpone"
-                    aria-label={`Move ${task.title} to tomorrow`}
-                    title="Move to tomorrow"
-                    onClick={() => void moveTaskToTomorrow(task)}
-                  >
-                    <ArrowRight size={15} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="todo-delete"
-                    aria-label={`Delete ${task.title}`}
-                    onClick={() => void deleteTask(task)}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-                {expandedTask === task.id && (
-                  <div className="planner-task-details">
-                    <label htmlFor={`details-${task.id}`}>
-                      A note for this task <span>optional</span>
-                    </label>
-                    <textarea
-                      id={`details-${task.id}`}
-                      maxLength={2000}
-                      value={detailsDraft}
-                      onChange={(event) => setDetailsDraft(event.target.value)}
-                      placeholder="What would help you get this done?"
-                    />
-                    <TodoScheduleFields
-                      startTime={detailsStartTime}
-                      endTime={detailsEndTime}
-                      onStartTimeChange={setDetailsStartTime}
-                      onEndTimeChange={setDetailsEndTime}
-                    />
-                    <button className="secondary-button" onClick={() => void saveDetails(task)}>
-                      Save task
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
-            {completedTasks.length > 0 && (
-              <li className="planner-completed-group">
-                <details>
-                  <summary>
-                    Completed <span>{completedTasks.length}</span>
-                  </summary>
-                  {completedTasks.map((task) => (
-                    <div className="planner-task-row completed" key={task.id}>
+          <>
+            <div className="planner-task-heading">
+              <div>
+                <h3>
+                  {new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, {
+                    weekday: "long",
+                    month: "long",
+                    day: "numeric",
+                  })}
+                </h3>
+                <span>
+                  {openTasks.length} open · {completedTasks.length} done
+                </span>
+              </div>
+            </div>
+            <form
+              className="todo-add-form planner-add-form todo-scheduled-add-form"
+              onSubmit={(event) => void addTask(event)}
+            >
+              <div className="todo-add-main-row">
+                <input
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  maxLength={160}
+                  placeholder="Add a task…"
+                  aria-label="Add a task"
+                />
+                <button
+                  className="todo-schedule-toggle"
+                  type="button"
+                  aria-expanded={taskScheduleOpen}
+                  onClick={() => setTaskScheduleOpen((open) => !open)}
+                >
+                  <Clock3 size={14} /> {taskScheduleOpen ? "Hide time" : "Add time"}
+                </button>
+                <button className="secondary-button" type="submit" disabled={!draft.trim()}>
+                  <Plus size={16} /> Add
+                </button>
+              </div>
+              {taskScheduleOpen && (
+                <TodoScheduleFields
+                  startTime={taskStartTime}
+                  endTime={taskEndTime}
+                  onStartTimeChange={setTaskStartTime}
+                  onEndTimeChange={setTaskEndTime}
+                />
+              )}
+            </form>
+            {error && (
+              <p className="error-message" role="alert">
+                {error}
+              </p>
+            )}
+            {tasks.length === 0 && activeTasksLoading ? (
+              <div className="planner-empty" role="status" aria-live="polite">
+                <p>Loading tasks…</p>
+              </div>
+            ) : tasks.length === 0 && activeTaskLoadFailed ? (
+              <div className="planner-empty" role="status">
+                <p>Tasks could not be loaded.</p>
+                <button type="button" className="secondary-button" onClick={() => void loadMonth()}>
+                  Try again
+                </button>
+              </div>
+            ) : tasks.length === 0 ? (
+              <div className="planner-empty">
+                <p>No tasks for this day yet.</p>
+                <small>Add a task or start a study session when you’re ready.</small>
+              </div>
+            ) : (
+              <ul className="todo-list planner-task-list" aria-busy={activeTasksLoading}>
+                {openTasks.map((task) => (
+                  <li key={task.id} className="todo-item planner-task-item">
+                    <div className="planner-task-row planner-task-row-with-actions">
                       <label className="planner-check">
-                        <input type="checkbox" checked onChange={() => void completeTask(task)} />
-                        <span className="sr-only">Reopen {task.title}</span>
+                        <input
+                          type="checkbox"
+                          checked={task.completed}
+                          onChange={() => void completeTask(task)}
+                        />
+                        <span className="sr-only">Complete {task.title}</span>
                       </label>
-                      <span className="planner-task-title">{task.title}</span>
-                      {taskScheduleLabel(task) && (
-                        <small className="planner-task-schedule-label">
-                          {taskScheduleLabel(task)}
-                        </small>
-                      )}
                       <button
+                        className="planner-task-main"
+                        aria-expanded={expandedTask === task.id}
+                        aria-label={`${expandedTask === task.id ? "Hide" : "View or edit"} details for ${task.title}`}
+                        onClick={() => {
+                          setExpandedTask(expandedTask === task.id ? null : task.id);
+                          setDetailsDraft(task.details ?? "");
+                          setDetailsStartTime(task.startTime ?? "");
+                          setDetailsEndTime(task.endTime ?? "");
+                        }}
+                      >
+                        <strong className="planner-task-title">{task.title}</strong>
+                        <small>
+                          {taskScheduleLabel(task) ? `${taskScheduleLabel(task)} · ` : ""}
+                          {task.details || "Add a note"}
+                        </small>
+                      </button>
+                      <button
+                        type="button"
+                        className="planner-task-postpone"
+                        aria-label={`Move ${task.title} to tomorrow`}
+                        title="Move to tomorrow"
+                        onClick={() => void moveTaskToTomorrow(task)}
+                      >
+                        <ArrowRight size={15} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
                         className="todo-delete"
                         aria-label={`Delete ${task.title}`}
                         onClick={() => void deleteTask(task)}
@@ -1572,18 +1652,74 @@ export function PlannerPage() {
                         <Trash2 size={14} />
                       </button>
                     </div>
-                  ))}
-                </details>
-              </li>
+                    {expandedTask === task.id && (
+                      <div className="planner-task-details">
+                        <label htmlFor={`details-${task.id}`}>
+                          A note for this task <span>optional</span>
+                        </label>
+                        <textarea
+                          id={`details-${task.id}`}
+                          maxLength={2000}
+                          value={detailsDraft}
+                          onChange={(event) => setDetailsDraft(event.target.value)}
+                          placeholder="What would help you get this done?"
+                        />
+                        <TodoScheduleFields
+                          startTime={detailsStartTime}
+                          endTime={detailsEndTime}
+                          onStartTimeChange={setDetailsStartTime}
+                          onEndTimeChange={setDetailsEndTime}
+                        />
+                        <button className="secondary-button" onClick={() => void saveDetails(task)}>
+                          Save task
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+                {completedTasks.length > 0 && (
+                  <li className="planner-completed-group">
+                    <details>
+                      <summary>
+                        Completed <span>{completedTasks.length}</span>
+                      </summary>
+                      {completedTasks.map((task) => (
+                        <div className="planner-task-row completed" key={task.id}>
+                          <label className="planner-check">
+                            <input
+                              type="checkbox"
+                              checked
+                              onChange={() => void completeTask(task)}
+                            />
+                            <span className="sr-only">Reopen {task.title}</span>
+                          </label>
+                          <span className="planner-task-title">{task.title}</span>
+                          {taskScheduleLabel(task) && (
+                            <small className="planner-task-schedule-label">
+                              {taskScheduleLabel(task)}
+                            </small>
+                          )}
+                          <button
+                            className="todo-delete"
+                            aria-label={`Delete ${task.title}`}
+                            onClick={() => void deleteTask(task)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </details>
+                  </li>
+                )}
+              </ul>
             )}
-          </ul>
+            {taskCalendarSyncMessage && (
+              <p className="planner-task-calendar-sync" role="status">
+                {taskCalendarSyncMessage}
+              </p>
+            )}
+          </>
         )}
-        {taskCalendarSyncMessage && (
-          <p className="planner-task-calendar-sync" role="status">
-            {taskCalendarSyncMessage}
-          </p>
-        )}
-        <GoogleTasksPanel />
         <div className="planner-study-history">
           <strong>{formatDuration(totalSeconds)} studied</strong>
           <span>{daySessions.length} sessions logged on this day</span>
@@ -1591,12 +1727,12 @@ export function PlannerPage() {
       </section>
       <div className="planner-focus-column">
         <FocusPage
-          tasks={Object.values(tasksByDate)
-            .flat()
-            .filter((task) => !task.completed)}
+          tasks={(googleAccountConnected ? googleTasks : Object.values(tasksByDate).flat()).filter(
+            (task) => !task.completed,
+          )}
           onSessionsChange={setSessions}
-          tasksLoading={tasksLoading}
-          tasksLoadFailed={taskLoadFailed}
+          tasksLoading={activeTasksLoading}
+          tasksLoadFailed={activeTaskLoadFailed}
         />
         <WeeklyStudyGoal studySessions={sessions} />
       </div>

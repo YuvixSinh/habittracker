@@ -1,12 +1,14 @@
 use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
 use uuid::Uuid;
 
 use crate::{
-    commands::google_auth::{GOOGLE_CALENDAR_OPERATION_LOCK, google_access_token},
+    commands::google_auth::{
+        GOOGLE_CALENDAR_OPERATION_LOCK, google_access_token, google_calendar_has_saved_tokens,
+    },
     database::Database,
 };
 
@@ -66,6 +68,8 @@ pub struct CreateCalendarEventInput {
     pub location: Option<String>,
     pub start_at: String,
     pub end_at: String,
+    #[serde(default)]
+    pub todo_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -208,23 +212,90 @@ pub fn calendar_events_list(
 }
 
 #[tauri::command]
+pub fn calendar_events_for_linked_tasks(
+    task_ids: Vec<String>,
+    database: State<'_, Database>,
+) -> Result<Vec<CalendarEvent>, String> {
+    if task_ids.len() > 500 {
+        return Err("Too many linked tasks were requested at once.".into());
+    }
+    if task_ids
+        .iter()
+        .any(|id| id.len() > 512 || !id.starts_with("google:") || id.chars().any(char::is_control))
+    {
+        return Err("A linked Google task identifier is invalid.".into());
+    }
+    if task_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let connection = database
+        .0
+        .lock()
+        .map_err(|_| "Local database is unavailable.".to_owned())?;
+    let sql = format!(
+        "SELECT {EVENT_COLUMNS} FROM calendar_events WHERE source='daymark' AND is_deleted=0 AND todo_id IN ({}) ORDER BY start_ms,title",
+        std::iter::repeat("?")
+            .take(task_ids.len())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let mut statement = connection
+        .prepare(&sql)
+        .map_err(|error| error.to_string())?;
+    statement
+        .query_map(params_from_iter(task_ids.iter()), row_to_event)
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+/// Reads the signed-in user's primary calendar for the visible Planner range.
+/// Imported Google events are read-only in Daymark; app-created events remain
+/// on the dedicated Daymark calendar.
+#[tauri::command]
+pub async fn google_calendar_primary_events_list(
+    start_date: String,
+    end_date: String,
+) -> Result<Vec<CalendarEvent>, String> {
+    let start_ms = date_midnight_ms(&start_date)?;
+    let end_ms = date_midnight_ms(&end_date)?;
+    if end_ms <= start_ms {
+        return Err("Calendar range is invalid.".into());
+    }
+    let _operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().map_err(|_| {
+        "Google Calendar is busy with another operation. Try again shortly.".to_owned()
+    })?;
+    let api = CalendarApi::new(google_access_token().await?)?;
+    list_primary_events(&api, start_ms, end_ms).await
+}
+
+#[tauri::command]
 pub async fn calendar_event_create(
     input: CreateCalendarEventInput,
     database: State<'_, Database>,
 ) -> Result<CreateCalendarEventResult, String> {
     let id = create_local_event(&database, input)?;
-    let sync_result = sync_events(&database).await;
+    let sync_result = if google_calendar_has_saved_tokens()? {
+        Some(sync_events(&database).await)
+    } else {
+        None
+    };
     let event = get_event(&database, &id)?;
     match sync_result {
-        Ok(result) => Ok(CreateCalendarEventResult {
+        Some(Ok(result)) => Ok(CreateCalendarEventResult {
             synced: event.synced,
             sync_error: create_sync_error(event.synced, result.sent),
             event,
         }),
-        Err(error) => Ok(CreateCalendarEventResult {
+        Some(Err(error)) => Ok(CreateCalendarEventResult {
             event,
             synced: false,
             sync_error: Some(format!("Saved in Daymark; Google sync is pending. {error}")),
+        }),
+        None => Ok(CreateCalendarEventResult {
+            event,
+            synced: false,
+            sync_error: None,
         }),
     }
 }
@@ -237,10 +308,14 @@ pub async fn calendar_event_update(
 ) -> Result<CreateCalendarEventResult, String> {
     let requested = prepare_event_fields(input)?;
     update_local_event_fields(&database, &id, &requested)?;
-    let sync_result = sync_events(&database).await;
+    let sync_result = if google_calendar_has_saved_tokens()? {
+        Some(sync_events(&database).await)
+    } else {
+        None
+    };
     let event = get_event(&database, &id)?;
     match sync_result {
-        Ok(_) => Ok(CreateCalendarEventResult {
+        Some(Ok(_)) => Ok(CreateCalendarEventResult {
             synced: event.synced,
             sync_error: if !event_matches_fields(&event, &requested) {
                 Some(
@@ -254,12 +329,17 @@ pub async fn calendar_event_update(
             },
             event,
         }),
-        Err(error) => Ok(CreateCalendarEventResult {
+        Some(Err(error)) => Ok(CreateCalendarEventResult {
             event,
             synced: false,
             sync_error: Some(format!(
                 "Updated in Daymark; Google sync is pending. {error}"
             )),
+        }),
+        None => Ok(CreateCalendarEventResult {
+            event,
+            synced: false,
+            sync_error: None,
         }),
     }
 }
@@ -277,6 +357,11 @@ pub async fn calendar_event_delete(
             synced: true,
             sync_error: None,
         });
+    }
+    if !google_calendar_has_saved_tokens()? {
+        return Ok(delete_result_from_state(local_event_delete_state(
+            &database, &id,
+        )?));
     }
     match sync_events(&database).await {
         Ok(_) => Ok(delete_result_from_state(local_event_delete_state(
@@ -350,6 +435,12 @@ fn create_local_event(
     database: &Database,
     input: CreateCalendarEventInput,
 ) -> Result<String, String> {
+    let todo_id = input.todo_id.clone();
+    if todo_id.as_ref().is_some_and(|id| {
+        id.len() > 512 || !id.starts_with("google:") || id.chars().any(char::is_control)
+    }) {
+        return Err("A linked Google task identifier is invalid.".into());
+    }
     let fields = prepare_event_fields(input)?;
     let id = Uuid::new_v4().simple().to_string();
     let now = Utc::now().to_rfc3339();
@@ -358,8 +449,8 @@ fn create_local_event(
         .lock()
         .map_err(|_| "Local database is unavailable.".to_owned())?;
     connection.execute(
-        "INSERT INTO calendar_events (id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8,?9,?10,'daymark',?11,?11)",
-        params![id,fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,now],
+        "INSERT INTO calendar_events (id,todo_id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,source,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10,?11,'daymark',?12,?12)",
+        params![id,todo_id,fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,now],
     ).map_err(|error| error.to_string())?;
     Ok(id)
 }
@@ -493,6 +584,7 @@ fn todo_event_fields(
         location: None,
         start_at: start_local.to_rfc3339(),
         end_at: end_local.to_rfc3339(),
+        todo_id: None,
     })
 }
 
@@ -550,6 +642,9 @@ fn update_linked_todo_from_event(
     fields: &EventFields,
     updated_at: &str,
 ) -> Result<bool, String> {
+    if todo_id.starts_with("google:") {
+        return Ok(true);
+    }
     let current: Option<TodoScheduleSnapshot> = connection
         .query_row(
             "SELECT date,title,details,start_time,end_time FROM todo_items WHERE id=?1",
@@ -600,6 +695,9 @@ pub(crate) fn sync_todo_calendar_event(
     connection: &Connection,
     todo_id: &str,
 ) -> Result<(), String> {
+    if todo_id.starts_with("google:") {
+        return Ok(());
+    }
     let todo: Option<TodoScheduleSnapshot> = connection
         .query_row(
             "SELECT date,title,details,start_time,end_time FROM todo_items WHERE id=?1",
@@ -780,7 +878,7 @@ fn delete_local_event(database: &Database, id: &str) -> Result<bool, String> {
     if google_event_id.is_none() {
         transaction
             .execute(
-                "UPDATE calendar_events SET is_deleted=1,updated_at=?1 WHERE id=?2 AND source='daymark' AND is_deleted=0",
+                "UPDATE calendar_events SET is_deleted=1,todo_id=CASE WHEN todo_id LIKE 'google:%' THEN NULL ELSE todo_id END,updated_at=?1 WHERE id=?2 AND source='daymark' AND is_deleted=0",
                 params![now,id],
             )
             .map_err(|error| error.to_string())?;
@@ -789,7 +887,7 @@ fn delete_local_event(database: &Database, id: &str) -> Result<bool, String> {
     }
     transaction
         .execute(
-            "UPDATE calendar_events SET is_deleted=1,updated_at=?1 WHERE id=?2 AND source='daymark' AND is_deleted=0",
+            "UPDATE calendar_events SET is_deleted=1,todo_id=CASE WHEN todo_id LIKE 'google:%' THEN NULL ELSE todo_id END,updated_at=?1 WHERE id=?2 AND source='daymark' AND is_deleted=0",
             params![now,id],
         )
         .map_err(|error| error.to_string())?;
@@ -1144,6 +1242,78 @@ async fn fetch_changes(
         }
     }
     Err("Google Calendar sync token expired. Please sync again.".into())
+}
+
+async fn list_primary_events(
+    api: &CalendarApi,
+    start_ms: i64,
+    end_ms: i64,
+) -> Result<Vec<CalendarEvent>, String> {
+    let start = DateTime::<Utc>::from_timestamp_millis(start_ms)
+        .ok_or_else(|| "Calendar start date is invalid.".to_owned())?
+        .to_rfc3339();
+    let end = DateTime::<Utc>::from_timestamp_millis(end_ms)
+        .ok_or_else(|| "Calendar end date is invalid.".to_owned())?
+        .to_rfc3339();
+    let mut page_token: Option<String> = None;
+    let mut seen_page_tokens = std::collections::HashSet::new();
+    let mut events = Vec::new();
+    loop {
+        let mut request = api
+            .request(reqwest::Method::GET, &["calendars", "primary", "events"])?
+            .query(&[
+                ("maxResults", "2500"),
+                ("singleEvents", "true"),
+                ("orderBy", "startTime"),
+                ("timeMin", start.as_str()),
+                ("timeMax", end.as_str()),
+            ]);
+        if let Some(token) = page_token.as_deref() {
+            request = request.query(&[("pageToken", token)]);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| transport_error("Could not load Google Calendar events", error))?;
+        if !response.status().is_success() {
+            return Err(response_error(response, "Could not load Google Calendar events").await);
+        }
+        let page: GoogleEventPage = response
+            .json()
+            .await
+            .map_err(|error| transport_error("Google returned invalid calendar events", error))?;
+        for event in page.items.unwrap_or_default() {
+            if event.status.as_deref() == Some("cancelled") {
+                continue;
+            }
+            let Some(fields) = convert_google_event(&event)? else {
+                continue;
+            };
+            events.push(CalendarEvent {
+                id: format!("primary:{}", event.id),
+                title: fields.title,
+                details: fields.details,
+                location: fields.location,
+                start_at: fields.start_at,
+                end_at: fields.end_at,
+                all_day: fields.all_day,
+                start_date: fields.start_date,
+                end_date: fields.end_date,
+                google_event_id: Some(event.id),
+                todo_id: None,
+                source: "google".to_owned(),
+                synced: true,
+            });
+        }
+        let Some(next) = page.next_page_token.filter(|token| !token.is_empty()) else {
+            break;
+        };
+        if !seen_page_tokens.insert(next.clone()) {
+            return Err("Google repeated a calendar page token. Try syncing again.".into());
+        }
+        page_token = Some(next);
+    }
+    Ok(events)
 }
 
 struct EventFields {
@@ -1566,7 +1736,7 @@ fn reconcile_deleted_google_duplicate(
     } else {
         let updated = transaction
             .execute(
-                "UPDATE calendar_events SET google_event_id=?1,is_deleted=1,updated_at=?2,last_synced_at=?3 WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
+                "UPDATE calendar_events SET google_event_id=?1,is_deleted=1,todo_id=CASE WHEN todo_id LIKE 'google:%' THEN NULL ELSE todo_id END,updated_at=?2,last_synced_at=?3 WHERE id=?1 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
                 params![google_id,updated_at,last_synced_at.unwrap_or(updated_at)],
             )
             .map_err(|error| error.to_string())?;
@@ -1643,7 +1813,7 @@ fn mark_deleted_by_google_id(
             }
             let updated = transaction
                 .execute(
-                    "UPDATE calendar_events SET google_event_id=?1,is_deleted=1,updated_at=?2,last_synced_at=?2 WHERE id=?3 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
+                    "UPDATE calendar_events SET google_event_id=?1,is_deleted=1,todo_id=CASE WHEN todo_id LIKE 'google:%' THEN NULL ELSE todo_id END,updated_at=?2,last_synced_at=?2 WHERE id=?3 AND source='daymark' AND google_event_id IS NULL AND is_deleted=0",
                     params![google_id,deleted_at,id],
                 )
                 .map_err(|error| error.to_string())?;
@@ -1709,7 +1879,7 @@ fn mark_deleted_by_google_id(
         }
         updated += transaction
             .execute(
-                "UPDATE calendar_events SET is_deleted=1,updated_at=?1,last_synced_at=?1 WHERE id=?2 AND source='daymark' AND is_deleted=0",
+                "UPDATE calendar_events SET is_deleted=1,todo_id=CASE WHEN todo_id LIKE 'google:%' THEN NULL ELSE todo_id END,updated_at=?1,last_synced_at=?1 WHERE id=?2 AND source='daymark' AND is_deleted=0",
                 params![deleted_at,id],
             )
             .map_err(|error| error.to_string())?;
@@ -1776,7 +1946,7 @@ fn remove_missing_google_events(
         }
         removed += transaction
             .execute(
-                "UPDATE calendar_events SET is_deleted=1,updated_at=?1,last_synced_at=?1 WHERE id=?2 AND is_deleted=0",
+                "UPDATE calendar_events SET is_deleted=1,todo_id=CASE WHEN todo_id LIKE 'google:%' THEN NULL ELSE todo_id END,updated_at=?1,last_synced_at=?1 WHERE id=?2 AND is_deleted=0",
                 params![now,id],
             )
             .map_err(|error| error.to_string())?;
@@ -2329,6 +2499,36 @@ mod tests {
     }
 
     #[test]
+    fn lists_primary_google_calendar_events_for_the_visible_date_range() {
+        let (base, server) = mock_http_server(vec![(
+            200,
+            r#"{"items":[{"id":"meeting-1","summary":"Lecture","description":"Bring notes","location":"Library","start":{"dateTime":"2026-12-13T09:00:00Z"},"end":{"dateTime":"2026-12-13T10:00:00Z"},"status":"confirmed"},{"id":"cancelled-1","summary":"Removed","start":{"dateTime":"2026-12-13T11:00:00Z"},"end":{"dateTime":"2026-12-13T12:00:00Z"},"status":"cancelled"}]}"#,
+        )]);
+        let api = CalendarApi::with_base("test-access-token".into(), base).unwrap();
+        let start = date_midnight_ms("2026-12-13").unwrap();
+        let end = date_midnight_ms("2026-12-14").unwrap();
+
+        let events = tauri::async_runtime::block_on(list_primary_events(&api, start, end)).unwrap();
+        let requests = server.join().unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "primary:meeting-1");
+        assert_eq!(events[0].title, "Lecture");
+        assert_eq!(events[0].details.as_deref(), Some("Bring notes"));
+        assert_eq!(events[0].location.as_deref(), Some("Library"));
+        assert_eq!(events[0].source, "google");
+        assert!(events[0].synced);
+        assert!(requests[0].starts_with("GET /calendar/v3/calendars/primary/events?"));
+        assert!(requests[0].contains("timeMin="));
+        assert!(requests[0].contains("timeMax="));
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-access-token")
+        );
+    }
+
+    #[test]
     fn detached_old_task_event_does_not_block_a_new_schedule_mirror() {
         let database = test_calendar_database();
         let old_id: String;
@@ -2560,6 +2760,69 @@ mod tests {
     }
 
     #[test]
+    fn google_task_calendar_mirror_keeps_its_remote_task_link_during_local_reconciliation() {
+        let database = test_calendar_database();
+        let task_id = "google:university:essay";
+        let event_id = create_local_event(
+            &database,
+            CreateCalendarEventInput {
+                title: "Write essay".into(),
+                details: Some("Draft the introduction".into()),
+                location: None,
+                start_at: "2026-12-15T09:00:00Z".into(),
+                end_at: "2026-12-15T10:00:00Z".into(),
+                todo_id: Some(task_id.into()),
+            },
+        )
+        .unwrap();
+
+        {
+            let connection = database.0.lock().unwrap();
+            sync_todo_calendar_event(&connection, task_id).unwrap();
+        }
+        let connection = database.0.lock().unwrap();
+        let (linked_task_id, is_deleted): (Option<String>, i64) = connection
+            .query_row(
+                "SELECT todo_id,is_deleted FROM calendar_events WHERE id=?1",
+                [&event_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(linked_task_id.as_deref(), Some(task_id));
+        assert_eq!(is_deleted, 0);
+    }
+
+    #[test]
+    fn deleting_a_google_task_calendar_block_releases_the_task_link_for_rescheduling() {
+        let database = test_calendar_database();
+        let task_id = "google:university:essay";
+        let input = || CreateCalendarEventInput {
+            title: "Write essay".into(),
+            details: None,
+            location: None,
+            start_at: "2026-12-15T09:00:00Z".into(),
+            end_at: "2026-12-15T10:00:00Z".into(),
+            todo_id: Some(task_id.into()),
+        };
+        let first_id = create_local_event(&database, input()).unwrap();
+        assert!(delete_local_event(&database, &first_id).unwrap());
+        let (detached_link, deleted): (Option<String>, i64) = database
+            .0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT todo_id,is_deleted FROM calendar_events WHERE id=?1",
+                [&first_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(detached_link, None);
+        assert_eq!(deleted, 1);
+        let next_id = create_local_event(&database, input()).unwrap();
+        assert_ne!(first_id, next_id);
+    }
+
+    #[test]
     fn remote_linked_event_edit_updates_task_and_remote_delete_only_clears_schedule() {
         let database = test_calendar_database();
         let id: String;
@@ -2670,6 +2933,7 @@ mod tests {
                 location: None,
                 start_at: "2026-12-15T09:00:00Z".into(),
                 end_at: "2026-12-15T10:00:00Z".into(),
+                todo_id: None,
             },
         )
         .unwrap();
@@ -2682,6 +2946,7 @@ mod tests {
                 location: Some("Room 4".into()),
                 start_at: "2026-12-15T11:00:00Z".into(),
                 end_at: "2026-12-15T12:30:00Z".into(),
+                todo_id: None,
             },
         )
         .unwrap();
@@ -2715,6 +2980,7 @@ mod tests {
                 location: None,
                 start_at: "2026-12-15T12:00:00Z".into(),
                 end_at: "2026-12-15T11:00:00Z".into(),
+                todo_id: None,
             },
         );
         assert!(invalid.unwrap_err().contains("end time must be after"));
@@ -2735,6 +3001,7 @@ mod tests {
                 location: None,
                 start_at: "2026-12-15T09:00:00Z".into(),
                 end_at: "2026-12-15T10:00:00Z".into(),
+                todo_id: None,
             },
         );
         assert!(imported_edit.unwrap_err().contains("no longer editable"));
@@ -2861,6 +3128,7 @@ mod tests {
                 location: None,
                 start_at: "2026-12-15T09:00:00Z".into(),
                 end_at: "2026-12-15T10:00:00Z".into(),
+                todo_id: None,
             },
         )
         .unwrap();
@@ -2889,6 +3157,7 @@ mod tests {
                 location: None,
                 start_at: "2026-12-15T09:00:00Z".into(),
                 end_at: "2026-12-15T10:00:00Z".into(),
+                todo_id: None,
             },
         )
         .unwrap();

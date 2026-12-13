@@ -277,6 +277,16 @@
   color: var(--ink-muted);
   font-size: 11px;
 }
+.planner-calendar-local-status {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  border-radius: 8px;
+  color: var(--ink-muted);
+  font-size: 10px;
+}
 
 .google-tasks-panel {
   display: grid;
@@ -372,23 +382,105 @@
 .google-task-lists {
   display: grid;
   gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.google-task-list {
+.google-task-group-toolbar {
   display: grid;
-  gap: 3px;
+  grid-template-columns: minmax(110px, 1fr) auto auto;
+  align-items: end;
+  gap: 9px;
+  margin: 2px 0;
 }
-.google-task-list-heading {
-  min-height: 26px;
-  padding: 0 4px;
+.google-task-group-toolbar > label,
+.google-task-add-form > label {
+  display: grid;
+  gap: 5px;
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: 10px;
 }
-.google-task-source {
-  padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: 99px;
-  color: var(--ink-subtle);
-  font-size: 9px;
+.google-task-group-toolbar select,
+.google-task-add-form input,
+.google-task-add-form textarea,
+.google-task-edit-form input,
+.google-task-edit-form textarea {
+  min-width: 0;
+  min-height: 34px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  transition:
+    border-color 160ms var(--motion-ease),
+    background-color 160ms var(--motion-ease);
+}
+.google-task-group-toolbar select:focus-visible,
+.google-task-add-form input:focus-visible,
+.google-task-add-form textarea:focus-visible,
+.google-task-edit-form input:focus-visible,
+.google-task-edit-form textarea:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+  outline: 2px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  outline-offset: 1px;
+}
+.google-task-group-toolbar > span {
+  padding-bottom: 8px;
+  color: var(--ink-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.google-task-group-toolbar > button {
+  min-height: 34px;
+  padding-inline: 10px;
+  font-size: 10px;
+}
+.google-task-add-form {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-raised) 45%, transparent);
+}
+.google-task-add-form > div {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 125px auto;
+  gap: 6px;
+}
+.google-task-add-form > .google-task-add-row {
+  grid-template-columns: minmax(120px, 1fr) 125px auto;
+}
+.google-task-schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(90px, 130px)) minmax(0, 1fr);
+  align-items: end;
+  gap: 7px;
+}
+.google-task-schedule-fields label {
+  display: grid;
+  gap: 4px;
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+.google-task-schedule-fields small {
+  padding: 0 0 8px 4px;
+  color: var(--ink-faint);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.google-task-add-form textarea {
+  min-height: 48px;
+  resize: vertical;
+}
+.google-task-add-form .secondary-button {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 10px;
+  white-space: nowrap;
 }
 .google-task-row {
   display: flex;
@@ -397,6 +489,11 @@
   min-width: 0;
   padding: 7px 4px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+}
+.google-task-check {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
   cursor: pointer;
 }
 .google-task-row input {
@@ -406,6 +503,13 @@
   margin: 0;
   accent-color: var(--success);
 }
+.google-task-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
 .google-task-row input:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
@@ -413,6 +517,7 @@
 .google-task-copy {
   display: grid;
   gap: 3px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .google-task-copy strong {
@@ -429,6 +534,33 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.google-task-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.google-task-edit-form {
+  display: grid;
+  gap: 6px;
+}
+.google-task-edit-form textarea {
+  min-height: 52px;
+  resize: vertical;
+}
+.google-task-edit-form > div {
+  display: flex;
+  gap: 6px;
+}
+.google-task-edit-form > .google-task-schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.google-task-edit-form .secondary-button {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 10px;
+}
 .google-task-pending {
   flex: 0 0 auto;
   color: var(--ink-muted);
@@ -437,4 +569,36 @@
 .google-task-row.completed .google-task-copy strong {
   color: var(--ink-muted);
   text-decoration: line-through;
+}
+
+@media (max-width: 580px) {
+  .google-task-group-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .google-task-group-toolbar > span {
+    grid-column: 1;
+    grid-row: 2;
+    padding: 0;
+  }
+  .google-task-group-toolbar > button {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .google-task-add-form > .google-task-add-row {
+    grid-template-columns: minmax(0, 1fr) 120px;
+  }
+  .google-task-add-form > .google-task-add-row > input[type="date"] {
+    grid-column: 1;
+  }
+  .google-task-add-form > .google-task-add-row > button {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .google-task-schedule-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .google-task-schedule-fields small {
+    grid-column: 1 / -1;
+    padding: 0;
+  }
 }

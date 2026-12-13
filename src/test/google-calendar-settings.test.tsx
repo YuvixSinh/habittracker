@@ -100,17 +100,12 @@ describe("Google Calendar connection settings", () => {
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(
       screen.getByText(
-        /Calendar events and timed Daymark tasks sync to the dedicated calendar; Google Tasks completion changes sync back\./,
+        /Primary calendar events appear read-only in Planner\. Events you create and timed task blocks sync to the dedicated Daymark calendar\./,
       ),
     ).toBeTruthy();
     expect(
       screen.getByText(
-        /checks IDs, names, and descriptions in your Google Calendar list, requesting only those fields and the page token/i,
-      ),
-    ).toBeTruthy();
-    expect(
-      screen.getByText(
-        /reads event details only from Daymark and never changes your other calendars/i,
+        /reads events from your primary calendar and keeps app-created events on a separate Daymark calendar/i,
       ),
     ).toBeTruthy();
 

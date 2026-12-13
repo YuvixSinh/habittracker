@@ -84,6 +84,23 @@ describe("study timer controls and preferences", () => {
     expect(JSON.parse(stored.get(FOCUS_TIMER_PREFERENCES_KEY) ?? "{}").focusMinutes).toBe(26);
   });
 
+  it("keeps both timer styles available until a study interval has started", () => {
+    render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
+    const stopwatch = screen.getByRole("button", { name: "Stopwatch" }) as HTMLButtonElement;
+    const pomodoro = screen.getByRole("button", { name: "Pomodoro" }) as HTMLButtonElement;
+    expect(stopwatch.disabled).toBe(false);
+    expect(pomodoro.disabled).toBe(false);
+
+    fireEvent.click(pomodoro);
+    expect(screen.getByRole("button", { name: /Start focus; 25:00 remaining/ })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Stopwatch" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    expect((screen.getByRole("button", { name: "Pomodoro" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
   it("exposes the active Pomodoro interval and expanded subject form to assistive technology", () => {
     render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
     fireEvent.click(screen.getByRole("button", { name: "Pomodoro" }));
@@ -897,7 +914,7 @@ describe("study timer controls and preferences", () => {
     );
     render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
     fireEvent.click(screen.getByRole("button", { name: "Pomodoro" }));
-    fireEvent.click(screen.getByRole("button", { name: /Resume focus/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Start focus/ }));
 
     const runningState = JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}");
     const configuredEndAt = runningState.endsAt as number;
@@ -1013,7 +1030,7 @@ describe("study timer controls and preferences", () => {
       if (endsAt === undefined) {
         expect(screen.queryByRole("alert")).toBeNull();
         expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
-        expect(screen.getByRole("button", { name: /Start stopwatch/ })).toBeTruthy();
+        expect(screen.getByRole("button", { name: /Resume stopwatch/ })).toBeTruthy();
         expect(JSON.parse(stored.get(STUDY_STORAGE_KEY) ?? "{}").endsAt).toBeNull();
       } else {
         expect(

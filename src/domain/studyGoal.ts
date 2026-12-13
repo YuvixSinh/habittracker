@@ -2,7 +2,47 @@ import { formatLocalDate, parseLocalDate, shiftLocalDate } from "./dates";
 import { type StudySession, studySessionSliceForDate } from "./studySessions";
 
 export const WEEKLY_STUDY_GOAL_STORAGE_KEY = "daymark.study-goal.weekly.v1";
+export const DAILY_STUDY_GOAL_STORAGE_KEY = "daymark.study-goal.daily.v1";
 export const MAX_WEEKLY_STUDY_GOAL_MINUTES = 10_080;
+export const MAX_DAILY_STUDY_GOAL_MINUTES = 1_440;
+
+export function normalizeDailyStudyGoalMinutes(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= MAX_DAILY_STUDY_GOAL_MINUTES
+    ? value
+    : null;
+}
+
+export function loadDailyStudyGoalMinutes(): number | null {
+  try {
+    const saved = localStorage.getItem(DAILY_STUDY_GOAL_STORAGE_KEY);
+    return saved === null ? null : normalizeDailyStudyGoalMinutes(JSON.parse(saved));
+  } catch {
+    return null;
+  }
+}
+
+export function saveDailyStudyGoalMinutes(minutes: number): boolean {
+  const normalized = normalizeDailyStudyGoalMinutes(minutes);
+  if (normalized === null) return false;
+  try {
+    localStorage.setItem(DAILY_STUDY_GOAL_STORAGE_KEY, JSON.stringify(normalized));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearDailyStudyGoal(): boolean {
+  try {
+    localStorage.removeItem(DAILY_STUDY_GOAL_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type WeeklyStudyRange = {
   startDate: string;

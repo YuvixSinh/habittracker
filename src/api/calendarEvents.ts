@@ -7,6 +7,7 @@ export type CalendarEventInput = {
   location: string | null;
   startAt: string;
   endAt: string;
+  todoId?: string | null;
 };
 export type CalendarSyncResult = {
   imported: number;
@@ -30,6 +31,10 @@ export type DeleteCalendarEventResult = {
 export const calendarEventsApi = {
   list: (startDate: string, endDate: string) =>
     invoke<CalendarEvent[]>("calendar_events_list", { startDate, endDate }),
+  listGooglePrimary: (startDate: string, endDate: string) =>
+    invoke<CalendarEvent[]>("google_calendar_primary_events_list", { startDate, endDate }),
+  listForLinkedTasks: (taskIds: string[]) =>
+    invoke<CalendarEvent[]>("calendar_events_for_linked_tasks", { taskIds }),
   create: (input: CalendarEventInput) =>
     invoke<CreateCalendarEventResult>("calendar_event_create", { input }),
   update: (id: string, input: CalendarEventInput) =>

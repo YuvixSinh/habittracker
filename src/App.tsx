@@ -1,4 +1,4 @@
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CalendarCheck2,
@@ -29,6 +29,7 @@ import { DailyStudySummary } from "./components/DailyStudySummary";
 import { DatabaseStartupGate } from "./components/DatabaseStartupGate";
 import { FocusTimerSettings } from "./components/FocusTimerSettings";
 import { GoogleCalendarSettings } from "./components/GoogleCalendarSettings";
+import { GoogleTasksPanel } from "./components/GoogleTasksPanel";
 import { MonthlyDashboard } from "./components/MonthlyDashboard";
 import { MoodHoursCard } from "./components/MoodTracking";
 import { PlannerPage } from "./components/PlannerPage";
@@ -228,6 +229,9 @@ function DaymarkApp() {
   const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([]);
   const [homeMoodEntries, setHomeMoodEntries] = useState<MoodEntry[]>([]);
   const [todoItems, setTodoItems] = useState<TodoItem[]>([]);
+  const [googleAccountConnected, setGoogleAccountConnected] = useState(false);
+  const [googleConnectionReady, setGoogleConnectionReady] = useState(() => !isTauri());
+  const [googleTasks, setGoogleTasks] = useState<TodoItem[]>([]);
   const [todoDraft, setTodoDraft] = useState("");
   const [todoStartTime, setTodoStartTime] = useState("");
   const [todoEndTime, setTodoEndTime] = useState("");
@@ -286,6 +290,38 @@ function DaymarkApp() {
   const monthIndex = selectedDate.getMonth();
   const today = useToday();
   const todayDate = formatLocalDate(today);
+  const activeTodoItems = googleAccountConnected
+    ? googleTasks.filter((item) => item.date === date)
+    : todoItems;
+
+  useEffect(() => {
+    if (page === "today") setGoogleConnectionReady(false);
+    if (!isTauri()) {
+      setGoogleAccountConnected(false);
+      setGoogleConnectionReady(true);
+      return;
+    }
+    let active = true;
+    const refreshConnection = async () => {
+      try {
+        const status = await invoke<{
+          connected: boolean;
+          needsReconnect: boolean;
+        }>("google_calendar_auth_status");
+        if (active) setGoogleAccountConnected(status.connected && !status.needsReconnect);
+      } catch {
+        if (active) setGoogleAccountConnected(false);
+      } finally {
+        if (active) setGoogleConnectionReady(true);
+      }
+    };
+    void refreshConnection();
+    window.addEventListener("focus", refreshConnection);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshConnection);
+    };
+  }, [page]);
   const weeklyStart = useMemo(() => {
     const localToday = parseLocalDate(todayDate) ?? new Date();
     return shiftLocalDate(localToday, -((localToday.getDay() + 6) % 7));
@@ -428,7 +464,7 @@ function DaymarkApp() {
       setTodoEndTime("");
       setTodoScheduleOpen(false);
       await reloadTodos();
-      if (schedule) {
+      if (schedule && googleAccountConnected) {
         try {
           await calendarEventsApi.sync();
           setTodoCalendarSyncMessage("Scheduled task synced to Google Calendar.");
@@ -456,7 +492,7 @@ function DaymarkApp() {
     try {
       await todosApi.remove(item.id);
       await reloadTodos();
-      if (wasScheduled) {
+      if (wasScheduled && googleAccountConnected) {
         try {
           await calendarEventsApi.sync();
           setTodoCalendarSyncMessage("Scheduled task removed from Google Calendar.");
@@ -1663,7 +1699,17 @@ function DaymarkApp() {
               </section>
             )}
             {page === "today" && <DailyStudySummary date={date} />}
-            {page === "today" && (
+            {page === "today" && googleAccountConnected ? (
+              <GoogleTasksPanel
+                connected={googleAccountConnected}
+                selectedDate={date}
+                onTasksChange={setGoogleTasks}
+              />
+            ) : page === "today" && !googleConnectionReady ? (
+              <section className="panel todo-panel" aria-label="Tasks" role="status">
+                <p>Checking task and calendar connection…</p>
+              </section>
+            ) : page === "today" ? (
               <section className="panel todo-panel" aria-labelledby="todo-title">
                 <div className="section-heading todo-heading">
                   <div>
@@ -1680,7 +1726,7 @@ function DaymarkApp() {
                     </h2>
                   </div>
                   <span className="todo-count">
-                    {todoItems.filter((item) => !item.completed).length} open
+                    {activeTodoItems.filter((item) => !item.completed).length} open
                   </span>
                 </div>
                 <form
@@ -1721,9 +1767,9 @@ function DaymarkApp() {
                     {todoCalendarSyncMessage}
                   </p>
                 )}
-                {todoItems.length > 0 && (
+                {activeTodoItems.length > 0 && (
                   <ul className="todo-list">
-                    {todoItems.map((item) => (
+                    {activeTodoItems.map((item) => (
                       <li
                         className={`todo-item ${item.completed ? "completed" : ""}`}
                         key={item.id}
@@ -1759,7 +1805,7 @@ function DaymarkApp() {
                   </ul>
                 )}
               </section>
-            )}
+            ) : null}
             {page === "today" && (
               <div className="daily-progress-strip" aria-label="Daily habit progress">
                 <span>

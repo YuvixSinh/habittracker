@@ -83,6 +83,7 @@ function installMockBridge() {
       expiresAt: number | null;
       needsReconnect: boolean;
     } | null,
+    googlePrimaryEvents: [] as Array<Record<string, unknown>>,
     captures: [] as Array<Record<string, unknown>>,
     journal: null as { id: string; date: string; content: string } | null,
   };
@@ -176,11 +177,27 @@ function installMockBridge() {
         return undefined;
       case "google_tasks_snapshot":
         return { taskLists: [] };
+      case "calendar_events_for_linked_tasks":
+        return [];
+      case "google_calendar_auth_status":
+        return (
+          state.googleConnectStatus ?? {
+            connected: true,
+            expiresAt: Date.now() + 60_000,
+            needsReconnect: false,
+          }
+        );
       case "calendar_events_list":
         if (state.calendarEventsListHandler) return state.calendarEventsListHandler(args);
         if (state.calendarEventsListGate) await state.calendarEventsListGate;
         if (state.calendarEventsListFailure) throw new Error(state.calendarEventsListFailure);
         return state.calendarEvents.filter(
+          (event) =>
+            String(event.startDate) < String(args?.endDate) &&
+            String(event.endDate) >= String(args?.startDate),
+        );
+      case "google_calendar_primary_events_list":
+        return state.googlePrimaryEvents.filter(
           (event) =>
             String(event.startDate) < String(args?.endDate) &&
             String(event.endDate) >= String(args?.startDate),
@@ -201,6 +218,7 @@ function installMockBridge() {
           allDay: false,
           startDate: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`,
           endDate: `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`,
+          todoId: input.todoId ?? null,
           googleEventId: state.calendarEventSyncError ? null : "event-google-id",
           source: "daymark",
           synced: !state.calendarEventSyncError,
@@ -469,6 +487,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("creates an event in Daymark and can sync the dedicated Google calendar", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     fireEvent.click(screen.getByRole("button", { name: "Add event" }));
@@ -488,6 +507,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("locks event fields while saving and shows save errors beside the form", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     fireEvent.click(screen.getByRole("button", { name: "Add event" }));
@@ -804,6 +824,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("refreshes synced events using the current date range after navigation during sync", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     await act(async () => {});
@@ -837,6 +858,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("does not report a refresh failure when navigation supersedes the sync refresh", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     await act(async () => {});
@@ -859,6 +881,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("ignores a rejected stale calendar refresh after navigation", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     fireEvent.click(screen.getByRole("button", { name: /^Day$/ }));
@@ -919,6 +942,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("keeps an event in Daymark and shows the sync error when Google is unavailable", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     mockState.calendarEventSyncError = "Google sign-in is required to sync events.";
@@ -943,6 +967,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("reloads imported events after a partial sync failure and keeps the sync error visible", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     await act(async () => {});
@@ -960,6 +985,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("keeps the sync error visible if the post-failure calendar refresh also fails", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     await act(async () => {});
@@ -974,11 +1000,12 @@ describe("new rendered Daymark flows", () => {
       alerts.some((alert) => alert.textContent?.includes("Google event push failed after import")),
     ).toBe(true);
     expect(alerts.some((alert) => alert.textContent?.includes("Calendar refresh failed"))).toBe(
-      false,
+      true,
     );
   });
 
   it("keeps a locally created event visible without claiming a completed sync when refresh fails", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     mockState.calendarEventsListFailure = "Calendar refresh failed";
@@ -1002,6 +1029,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("does not show a sync-success message when the post-sync event refresh fails", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     mockState.calendarEventsListFailure = "Calendar refresh failed";
@@ -1019,6 +1047,7 @@ describe("new rendered Daymark flows", () => {
   });
 
   it("clears a calendar-load error after a later successful fetch", async () => {
+    isTauriMock.mockReturnValue(true);
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
     mockState.calendarEventsListFailure = "Calendar is offline";
@@ -1051,9 +1080,7 @@ describe("new rendered Daymark flows", () => {
     expect(invokeMock).toHaveBeenCalledWith("google_calendar_connect", {
       clientId: "daymark-test.apps.googleusercontent.com",
     });
-    expect(
-      screen.getByText("Google Calendar reconnected. Sync again to finish updating events."),
-    ).toBeTruthy();
+    expect(screen.getByText("Google Calendar reconnected. Syncing your events now.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Reconnect Google Calendar" })).toBeNull();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Sync Google Calendar" }),

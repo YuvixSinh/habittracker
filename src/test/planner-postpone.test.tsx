@@ -1,8 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: () => false }));
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  isTauriMock: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMock }));
 
 import { FocusPage } from "../components/FocusPage";
 import { PlannerPage } from "../components/PlannerPage";
@@ -21,6 +24,7 @@ function localTomorrow() {
 }
 
 beforeEach(() => {
+  isTauriMock.mockReturnValue(false);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 12, 12, 0, 0));
   localStorage.clear();
@@ -153,6 +157,76 @@ describe("Planner task postponing", () => {
       ).toBeTruthy();
     },
   );
+});
+
+describe("Planner Google-connected source", () => {
+  it("uses Google task groups instead of the local list and loads primary calendar events", async () => {
+    const date = localToday();
+    isTauriMock.mockReturnValue(true);
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "google_calendar_auth_status")
+        return { connected: true, expiresAt: Date.now() + 60_000, needsReconnect: false };
+      if (command === "google_tasks_snapshot")
+        return {
+          taskLists: [
+            {
+              id: "university",
+              title: "University",
+              tasks: [
+                {
+                  id: "essay",
+                  title: "Write essay",
+                  notes: "Draft the introduction",
+                  due: `${date}T00:00:00.000Z`,
+                  completed: false,
+                },
+              ],
+            },
+          ],
+        };
+      if (command === "calendar_events_for_linked_tasks") return [];
+      if (command === "calendar_events_list") return [];
+      if (command === "google_calendar_primary_events_list")
+        return [
+          {
+            id: "primary:lecture",
+            title: "Google lecture",
+            details: null,
+            location: null,
+            startAt: `${date}T13:00:00.000Z`,
+            endAt: `${date}T14:00:00.000Z`,
+            allDay: false,
+            startDate: date,
+            endDate: date,
+            googleEventId: "lecture",
+            todoId: null,
+            source: "google",
+            synced: true,
+          },
+        ];
+      if (command === "calendar_events_sync")
+        return {
+          imported: 0,
+          sent: 0,
+          removed: 0,
+          calendarName: "Daymark",
+          syncedAt: new Date().toISOString(),
+        };
+      return [];
+    });
+
+    render(<PlannerPage />);
+
+    expect(await screen.findByText("Google lecture")).toBeTruthy();
+    expect(await screen.findByText("Write essay", { selector: "strong" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Tasks" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Add a task" })).toBeNull();
+    expect(invokeMock).toHaveBeenCalledWith(
+      "google_calendar_primary_events_list",
+      expect.objectContaining({ startDate: expect.any(String), endDate: expect.any(String) }),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("calendar_events_sync");
+  });
 });
 
 describe("Planner period navigation", () => {

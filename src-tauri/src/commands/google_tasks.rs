@@ -25,18 +25,18 @@ struct GoogleTaskListSnapshot {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct GoogleTaskSnapshot {
-    id: String,
-    title: String,
+pub struct GoogleTaskSnapshot {
+    pub id: String,
+    pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    notes: Option<String>,
+    pub notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    due: Option<String>,
-    completed: bool,
+    pub due: Option<String>,
+    pub completed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    updated: Option<String>,
+    pub updated: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    web_view_link: Option<String>,
+    pub web_view_link: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,11 +47,12 @@ struct GoogleTaskListsPage {
     next_page_token: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct GoogleTaskListRecord {
-    id: String,
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleTaskListRecord {
+    pub id: String,
     #[serde(default)]
-    title: String,
+    pub title: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -157,6 +158,80 @@ pub async fn google_task_set_completed(
     let token = google_access_token().await?;
     let api = GoogleTasksApi::new(token)?;
     set_task_completed(&api, &task_list_id, &task_id, completed).await
+}
+
+#[tauri::command]
+pub async fn google_task_list_create(title: String) -> Result<GoogleTaskListRecord, String> {
+    let title = clean_required_text(title, 100, "Task group name")?;
+    let _operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().map_err(|_| {
+        "Google account is busy with another operation. Try again shortly.".to_owned()
+    })?;
+    let api = GoogleTasksApi::new(google_access_token().await?)?;
+    create_task_list(&api, &title).await
+}
+
+#[tauri::command]
+pub async fn google_task_create(
+    task_list_id: String,
+    title: String,
+    notes: Option<String>,
+    due: Option<String>,
+) -> Result<GoogleTaskSnapshot, String> {
+    validate_identifier(&task_list_id, "task list")?;
+    let title = clean_required_text(title, 160, "Task")?;
+    let notes = clean_optional_text(notes, 2000, "Task details")?;
+    let due = normalize_due_date(due)?;
+    let _operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().map_err(|_| {
+        "Google account is busy with another operation. Try again shortly.".to_owned()
+    })?;
+    let api = GoogleTasksApi::new(google_access_token().await?)?;
+    create_task(
+        &api,
+        &task_list_id,
+        &title,
+        notes.as_deref(),
+        due.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn google_task_update(
+    task_list_id: String,
+    task_id: String,
+    title: String,
+    notes: Option<String>,
+    due: Option<String>,
+) -> Result<GoogleTaskSnapshot, String> {
+    validate_identifier(&task_list_id, "task list")?;
+    validate_identifier(&task_id, "task")?;
+    let title = clean_required_text(title, 160, "Task")?;
+    let notes = clean_optional_text(notes, 2000, "Task details")?;
+    let due = normalize_due_date(due)?;
+    let _operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().map_err(|_| {
+        "Google account is busy with another operation. Try again shortly.".to_owned()
+    })?;
+    let api = GoogleTasksApi::new(google_access_token().await?)?;
+    update_task(
+        &api,
+        &task_list_id,
+        &task_id,
+        &title,
+        notes.as_deref(),
+        due.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn google_task_delete(task_list_id: String, task_id: String) -> Result<(), String> {
+    validate_identifier(&task_list_id, "task list")?;
+    validate_identifier(&task_id, "task")?;
+    let _operation_guard = GOOGLE_CALENDAR_OPERATION_LOCK.try_lock().map_err(|_| {
+        "Google account is busy with another operation. Try again shortly.".to_owned()
+    })?;
+    let api = GoogleTasksApi::new(google_access_token().await?)?;
+    delete_task(&api, &task_list_id, &task_id).await
 }
 
 async fn snapshot_from_api(api: &GoogleTasksApi) -> Result<GoogleTasksSnapshot, String> {
@@ -288,6 +363,137 @@ async fn set_task_completed(
         return Err(response_error(response, "Could not update Google task").await);
     }
     Ok(())
+}
+
+async fn create_task_list(
+    api: &GoogleTasksApi,
+    title: &str,
+) -> Result<GoogleTaskListRecord, String> {
+    let response = api
+        .request(Method::POST, &["users", "@me", "lists"])?
+        .json(&serde_json::json!({ "title": title }))
+        .send()
+        .await
+        .map_err(|error| format!("Could not create Google task group: {error}"))?;
+    if !response.status().is_success() {
+        return Err(response_error(response, "Could not create Google task group").await);
+    }
+    response
+        .json()
+        .await
+        .map_err(|error| format!("Google returned an invalid task-group response: {error}"))
+}
+
+async fn create_task(
+    api: &GoogleTasksApi,
+    task_list_id: &str,
+    title: &str,
+    notes: Option<&str>,
+    due: Option<&str>,
+) -> Result<GoogleTaskSnapshot, String> {
+    let response = api
+        .request(Method::POST, &["lists", task_list_id, "tasks"])?
+        .json(&serde_json::json!({ "title": title, "notes": notes, "due": due }))
+        .send()
+        .await
+        .map_err(|error| format!("Could not create Google task: {error}"))?;
+    if !response.status().is_success() {
+        return Err(response_error(response, "Could not create Google task").await);
+    }
+    let task: GoogleTaskRecord = response
+        .json()
+        .await
+        .map_err(|error| format!("Google returned an invalid task response: {error}"))?;
+    Ok(snapshot_task(task))
+}
+
+async fn update_task(
+    api: &GoogleTasksApi,
+    task_list_id: &str,
+    task_id: &str,
+    title: &str,
+    notes: Option<&str>,
+    due: Option<&str>,
+) -> Result<GoogleTaskSnapshot, String> {
+    let response = api
+        .request(Method::PATCH, &["lists", task_list_id, "tasks", task_id])?
+        .json(&serde_json::json!({ "title": title, "notes": notes, "due": due }))
+        .send()
+        .await
+        .map_err(|error| format!("Could not update Google task: {error}"))?;
+    if !response.status().is_success() {
+        return Err(response_error(response, "Could not update Google task").await);
+    }
+    let task: GoogleTaskRecord = response
+        .json()
+        .await
+        .map_err(|error| format!("Google returned an invalid task response: {error}"))?;
+    Ok(snapshot_task(task))
+}
+
+async fn delete_task(
+    api: &GoogleTasksApi,
+    task_list_id: &str,
+    task_id: &str,
+) -> Result<(), String> {
+    let response = api
+        .request(Method::DELETE, &["lists", task_list_id, "tasks", task_id])?
+        .send()
+        .await
+        .map_err(|error| format!("Could not delete Google task: {error}"))?;
+    if !response.status().is_success() {
+        return Err(response_error(response, "Could not delete Google task").await);
+    }
+    Ok(())
+}
+
+fn snapshot_task(task: GoogleTaskRecord) -> GoogleTaskSnapshot {
+    GoogleTaskSnapshot {
+        id: task.id,
+        title: task.title,
+        notes: task.notes,
+        due: task.due,
+        completed: task.status.as_deref() == Some("completed"),
+        updated: task.updated,
+        web_view_link: task.web_view_link,
+    }
+}
+
+fn clean_required_text(value: String, max_chars: usize, label: &str) -> Result<String, String> {
+    let value = value.trim().to_owned();
+    if value.is_empty() || value.chars().count() > max_chars {
+        return Err(format!(
+            "{label} must be between 1 and {max_chars} characters."
+        ));
+    }
+    Ok(value)
+}
+
+fn clean_optional_text(
+    value: Option<String>,
+    max_chars: usize,
+    label: &str,
+) -> Result<Option<String>, String> {
+    let value = value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if value
+        .as_ref()
+        .is_some_and(|value| value.chars().count() > max_chars)
+    {
+        return Err(format!("{label} must be {max_chars} characters or fewer."));
+    }
+    Ok(value)
+}
+
+fn normalize_due_date(value: Option<String>) -> Result<Option<String>, String> {
+    value
+        .map(|value| {
+            let date = chrono::NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
+                .map_err(|_| "Task due date must use YYYY-MM-DD format.".to_owned())?;
+            Ok::<_, String>(format!("{}T00:00:00.000Z", date.format("%Y-%m-%d")))
+        })
+        .transpose()
 }
 
 fn validate_identifier(value: &str, label: &str) -> Result<(), String> {
@@ -527,5 +733,83 @@ mod tests {
         assert!(validate_identifier(" ", "task").is_err());
         assert!(validate_identifier(&"x".repeat(513), "task").is_err());
         assert!(validate_identifier("valid-id", "task").is_ok());
+    }
+
+    #[test]
+    fn creates_task_groups_and_due_dated_tasks_in_google_tasks() {
+        let (base, server) = mock_http_server(vec![
+            (200, r#"{"id":"university","title":"University"}"#),
+            (
+                200,
+                r#"{"id":"essay","title":"Write essay","notes":"Draft introduction","due":"2026-12-13T00:00:00.000Z","status":"needsAction"}"#,
+            ),
+        ]);
+        let api = GoogleTasksApi::with_base("test-access-token".into(), base).unwrap();
+
+        let (group, task) = tauri::async_runtime::block_on(async {
+            let group = create_task_list(&api, "University").await.unwrap();
+            let task = create_task(
+                &api,
+                &group.id,
+                "Write essay",
+                Some("Draft introduction"),
+                Some("2026-12-13T00:00:00.000Z"),
+            )
+            .await
+            .unwrap();
+            (group, task)
+        });
+        let requests = server.join().unwrap();
+
+        assert_eq!(group.id, "university");
+        assert_eq!(task.id, "essay");
+        assert_eq!(task.due.as_deref(), Some("2026-12-13T00:00:00.000Z"));
+        assert!(requests[0].starts_with("POST /tasks/v1/users/@me/lists HTTP/1.1"));
+        assert!(requests[0].contains(r#""title":"University""#));
+        assert!(requests[1].starts_with("POST /tasks/v1/lists/university/tasks HTTP/1.1"));
+        assert!(requests[1].contains(r#""notes":"Draft introduction""#));
+        assert!(requests[1].contains(r#""due":"2026-12-13T00:00:00.000Z""#));
+    }
+
+    #[test]
+    fn updates_task_fields_and_deletes_from_the_selected_group() {
+        let (base, server) = mock_http_server(vec![
+            (
+                200,
+                r#"{"id":"essay","title":"Revised essay","status":"needsAction"}"#,
+            ),
+            (204, ""),
+        ]);
+        let api = GoogleTasksApi::with_base("test-access-token".into(), base).unwrap();
+
+        tauri::async_runtime::block_on(async {
+            let updated = update_task(&api, "university", "essay", "Revised essay", None, None)
+                .await
+                .unwrap();
+            assert_eq!(updated.title, "Revised essay");
+            delete_task(&api, "university", "essay").await.unwrap();
+        });
+        let requests = server.join().unwrap();
+
+        assert!(requests[0].starts_with("PATCH /tasks/v1/lists/university/tasks/essay HTTP/1.1"));
+        assert!(requests[0].contains(r#""title":"Revised essay""#));
+        assert!(requests[1].starts_with("DELETE /tasks/v1/lists/university/tasks/essay HTTP/1.1"));
+    }
+
+    #[test]
+    fn task_inputs_are_trimmed_limited_and_dates_are_date_only() {
+        assert_eq!(
+            clean_required_text("  Study  ".into(), 20, "Task").unwrap(),
+            "Study"
+        );
+        assert!(clean_required_text(" ".into(), 20, "Task").is_err());
+        assert!(clean_required_text("x".repeat(21), 20, "Task").is_err());
+        assert_eq!(
+            normalize_due_date(Some("2026-12-13".into()))
+                .unwrap()
+                .as_deref(),
+            Some("2026-12-13T00:00:00.000Z")
+        );
+        assert!(normalize_due_date(Some("not-a-date".into())).is_err());
     }
 }

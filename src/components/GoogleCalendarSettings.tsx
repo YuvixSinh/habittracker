@@ -16,7 +16,7 @@ export function GoogleCalendarSettings() {
   const [status, setStatus] = useState<GoogleAuthStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState("");
-  const [busyAction, setBusyAction] = useState<"connect" | "disconnect" | null>(null);
+  const [busyAction, setBusyAction] = useState<"connect" | "disconnect" | "reconnect" | null>(null);
   const busy = busyAction !== null;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -76,6 +76,24 @@ export function GoogleCalendarSettings() {
     }
   }
 
+  async function reconnect() {
+    if (!clientId || busy || statusLoading || statusError || !status || !desktopAvailable) return;
+    setBusyAction("reconnect");
+    setError("");
+    setNotice("");
+    try {
+      const next = await invoke<GoogleAuthStatus>("google_calendar_connect", { clientId });
+      setStatus(next);
+      setNotice(next.notice ?? "Google Calendar permissions updated.");
+    } catch (cause) {
+      setError(
+        typeof cause === "string" ? cause : "Could not refresh Google Calendar permissions.",
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   return (
     <section className="panel google-calendar-settings" aria-labelledby="google-calendar-title">
       <div className="google-calendar-heading">
@@ -108,41 +126,61 @@ export function GoogleCalendarSettings() {
                 ? "We couldn’t confirm whether Google is connected. Retry the status check below."
                 : statusError
               : status?.needsReconnect
-                ? "Your Google sign-in expired. Reconnect to sync Calendar events, timed Daymark tasks, and Google Tasks completion."
+                ? "Your Google sign-in expired. Reconnect to resume calendar and task sync."
                 : status?.connected
-                  ? "Your Google account is connected securely. Calendar events and timed Daymark tasks sync to the dedicated calendar; Google Tasks completion changes sync back."
-                  : "Connect your Google account to import calendar events and Google Tasks. Timed Daymark tasks can be sent to your dedicated calendar."}
+                  ? "Primary calendar events appear read-only in Planner. Events you create and timed task blocks sync to the dedicated Daymark calendar. Google task groups, details, due dates, and completion sync with Google Tasks. Study sessions stay local."
+                  : "Connect your Google account to show primary calendar events in Planner and manage task groups and tasks in sync with Google Tasks."}
       </p>
       <p className="google-calendar-copy">
-        To find its calendar, Daymark checks IDs, names, and descriptions in your Google Calendar
-        list, requesting only those fields and the page token. It reads event details only from
-        Daymark and never changes your other calendars.
+        Daymark reads events from your primary calendar and keeps app-created events on a separate
+        Daymark calendar. It never edits events in your primary calendar.
       </p>
-      <button
-        className="secondary-button"
-        type="button"
-        disabled={
-          !clientId || busy || statusLoading || Boolean(statusError) || !status || !desktopAvailable
-        }
-        onClick={() =>
-          void (status?.connected && !status.needsReconnect ? disconnect() : connect())
-        }
-        aria-describedby="google-calendar-requirement"
-      >
-        {statusLoading
-          ? "Checking status…"
-          : statusError
-            ? "Status unavailable"
-            : busyAction
-              ? busyAction === "disconnect"
-                ? "Disconnecting…"
-                : "Connecting…"
-              : status?.needsReconnect
-                ? "Reconnect Google Calendar"
-                : status?.connected
-                  ? "Disconnect Google Calendar"
-                  : "Connect Google Calendar"}
-      </button>
+      <div className="google-calendar-actions">
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={
+            !clientId ||
+            busy ||
+            statusLoading ||
+            Boolean(statusError) ||
+            !status ||
+            !desktopAvailable
+          }
+          onClick={() =>
+            void (status?.connected && !status.needsReconnect ? disconnect() : connect())
+          }
+          aria-describedby="google-calendar-requirement"
+        >
+          {statusLoading
+            ? "Checking status…"
+            : statusError
+              ? "Status unavailable"
+              : busyAction
+                ? busyAction === "disconnect"
+                  ? "Disconnecting…"
+                  : busyAction === "reconnect"
+                    ? "Refreshing permissions…"
+                    : "Connecting…"
+                : status?.needsReconnect
+                  ? "Reconnect Google Calendar"
+                  : status?.connected
+                    ? "Disconnect Google Calendar"
+                    : "Connect Google Calendar"}
+        </button>
+        {status?.connected && !status.needsReconnect && (
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={
+              busy || statusLoading || Boolean(statusError) || !clientId || !desktopAvailable
+            }
+            onClick={() => void reconnect()}
+          >
+            {busyAction === "reconnect" ? "Refreshing permissions…" : "Refresh permissions"}
+          </button>
+        )}
+      </div>
       {statusError && desktopAvailable && (
         <div className="google-calendar-status-error">
           <p className="error-message" role="alert">
@@ -180,8 +218,10 @@ export function GoogleCalendarSettings() {
         ) : (
           <>
             Sign-in opens in your system browser. Tokens are stored in Windows Credential Manager.
-            Sync calendar events and timed Daymark tasks from the Planner. Google Tasks appear in
-            the Planner and their completion status syncs; study sessions remain local.
+            Use “Refresh permissions” once to allow Daymark to read events from your primary
+            calendar. New task groups and tasks are saved to Google Tasks; dated tasks appear on the
+            Planner calendar. Optional start and end times add a matching event to the Daymark
+            calendar. Study sessions remain local.
           </>
         )}
       </small>

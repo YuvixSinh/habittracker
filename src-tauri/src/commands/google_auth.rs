@@ -15,7 +15,7 @@ use crate::database::Database;
 
 const AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
-const AUTH_SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/tasks";
+const AUTH_SCOPES: &str = "https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/tasks";
 const CREDENTIAL_TARGET: &str = "Daymark.GoogleCalendar.OAuth";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_OAUTH_TOKEN_BLOB_BYTES: usize = 64 * 1024;
@@ -294,6 +294,10 @@ pub async fn google_access_token() -> Result<String, String> {
     tokens.needs_reconnect = false;
     write_tokens(&tokens)?;
     Ok(tokens.access_token)
+}
+
+pub(crate) fn google_calendar_has_saved_tokens() -> Result<bool, String> {
+    Ok(read_tokens()?.is_some())
 }
 
 fn validate_client_id(value: &str) -> Result<String, String> {

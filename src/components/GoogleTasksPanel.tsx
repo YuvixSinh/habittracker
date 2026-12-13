@@ -1,7 +1,19 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { CheckSquare2, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { CheckSquare2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { calendarEventsApi } from "../api/calendarEvents";
 import { type GoogleTask, type GoogleTaskList, googleTasksApi } from "../api/googleTasks";
+import type { CalendarEvent, TodoItem } from "../types/models";
+
+type GoogleTasksPanelProps = {
+  connected: boolean;
+  selectedDate: string;
+  onTasksChange: (tasks: TodoItem[]) => void;
+  onCalendarChange?: () => void;
+  onLoadingChange?: (loading: boolean) => void;
+  onFailureChange?: (failed: boolean) => void;
+};
+
+const noop = () => {};
 
 function errorText(cause: unknown) {
   return typeof cause === "string"
@@ -11,40 +23,292 @@ function errorText(cause: unknown) {
       : "Google Tasks could not be loaded. Try again.";
 }
 
-function dueLabel(value: string | null | undefined) {
-  if (!value) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  return `Due ${date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  })}`;
+function dueDate(value: string | null | undefined) {
+  if (!value) return "";
+  return value.slice(0, 10);
 }
 
-export function GoogleTasksPanel() {
+function dueLabel(value: string | null | undefined) {
+  const date = dueDate(value);
+  if (!date) return null;
+  const parsed = new Date(`${date}T12:00:00`);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  return `Due ${parsed.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+}
+
+function taskAsTodo(list: GoogleTaskList, task: GoogleTask): TodoItem {
+  const updatedAt = task.updated ?? new Date(0).toISOString();
+  return {
+    id: `google:${list.id}:${task.id}`,
+    date: dueDate(task.due) || "undated",
+    title: task.title,
+    details: task.notes ?? null,
+    startTime: null,
+    endTime: null,
+    completed: task.completed,
+    createdAt: updatedAt,
+    updatedAt,
+  };
+}
+
+function taskReference(listId: string, taskId: string) {
+  return `google:${listId}:${taskId}`;
+}
+
+function scheduledTimeLabel(event: CalendarEvent) {
+  const formatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  return `${formatter.format(new Date(event.startAt))}–${formatter.format(new Date(event.endAt))}`;
+}
+
+function taskEventInput(
+  task: GoogleTask,
+  date: string,
+  startTime: string,
+  endTime: string,
+  todoId?: string,
+) {
+  return {
+    title: task.title,
+    details: task.notes ?? null,
+    location: null,
+    startAt: new Date(`${date}T${startTime}:00`).toISOString(),
+    endAt: new Date(`${date}T${endTime}:00`).toISOString(),
+    ...(todoId ? { todoId } : {}),
+  };
+}
+
+function taskScheduleError(date: string, startTime: string, endTime: string) {
+  if (!startTime && !endTime) return "";
+  if (!startTime || !endTime || !date)
+    return "Choose a date, start time, and end time to schedule this task.";
+  const start = new Date(`${date}T${startTime}:00`);
+  const end = new Date(`${date}T${endTime}:00`);
+  return !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start
+    ? "The task end time must be after its start time."
+    : "";
+}
+
+export function GoogleTasksPanel({
+  connected,
+  selectedDate,
+  onTasksChange,
+  onCalendarChange = noop,
+  onLoadingChange = noop,
+  onFailureChange = noop,
+}: GoogleTasksPanelProps) {
   const [taskLists, setTaskLists] = useState<GoogleTaskList[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyTaskKey, setBusyTaskKey] = useState<string | null>(null);
+  const [selectedListId, setSelectedListId] = useState("");
+  const [groupFormOpen, setGroupFormOpen] = useState(false);
+  const [groupDraft, setGroupDraft] = useState("");
+  const [taskDraft, setTaskDraft] = useState("");
+  const [notesDraft, setNotesDraft] = useState("");
+  const [dueDraft, setDueDraft] = useState(selectedDate);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [editDue, setEditDue] = useState("");
+  const [scheduleStart, setScheduleStart] = useState("");
+  const [scheduleEnd, setScheduleEnd] = useState("");
+  const [editScheduleDate, setEditScheduleDate] = useState("");
+  const [editScheduleStart, setEditScheduleStart] = useState("");
+  const [editScheduleEnd, setEditScheduleEnd] = useState("");
+  const [scheduledEvents, setScheduledEvents] = useState<Record<string, CalendarEvent>>({});
 
-  const loadTasks = useCallback(async (showLoading = true) => {
-    if (showLoading) setLoading(true);
+  const selectedList = useMemo(
+    () => taskLists.find((list) => list.id === selectedListId) ?? taskLists[0] ?? null,
+    [selectedListId, taskLists],
+  );
+
+  async function saveTaskSchedule(
+    list: GoogleTaskList,
+    task: GoogleTask,
+    date: string,
+    startTime: string,
+    endTime: string,
+  ) {
+    const reference = taskReference(list.id, task.id);
+    const existing = scheduledEvents[reference];
+    if (!startTime && !endTime) {
+      if (existing) {
+        const removed = await calendarEventsApi.remove(existing.id);
+        if (removed.syncError)
+          setError(
+            `Task time was removed in Daymark; Google Calendar removal is pending. ${removed.syncError}`,
+          );
+        setScheduledEvents((current) => {
+          const next = { ...current };
+          delete next[reference];
+          return next;
+        });
+        onCalendarChange();
+      }
+      return;
+    }
+    const scheduleError = taskScheduleError(date, startTime, endTime);
+    if (scheduleError) throw new Error(scheduleError);
+    const input = taskEventInput(task, date, startTime, endTime, reference);
+    const result = existing
+      ? await calendarEventsApi.update(existing.id, input)
+      : await calendarEventsApi.create(input);
+    setScheduledEvents((current) => ({ ...current, [reference]: result.event }));
+    if (result.syncError)
+      setError(`Task time is saved in Daymark; Google sync is pending. ${result.syncError}`);
+    onCalendarChange();
+  }
+
+  const loadTasks = useCallback(
+    async (showLoading = true) => {
+      if (showLoading) {
+        setLoading(true);
+        setError("");
+      }
+      try {
+        const snapshot = await googleTasksApi.snapshot();
+        const nextLists = snapshot.taskLists ?? [];
+        const allTasks = nextLists.flatMap((list) => list.tasks.map((task) => ({ list, task })));
+        const taskIds = allTasks.map(({ list, task }) => taskReference(list.id, task.id));
+        const events = await calendarEventsApi.listForLinkedTasks(taskIds);
+        const tasksByReference = new Map(
+          allTasks.map(({ list, task }) => [taskReference(list.id, task.id), { list, task }]),
+        );
+        const nextScheduledEvents: Record<string, CalendarEvent> = {};
+        for (const event of events) {
+          if (!event.todoId) continue;
+          const linkedTask = tasksByReference.get(event.todoId);
+          if (!linkedTask) {
+            await calendarEventsApi.remove(event.id);
+            onCalendarChange();
+            continue;
+          }
+          const { list, task } = linkedTask;
+          let currentEvent = event;
+          const scheduledDate = task.due?.slice(0, 10) || event.startDate;
+          const [eventStartTime, eventEndTime] = [event.startAt, event.endAt].map((value) => {
+            const date = new Date(value);
+            return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+          });
+          if (
+            event.title !== task.title ||
+            event.details !== (task.notes ?? null) ||
+            event.startDate !== scheduledDate
+          ) {
+            const updated = await calendarEventsApi.update(
+              event.id,
+              taskEventInput(task, scheduledDate, eventStartTime, eventEndTime),
+            );
+            currentEvent = updated.event;
+            if (updated.syncError)
+              setError(
+                `Task time is saved in Daymark; Google sync is pending. ${updated.syncError}`,
+              );
+            onCalendarChange();
+          }
+          nextScheduledEvents[taskReference(list.id, task.id)] = currentEvent;
+        }
+        setScheduledEvents(nextScheduledEvents);
+        setTaskLists(nextLists);
+        setSelectedListId((current) =>
+          nextLists.some((list) => list.id === current) ? current : (nextLists[0]?.id ?? ""),
+        );
+        onTasksChange(allTasks.map(({ list, task }) => taskAsTodo(list, task)));
+        onFailureChange(false);
+      } catch (cause) {
+        setError(errorText(cause));
+        onFailureChange(true);
+      } finally {
+        if (showLoading) {
+          setLoading(false);
+          onLoadingChange(false);
+        }
+      }
+    },
+    [onCalendarChange, onFailureChange, onLoadingChange, onTasksChange],
+  );
+
+  useEffect(() => {
+    if (!connected) {
+      setTaskLists([]);
+      setLoading(false);
+      onTasksChange([]);
+      onLoadingChange(false);
+      onFailureChange(false);
+      return;
+    }
+    onLoadingChange(true);
+    void loadTasks();
+    const refreshOnFocus = () => void loadTasks(false);
+    window.addEventListener("focus", refreshOnFocus);
+    return () => window.removeEventListener("focus", refreshOnFocus);
+  }, [connected, loadTasks, onFailureChange, onLoadingChange, onTasksChange]);
+
+  useEffect(() => {
+    if (!taskDraft.trim()) setDueDraft(selectedDate);
+  }, [selectedDate, taskDraft]);
+
+  async function createGroup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const title = groupDraft.trim();
+    if (!title) return;
+    setBusyTaskKey("group");
     setError("");
     try {
-      const snapshot = await googleTasksApi.snapshot();
-      setTaskLists(snapshot.taskLists ?? []);
+      const created = await googleTasksApi.createList(title);
+      setGroupDraft("");
+      setGroupFormOpen(false);
+      await loadTasks(false);
+      setSelectedListId(created.id);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
-      if (showLoading) setLoading(false);
+      setBusyTaskKey(null);
     }
-  }, []);
+  }
 
-  useEffect(() => {
-    if (isTauri()) void loadTasks();
-    else setLoading(false);
-  }, [loadTasks]);
+  async function createTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedList || !taskDraft.trim()) return;
+    const invalidSchedule = taskScheduleError(dueDraft || selectedDate, scheduleStart, scheduleEnd);
+    if (invalidSchedule) {
+      setError(invalidSchedule);
+      return;
+    }
+    setBusyTaskKey("create");
+    setError("");
+    try {
+      const created = await googleTasksApi.create(selectedList.id, {
+        title: taskDraft.trim(),
+        notes: notesDraft.trim(),
+        due: dueDraft || null,
+      });
+      setTaskDraft("");
+      setNotesDraft("");
+      setDueDraft(selectedDate);
+      setScheduleStart("");
+      setScheduleEnd("");
+      try {
+        await saveTaskSchedule(
+          selectedList,
+          created,
+          dueDraft || selectedDate,
+          scheduleStart,
+          scheduleEnd,
+        );
+      } catch (cause) {
+        await loadTasks(false);
+        throw new Error(
+          `Task saved to Google Tasks, but its calendar time was not saved. ${errorText(cause)}`,
+        );
+      }
+      await loadTasks(false);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusyTaskKey(null);
+    }
+  }
 
   async function toggleTask(list: GoogleTaskList, task: GoogleTask) {
     const key = `${list.id}:${task.id}`;
@@ -60,25 +324,98 @@ export function GoogleTasksPanel() {
     }
   }
 
-  const taskCount = taskLists.reduce((total, list) => total + list.tasks.length, 0);
+  async function saveTask(task: GoogleTask) {
+    if (!selectedList || !editTitle.trim()) return;
+    const invalidSchedule = taskScheduleError(
+      editScheduleDate || editDue || selectedDate,
+      editScheduleStart,
+      editScheduleEnd,
+    );
+    if (invalidSchedule) {
+      setError(invalidSchedule);
+      return;
+    }
+    const key = `${selectedList.id}:${task.id}`;
+    setBusyTaskKey(key);
+    setError("");
+    try {
+      const updated = await googleTasksApi.update(selectedList.id, task.id, {
+        title: editTitle.trim(),
+        notes: editNotes.trim(),
+        due: editDue || null,
+      });
+      try {
+        await saveTaskSchedule(
+          selectedList,
+          updated,
+          editScheduleDate || editDue || selectedDate,
+          editScheduleStart,
+          editScheduleEnd,
+        );
+      } catch (cause) {
+        await loadTasks(false);
+        throw new Error(
+          `Task saved to Google Tasks, but its calendar time was not saved. ${errorText(cause)}`,
+        );
+      }
+      setEditingTaskId(null);
+      await loadTasks(false);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusyTaskKey(null);
+    }
+  }
+
+  async function deleteTask(list: GoogleTaskList, task: GoogleTask) {
+    const key = `${list.id}:${task.id}`;
+    setBusyTaskKey(key);
+    setError("");
+    try {
+      await googleTasksApi.delete(list.id, task.id);
+      const reference = taskReference(list.id, task.id);
+      const event = scheduledEvents[reference];
+      if (event) {
+        const removed = await calendarEventsApi.remove(event.id);
+        if (removed.syncError)
+          setError(`Task removed; its Calendar block is pending removal. ${removed.syncError}`);
+        setScheduledEvents((current) => {
+          const next = { ...current };
+          delete next[reference];
+          return next;
+        });
+        onCalendarChange();
+      }
+      await loadTasks(false);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusyTaskKey(null);
+    }
+  }
+
+  if (!connected) return null;
+
+  const openCount = (selectedList?.tasks ?? []).filter((task) => !task.completed).length;
+  const doneCount = (selectedList?.tasks ?? []).filter((task) => task.completed).length;
 
   return (
-    <section className="google-tasks-panel" aria-labelledby="google-tasks-title">
+    <section className="google-tasks-panel" aria-labelledby="google-tasks-title" data-scroll-reveal>
       <div className="google-tasks-heading">
         <div>
           <span className="google-tasks-icon" aria-hidden="true">
             <CheckSquare2 size={16} />
           </span>
           <div>
-            <h3 id="google-tasks-title">Google Tasks</h3>
-            <p>Tasks from your Google account</p>
+            <h3 id="google-tasks-title">Tasks</h3>
+            <p>Task groups and tasks sync with your Google account</p>
           </div>
         </div>
         <button
           type="button"
           className="google-tasks-refresh"
           onClick={() => void loadTasks()}
-          disabled={loading || busyTaskKey !== null || !isTauri()}
+          disabled={loading || busyTaskKey !== null}
           aria-label="Refresh Google Tasks"
           title="Refresh Google Tasks"
         >
@@ -87,11 +424,9 @@ export function GoogleTasksPanel() {
         </button>
       </div>
 
-      {!isTauri() ? (
-        <p className="google-tasks-status">Google Tasks are available in the desktop app.</p>
-      ) : loading ? (
+      {loading ? (
         <p className="google-tasks-status" role="status">
-          Loading Google Tasks…
+          Loading tasks…
         </p>
       ) : error ? (
         <div className="google-tasks-error" role="alert">
@@ -100,52 +435,284 @@ export function GoogleTasksPanel() {
             Try again
           </button>
         </div>
-      ) : taskCount === 0 ? (
-        <p className="google-tasks-status">No Google Tasks yet.</p>
       ) : (
-        <div className="google-task-lists">
-          {taskLists.map((list) => (
-            <section className="google-task-list" key={list.id} aria-label={list.title}>
-              <div className="google-task-list-heading">
-                <strong>{list.title}</strong>
-                <span className="google-task-source">Google</span>
+        <>
+          <div className="google-task-group-toolbar">
+            <label>
+              Task group
+              <select
+                aria-label="Task group"
+                value={selectedList?.id ?? ""}
+                onChange={(event) => setSelectedListId(event.target.value)}
+                disabled={taskLists.length === 0}
+              >
+                {taskLists.map((list) => (
+                  <option key={list.id} value={list.id}>
+                    {list.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span>
+              {openCount} open · {doneCount} done
+            </span>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setGroupFormOpen((open) => !open)}
+              aria-expanded={groupFormOpen}
+            >
+              <Plus size={14} /> {groupFormOpen ? "Close" : "New group"}
+            </button>
+          </div>
+
+          {groupFormOpen && (
+            <form className="google-task-add-form" onSubmit={(event) => void createGroup(event)}>
+              <label htmlFor="google-task-group-name">New task group</label>
+              <div>
+                <input
+                  id="google-task-group-name"
+                  value={groupDraft}
+                  onChange={(event) => setGroupDraft(event.target.value)}
+                  maxLength={100}
+                  placeholder="e.g. University"
+                  required
+                />
+                <button
+                  className="secondary-button"
+                  type="submit"
+                  disabled={!groupDraft.trim() || busyTaskKey !== null}
+                >
+                  Create group
+                </button>
               </div>
-              {list.tasks.map((task) => {
-                const key = `${list.id}:${task.id}`;
+            </form>
+          )}
+
+          <form className="google-task-add-form" onSubmit={(event) => void createTask(event)}>
+            <label htmlFor="google-task-title">
+              Add to {selectedList?.title ?? "a task group"}
+            </label>
+            <div className="google-task-add-row">
+              <input
+                id="google-task-title"
+                value={taskDraft}
+                onChange={(event) => setTaskDraft(event.target.value)}
+                maxLength={160}
+                placeholder="Add a task…"
+                disabled={!selectedList}
+                required
+              />
+              <input
+                type="date"
+                aria-label="Task due date"
+                value={dueDraft}
+                onChange={(event) => setDueDraft(event.target.value)}
+              />
+              <button
+                className="secondary-button"
+                type="submit"
+                disabled={!selectedList || !taskDraft.trim() || busyTaskKey !== null}
+              >
+                <Plus size={15} /> Add task
+              </button>
+            </div>
+            <textarea
+              aria-label="Task details"
+              value={notesDraft}
+              onChange={(event) => setNotesDraft(event.target.value)}
+              maxLength={2000}
+              placeholder="Details (optional)"
+            />
+            <div className="google-task-schedule-fields">
+              <label>
+                Start time
+                <input
+                  type="time"
+                  aria-label="Task start time"
+                  value={scheduleStart}
+                  onChange={(event) => setScheduleStart(event.target.value)}
+                />
+              </label>
+              <label>
+                End time
+                <input
+                  type="time"
+                  aria-label="Task end time"
+                  value={scheduleEnd}
+                  onChange={(event) => setScheduleEnd(event.target.value)}
+                />
+              </label>
+              <small>
+                Optional times also create a matching event in your Daymark Google Calendar.
+              </small>
+            </div>
+          </form>
+
+          {!selectedList ? (
+            <div className="planner-empty">
+              <p>No task groups yet.</p>
+              <small>Create a group above to start organizing your tasks.</small>
+            </div>
+          ) : selectedList.tasks.length === 0 ? (
+            <div className="planner-empty">
+              <p>No tasks in {selectedList.title} yet.</p>
+              <small>New tasks will also appear on their due dates in the Planner calendar.</small>
+            </div>
+          ) : (
+            <ul className="google-task-lists">
+              {selectedList.tasks.map((task) => {
+                const key = `${selectedList.id}:${task.id}`;
                 const due = dueLabel(task.due);
+                const editing = editingTaskId === task.id;
+                const scheduledEvent = scheduledEvents[taskReference(selectedList.id, task.id)];
                 return (
-                  <label
+                  <li
                     className={`google-task-row${task.completed ? " completed" : ""}`}
                     key={task.id}
                   >
-                    <input
-                      type="checkbox"
-                      checked={task.completed}
-                      disabled={busyTaskKey !== null}
-                      onChange={() => void toggleTask(list, task)}
-                      aria-label={`${task.completed ? "Reopen" : "Complete"} ${task.title}`}
-                    />
-                    <span className="google-task-copy">
-                      <strong>{task.title}</strong>
-                      {(task.notes || due) && (
-                        <small>
-                          {task.notes}
-                          {task.notes && due ? " · " : ""}
-                          {due}
-                        </small>
+                    <label className="google-task-check">
+                      <input
+                        type="checkbox"
+                        checked={task.completed}
+                        disabled={busyTaskKey !== null}
+                        onChange={() => void toggleTask(selectedList, task)}
+                        aria-label={`${task.completed ? "Reopen" : "Complete"} ${task.title}`}
+                      />
+                    </label>
+                    <div className="google-task-copy">
+                      {editing ? (
+                        <div className="google-task-edit-form">
+                          <input
+                            aria-label="Task title"
+                            value={editTitle}
+                            onChange={(event) => setEditTitle(event.target.value)}
+                            maxLength={160}
+                          />
+                          <textarea
+                            aria-label="Task details"
+                            value={editNotes}
+                            onChange={(event) => setEditNotes(event.target.value)}
+                            maxLength={2000}
+                          />
+                          <input
+                            type="date"
+                            aria-label="Task due date"
+                            value={editDue}
+                            onChange={(event) => setEditDue(event.target.value)}
+                          />
+                          <div className="google-task-schedule-fields">
+                            <label>
+                              Calendar date
+                              <input
+                                type="date"
+                                aria-label="Task calendar date"
+                                value={editScheduleDate}
+                                onChange={(event) => setEditScheduleDate(event.target.value)}
+                              />
+                            </label>
+                            <label>
+                              Start time
+                              <input
+                                type="time"
+                                aria-label="Task start time"
+                                value={editScheduleStart}
+                                onChange={(event) => setEditScheduleStart(event.target.value)}
+                              />
+                            </label>
+                            <label>
+                              End time
+                              <input
+                                type="time"
+                                aria-label="Task end time"
+                                value={editScheduleEnd}
+                                onChange={(event) => setEditScheduleEnd(event.target.value)}
+                              />
+                            </label>
+                          </div>
+                          <div>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={!editTitle.trim() || busyTaskKey !== null}
+                              onClick={() => void saveTask(task)}
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              className="google-tasks-refresh"
+                              onClick={() => setEditingTaskId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <strong>{task.title}</strong>
+                          {(task.notes || due) && (
+                            <small>
+                              {task.notes}
+                              {task.notes && due ? " · " : ""}
+                              {due}
+                            </small>
+                          )}
+                          {scheduledEvent && (
+                            <small>Calendar · {scheduledTimeLabel(scheduledEvent)}</small>
+                          )}
+                        </>
                       )}
-                    </span>
+                    </div>
+                    {!editing && (
+                      <div className="google-task-actions">
+                        <button
+                          type="button"
+                          className="google-tasks-refresh"
+                          onClick={() => {
+                            setEditingTaskId(task.id);
+                            setEditTitle(task.title);
+                            setEditNotes(task.notes ?? "");
+                            setEditDue(dueDate(task.due));
+                            setEditScheduleDate(scheduledEvent?.startDate ?? dueDate(task.due));
+                            setEditScheduleStart(
+                              scheduledEvent
+                                ? `${String(new Date(scheduledEvent.startAt).getHours()).padStart(2, "0")}:${String(new Date(scheduledEvent.startAt).getMinutes()).padStart(2, "0")}`
+                                : "",
+                            );
+                            setEditScheduleEnd(
+                              scheduledEvent
+                                ? `${String(new Date(scheduledEvent.endAt).getHours()).padStart(2, "0")}:${String(new Date(scheduledEvent.endAt).getMinutes()).padStart(2, "0")}`
+                                : "",
+                            );
+                          }}
+                          disabled={busyTaskKey !== null}
+                          aria-label={`Edit ${task.title}`}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="todo-delete"
+                          onClick={() => void deleteTask(selectedList, task)}
+                          disabled={busyTaskKey !== null}
+                          aria-label={`Delete ${task.title}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    )}
                     {busyTaskKey === key && (
                       <span className="google-task-pending" role="status">
                         Saving…
                       </span>
                     )}
-                  </label>
+                  </li>
                 );
               })}
-            </section>
-          ))}
-        </div>
+            </ul>
+          )}
+        </>
       )}
     </section>
   );
