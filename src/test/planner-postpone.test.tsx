@@ -368,7 +368,6 @@ describe("Planner active study blocks", () => {
     });
 
     focused.unmount();
-    vi.useRealTimers();
     const { container } = render(<PlannerPage />);
     await act(async () => {});
     const expectedStyle = document.createElement("span");

@@ -149,6 +149,7 @@ export function QuickCommandPalette({
                 aria-label={command.title}
                 tabIndex={-1}
                 aria-selected={index === selectedIndex}
+                style={{ animationDelay: `${Math.min(index, 6) * 24}ms` }}
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseMove={() => setActiveIndex(index)}
                 onClick={() => selectCommand(command)}

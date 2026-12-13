@@ -14,6 +14,28 @@ const GOOGLE_API: &str = "https://www.googleapis.com/calendar/v3";
 const DAYMARK_CALENDAR_DESCRIPTION: &str =
     "Created by the Daymark desktop app (daymark-calendar-v1)";
 
+type TodoScheduleSnapshot = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+type DaymarkTodoEventSnapshot = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    bool,
+    i64,
+    i64,
+    String,
+    String,
+    bool,
+);
+
 fn transport_error(context: &str, error: reqwest::Error) -> String {
     format!("{context}: {}", error.without_url())
 }
@@ -528,13 +550,7 @@ fn update_linked_todo_from_event(
     fields: &EventFields,
     updated_at: &str,
 ) -> Result<bool, String> {
-    let current: Option<(
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = connection
+    let current: Option<TodoScheduleSnapshot> = connection
         .query_row(
             "SELECT date,title,details,start_time,end_time FROM todo_items WHERE id=?1",
             [todo_id],
@@ -584,13 +600,7 @@ pub(crate) fn sync_todo_calendar_event(
     connection: &Connection,
     todo_id: &str,
 ) -> Result<(), String> {
-    let todo: Option<(
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = connection
+    let todo: Option<TodoScheduleSnapshot> = connection
         .query_row(
             "SELECT date,title,details,start_time,end_time FROM todo_items WHERE id=?1",
             [todo_id],
@@ -606,20 +616,7 @@ pub(crate) fn sync_todo_calendar_event(
         )
         .optional()
         .map_err(|error| error.to_string())?;
-    let existing: Option<(
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        String,
-        String,
-        bool,
-        i64,
-        i64,
-        String,
-        String,
-        bool,
-    )> = connection
+    let existing: Option<DaymarkTodoEventSnapshot> = connection
         .query_row(
             "SELECT id,title,details,location,start_at,end_at,all_day,start_ms,end_ms,start_date,end_date,is_deleted FROM calendar_events WHERE todo_id=?1 AND source='daymark'",
             [todo_id],
@@ -1316,20 +1313,20 @@ fn upsert_google_event(
                     params![fields.title,fields.details,fields.location,fields.start_at,fields.end_at,fields.all_day,fields.start_ms,fields.end_ms,fields.start_date,fields.end_date,remote.id,last_synced,last_synced,id],
                 )
                 .map_err(|error| error.to_string())?;
-            if let Some(todo_id) = todo_id.as_deref() {
-                if !update_linked_todo_from_event(
+            if let Some(todo_id) = todo_id.as_deref()
+                && !update_linked_todo_from_event(
                     &transaction,
                     todo_id,
                     &fields,
                     last_synced.as_str(),
-                )? {
-                    transaction
+                )?
+            {
+                transaction
                         .execute(
                             "UPDATE calendar_events SET todo_id=NULL,source='google' WHERE id=?1 AND todo_id=?2",
                             params![id,todo_id],
                         )
                         .map_err(|error| error.to_string())?;
-                }
             }
         }
         transaction.commit().map_err(|error| error.to_string())?;
@@ -1767,15 +1764,15 @@ fn remove_missing_google_events(
             // verify/recreate it instead of silently discarding the edit.
             continue;
         }
-        if source == "daymark" {
-            if let Some(todo_id) = todo_id.as_deref() {
-                transaction
-                    .execute(
-                        "UPDATE todo_items SET start_time=NULL,end_time=NULL,updated_at=?1 WHERE id=?2",
-                        params![now,todo_id],
-                    )
-                    .map_err(|error| error.to_string())?;
-            }
+        if source == "daymark"
+            && let Some(todo_id) = todo_id.as_deref()
+        {
+            transaction
+                .execute(
+                    "UPDATE todo_items SET start_time=NULL,end_time=NULL,updated_at=?1 WHERE id=?2",
+                    params![now, todo_id],
+                )
+                .map_err(|error| error.to_string())?;
         }
         removed += transaction
             .execute(
@@ -3063,9 +3060,9 @@ mod tests {
         );
         assert!(first_requests[1].contains(&format!("\"id\":\"{id}\"")));
 
-        assert!(delete_local_event(&database, &id).unwrap());
+        assert!(delete_local_event(&database, id).unwrap());
         assert_eq!(
-            local_event_delete_state(&database, &id).unwrap(),
+            local_event_delete_state(&database, id).unwrap(),
             Some((true, false))
         );
 

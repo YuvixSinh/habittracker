@@ -47,7 +47,9 @@ describe("quick command palette", () => {
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "a" } });
     const results = screen.getByRole("listbox", { name: "Available actions" });
-    expect(within(results).getAllByRole("option")).toHaveLength(3);
+    const options = within(results).getAllByRole("option");
+    expect(options).toHaveLength(3);
+    expect((options[2] as HTMLElement).style.animationDelay).toBe("48ms");
 
     fireEvent.keyDown(search, { key: "ArrowDown" });
     expect(

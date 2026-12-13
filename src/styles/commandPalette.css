@@ -6,9 +6,9 @@
   place-items: start center;
   overflow-y: auto;
   padding: clamp(34px, 10vh, 96px) 20px 24px;
-  background: color-mix(in srgb, var(--canvas) 72%, transparent);
-  backdrop-filter: blur(10px);
-  animation: command-palette-backdrop-in 180ms ease both;
+  background: color-mix(in srgb, var(--canvas) 58%, transparent);
+  backdrop-filter: blur(8px) saturate(0.82);
+  animation: command-palette-backdrop-in 220ms var(--motion-ease) both;
 }
 
 .command-palette-dismiss {
@@ -38,13 +38,14 @@
   width: min(100%, 640px);
   max-height: min(76vh, 640px);
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 76%, var(--focus));
+  border: 1px solid var(--border);
   border-radius: 18px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 94%, var(--surface-raised));
   box-shadow:
-    0 34px 90px color-mix(in srgb, #000 48%, transparent),
-    0 1px 0 color-mix(in srgb, var(--ink) 5%, transparent) inset;
-  animation: command-palette-in 220ms var(--motion-ease) both;
+    0 28px 76px color-mix(in srgb, #000 42%, transparent),
+    0 1px 0 color-mix(in srgb, var(--ink) 6%, transparent) inset;
+  transform-origin: top center;
+  animation: command-palette-in 300ms var(--motion-ease) both;
 }
 
 .command-palette-header {
@@ -96,7 +97,7 @@
   gap: 10px;
   padding: 0 13px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--surface-raised);
   color: var(--ink-subtle);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent) inset;
@@ -107,10 +108,10 @@
 }
 
 .command-palette-search:focus-within {
-  border-color: var(--focus);
-  outline: 3px solid color-mix(in srgb, var(--focus) 24%, transparent);
+  border-color: color-mix(in srgb, var(--border-strong) 76%, var(--accent));
+  outline: 2px solid color-mix(in srgb, var(--accent) 12%, transparent);
   outline-offset: 2px;
-  box-shadow: none;
+  box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .command-palette-search > svg {
@@ -173,6 +174,7 @@
 }
 
 .command-palette-item {
+  position: relative;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -188,18 +190,44 @@
   text-align: left;
   user-select: none;
   cursor: pointer;
+  animation: command-palette-item-in 300ms var(--motion-ease) both;
   transition:
     color 150ms var(--motion-ease),
     border-color 150ms var(--motion-ease),
-    background-color 150ms var(--motion-ease);
+    background-color 150ms var(--motion-ease),
+    transform 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease);
+}
+
+.command-palette-item::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 2px;
+  height: 18px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+  content: "";
+  opacity: 0;
+  transform: translateY(-50%) scaleY(0.45);
+  transition:
+    opacity 180ms var(--motion-ease),
+    transform 220ms var(--motion-ease);
 }
 
 .command-palette-item:hover:not(:disabled),
 .command-palette-item.is-active {
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--border-strong) 82%, var(--accent));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-raised));
   color: var(--ink);
-  translate: none;
+  box-shadow: 0 8px 20px color-mix(in srgb, #000 16%, transparent);
+  transform: translateX(2px);
+}
+
+.command-palette-item:hover:not(:disabled)::before,
+.command-palette-item.is-active::before {
+  opacity: 0.72;
+  transform: translateY(-50%) scaleY(1);
 }
 
 .command-palette-item:focus-visible {
@@ -238,6 +266,11 @@
   font: inherit;
   font-size: 10px;
   line-height: 1;
+  opacity: 0;
+  transform: translateX(-3px);
+  transition:
+    opacity 160ms var(--motion-ease),
+    transform 180ms var(--motion-ease);
 }
 
 .command-palette-empty,
@@ -309,6 +342,11 @@
   font: inherit;
   font-size: 10px;
   line-height: 1;
+}
+
+.command-palette-item.is-active > kbd {
+  opacity: 1;
+  transform: translateX(0);
 }
 
 .command-palette-trigger {
@@ -389,11 +427,24 @@
 @keyframes command-palette-in {
   from {
     opacity: 0;
-    transform: translateY(-8px) scale(0.99);
+    filter: blur(3px);
+    transform: translateY(-12px) scale(0.985);
   }
   to {
     opacity: 1;
+    filter: blur(0);
     transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes command-palette-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -436,6 +487,12 @@
   }
 
   .command-palette-item {
+    transition: none;
+    animation: none;
+  }
+
+  .command-palette-item::before,
+  .command-palette-item > kbd {
     transition: none;
   }
 
