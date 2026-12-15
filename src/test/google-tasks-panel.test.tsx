@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
-import { GoogleTasksPanel } from "../components/GoogleTasksPanel";
 import type { GoogleTask, GoogleTaskList } from "../api/googleTasks";
+import { GoogleTasksPanel } from "../components/GoogleTasksPanel";
 import type { TodoItem } from "../types/models";
 
 let groups: GoogleTaskList[] = [];
@@ -20,10 +20,11 @@ beforeEach(() => {
   linkedEvents = [];
   invokeMock.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
     if (command === "google_tasks_snapshot") return { taskLists: groups };
-    if (command === "calendar_events_for_linked_tasks")
-      return linkedEvents.filter((event) =>
-        (args?.taskIds as string[]).includes(String(event.todoId)),
-      );
+    if (command === "calendar_events_for_linked_tasks") {
+      const taskIds = args?.taskIds;
+      if (!Array.isArray(taskIds)) return [];
+      return linkedEvents.filter((event) => taskIds.includes(String(event.todoId)));
+    }
     if (command === "google_task_list_create") {
       const group = { id: "university", title: args?.title as string, tasks: [] };
       groups.push(group);
@@ -133,6 +134,25 @@ describe("GoogleTasksPanel", () => {
     );
     expect(failedChanged).toHaveBeenLastCalledWith(false);
     expect(loadingChanged).toHaveBeenLastCalledWith(false);
+  });
+
+  it("closes the task form from its backdrop", async () => {
+    render(
+      <GoogleTasksPanel
+        connected
+        selectedDate="2026-12-13"
+        onTasksChange={tasksChanged}
+        onLoadingChange={loadingChanged}
+        onFailureChange={failedChanged}
+      />,
+    );
+
+    await screen.findByRole("heading", { name: "Tasks" });
+    fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+    expect(await screen.findByRole("dialog", { name: "Add to Inbox" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss task dialog" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("does not render a second Google task list while the account is disconnected", () => {

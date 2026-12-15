@@ -1,8 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { type CSSProperties, useLayoutEffect, useMemo, useRef } from "react";
 import {
   formatDuration,
-  studySessionBlocksForDate,
   type StudySession,
+  studySessionBlocksForDate,
 } from "../domain/studySessions";
 import type { CalendarEvent, TodoItem } from "../types/models";
 

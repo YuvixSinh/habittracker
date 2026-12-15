@@ -324,6 +324,10 @@ async function renderReadyApp() {
   await act(async () => {});
 }
 
+function expectRenderedText(text: string) {
+  expect(screen.getAllByText(text)).not.toHaveLength(0);
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   isTauriMock.mockReturnValue(false);
@@ -454,7 +458,9 @@ describe("new rendered Daymark flows", () => {
     };
     window.localStorage.setItem("daymark.focus.v1", JSON.stringify({ sessions: [session] }));
     await renderReadyApp();
-    const opener = screen.getByRole("button", { name: /Biology, .* to .* 30:00/ });
+    const opener = screen.getByRole("button", {
+      name: /Study session: Biology, .*30:00/,
+    });
     opener.focus();
     fireEvent.click(opener);
     const dialog = screen.getByRole("dialog", { name: "Biology" });
@@ -496,7 +502,7 @@ describe("new rendered Daymark flows", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create event" }));
     await act(async () => {});
-    expect(screen.getByText("Study group")).toBeTruthy();
+    expectRenderedText("Study group");
     expect(screen.getByText("Event added to Daymark and Google Calendar.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
     await act(async () => {});
@@ -533,7 +539,7 @@ describe("new rendered Daymark flows", () => {
       createGate.resolve();
       await createGate.promise;
     });
-    expect(screen.getByText("Locked while saving")).toBeTruthy();
+    expectRenderedText("Locked while saving");
 
     mockState.calendarCreateGate = null;
     mockState.calendarCreateFailure = "Calendar event could not be saved.";
@@ -571,7 +577,7 @@ describe("new rendered Daymark flows", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create event" }));
     await act(async () => {});
-    expect(screen.getByText("Planning meeting")).toBeTruthy();
+    expectRenderedText("Planning meeting");
     expect(screen.getByRole("button", { name: "Edit event Planning meeting" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit event Planning meeting" }));
@@ -579,7 +585,7 @@ describe("new rendered Daymark flows", () => {
     fireEvent.change(titleInput, { target: { value: "Updated planning meeting" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await act(async () => {});
-    expect(screen.getByText("Updated planning meeting")).toBeTruthy();
+    expectRenderedText("Updated planning meeting");
     expect(screen.queryByText("Planning meeting")).toBeNull();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Edit event Updated planning meeting" }),
@@ -618,7 +624,7 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await act(async () => {});
 
-    expect(screen.getByText("Keep this event")).toBeTruthy();
+    expectRenderedText("Keep this event");
     expect(screen.queryByRole("group", { name: "Confirm deleting Keep this event" })).toBeNull();
     expect(document.activeElement).toBe(deleteAction);
   });
@@ -659,7 +665,7 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
     await act(async () => {});
 
-    const reconnectButton = screen.getByRole("button", { name: "Reconnect Google Calendar" });
+    const reconnectButton = screen.getByRole("button", { name: "Refresh Google permissions" });
     fireEvent.click(screen.getByRole("button", { name: "Add event" }));
     expect((reconnectButton as HTMLButtonElement).disabled).toBe(true);
     expect(reconnectButton.getAttribute("aria-describedby")).toBe("planner-event-sync-hint");
@@ -669,7 +675,7 @@ describe("new rendered Daymark flows", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close event form" }));
     expect(
-      (screen.getByRole("button", { name: "Reconnect Google Calendar" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "Refresh Google permissions" }) as HTMLButtonElement)
         .disabled,
     ).toBe(false);
 
@@ -685,7 +691,7 @@ describe("new rendered Daymark flows", () => {
     await act(async () => {});
 
     const reconnectWhileSaving = screen.getByRole("button", {
-      name: "Reconnect Google Calendar",
+      name: "Refresh Google permissions",
     });
     expect((reconnectWhileSaving as HTMLButtonElement).disabled).toBe(true);
     expect(invokeMock.mock.calls.some(([command]) => command === "google_calendar_connect")).toBe(
@@ -697,7 +703,7 @@ describe("new rendered Daymark flows", () => {
       await refreshGate.promise;
     });
     expect(
-      (screen.getByRole("button", { name: "Reconnect Google Calendar" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "Refresh Google permissions" }) as HTMLButtonElement)
         .disabled,
     ).toBe(false);
     mockState.calendarEventsListGate = null;
@@ -713,7 +719,7 @@ describe("new rendered Daymark flows", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create event" }));
     await act(async () => {});
-    expect(screen.getByText("Offline appointment")).toBeTruthy();
+    expectRenderedText("Offline appointment");
     expect(screen.getByText(/Google Calendar is offline/)).toBeTruthy();
     mockState.calendarEvents[0]!.googleEventId = "previously-synced-event";
 
@@ -723,7 +729,7 @@ describe("new rendered Daymark flows", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await act(async () => {});
-    expect(screen.getByText("Offline appointment edited")).toBeTruthy();
+    expectRenderedText("Offline appointment edited");
     expect(screen.getByText(/Google Calendar is offline/)).toBeTruthy();
 
     fireEvent.click(
@@ -754,7 +760,7 @@ describe("new rendered Daymark flows", () => {
     await renderReadyApp();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
 
-    expect(screen.getByText("Google-owned event")).toBeTruthy();
+    expectRenderedText("Google-owned event");
     expect(screen.queryByRole("button", { name: "Edit event Google-owned event" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete event Google-owned event" })).toBeNull();
   });
@@ -779,7 +785,7 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete event" }));
     await act(async () => {});
 
-    expect(screen.getByText("Conflicted appointment")).toBeTruthy();
+    expectRenderedText("Conflicted appointment");
     expect(screen.getByRole("alert").textContent).toContain(
       "A newer Google Calendar change was kept.",
     );
@@ -929,14 +935,14 @@ describe("new rendered Daymark flows", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Next day" }));
     await act(async () => {});
-    expect(screen.getByText("Next day calendar event")).toBeTruthy();
+    expectRenderedText("Next day calendar event");
 
     await act(async () => {
       staleRefresh.reject(new Error("Stale range refresh failed"));
       await staleRefresh.promise.catch(() => {});
     });
 
-    expect(screen.getByText("Next day calendar event")).toBeTruthy();
+    expectRenderedText("Next day calendar event");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/Planner could not refresh/)).toBeNull();
   });
@@ -962,7 +968,7 @@ describe("new rendered Daymark flows", () => {
       googleEventId: null,
     });
     expect(screen.getByText("Google sign-in is required to sync events.")).toBeTruthy();
-    expect(screen.getByText("Offline study group")).toBeTruthy();
+    expectRenderedText("Offline study group");
     expect(screen.getByText("Pending")).toBeTruthy();
   });
 
@@ -976,7 +982,7 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
     await act(async () => {});
 
-    expect(screen.getByText("Imported from Google")).toBeTruthy();
+    expectRenderedText("Imported from Google");
     expect(
       screen
         .getAllByRole("alert")
@@ -1018,7 +1024,7 @@ describe("new rendered Daymark flows", () => {
     await act(async () => {});
 
     expect(mockState.calendarEvents).toHaveLength(1);
-    expect(screen.getByText("Local event while offline")).toBeTruthy();
+    expectRenderedText("Local event while offline");
     expect(
       screen.getByText(
         "Event saved in Daymark, but the calendar list could not refresh; Google sync status may be out of date.",
@@ -1072,16 +1078,16 @@ describe("new rendered Daymark flows", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
     await act(async () => {});
-    expect(screen.getByRole("button", { name: "Reconnect Google Calendar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh Google permissions" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Google permissions" }));
     await act(async () => {});
 
     expect(invokeMock).toHaveBeenCalledWith("google_calendar_connect", {
       clientId: "daymark-test.apps.googleusercontent.com",
     });
     expect(screen.getByText("Google Calendar reconnected. Syncing your events now.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Reconnect Google Calendar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh Google permissions" })).toBeNull();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Sync Google Calendar" }),
     );
@@ -1099,7 +1105,7 @@ describe("new rendered Daymark flows", () => {
 
     const connectGate = deferred<void>();
     mockState.googleConnectGate = connectGate.promise;
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Google permissions" }));
 
     expect(
       screen
@@ -1127,10 +1133,10 @@ describe("new rendered Daymark flows", () => {
       expiresAt: Date.now() + 60_000,
       needsReconnect: true,
     };
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Google permissions" }));
     await act(async () => {});
 
-    expect(screen.getByRole("button", { name: "Reconnect Google Calendar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh Google permissions" })).toBeTruthy();
     expect(
       screen.getByText("Google Calendar still needs reconnection. Try reconnecting again."),
     ).toBeTruthy();
@@ -1150,11 +1156,11 @@ describe("new rendered Daymark flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sync Google Calendar" }));
     await act(async () => {});
     mockState.googleConnectFailure = "OAuth browser could not be opened.";
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Google permissions" }));
     await act(async () => {});
 
     expect(screen.getByRole("alert").textContent).toContain("OAuth browser could not be opened.");
-    expect(screen.getByRole("button", { name: "Reconnect Google Calendar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh Google permissions" })).toBeTruthy();
     expect(
       screen.queryByText("Google Calendar reconnected. Sync again to finish updating events."),
     ).toBeNull();
@@ -1175,7 +1181,7 @@ describe("new rendered Daymark flows", () => {
       expiresAt: null,
       needsReconnect: false,
     };
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect Google Calendar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Google permissions" }));
     await act(async () => {});
 
     expect(

@@ -5107,7 +5107,9 @@ button:not(:disabled):active {
   background: transparent;
   color: var(--ink-muted);
   cursor: pointer;
-  transition: background-color 180ms var(--motion-ease), color 180ms var(--motion-ease);
+  transition:
+    background-color 180ms var(--motion-ease),
+    color 180ms var(--motion-ease);
 }
 .hourly-calendar-date > span {
   font-size: 10px;

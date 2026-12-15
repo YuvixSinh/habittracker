@@ -670,15 +670,17 @@ export function GoogleTasksPanel({
           )}
 
           {taskFormOpen && (
-            <div
-              className="google-task-modal-backdrop"
-              role="presentation"
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget && busyTaskKey !== "create") {
+            <div className="google-task-modal-backdrop">
+              <button
+                className="google-task-modal-dismiss"
+                type="button"
+                aria-label="Dismiss task dialog"
+                tabIndex={-1}
+                disabled={busyTaskKey === "create"}
+                onClick={() => {
                   setTaskFormOpen(false);
-                }
-              }}
-            >
+                }}
+              />
               <section
                 className="google-task-modal"
                 role="dialog"

@@ -626,7 +626,19 @@
   backdrop-filter: blur(8px);
   animation: google-task-backdrop-in 180ms ease both;
 }
+.google-task-modal-dismiss {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
 .google-task-modal {
+  position: relative;
+  z-index: 1;
   width: min(100%, 540px);
   max-height: min(88vh, 700px);
   overflow: auto;

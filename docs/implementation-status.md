@@ -1,5 +1,14 @@
 # Implementation and release status
 
+## Verification on 15 December 2026
+
+- Frontend checks passed: `npm run check` (TypeScript and Biome; 165 non-failing Biome warnings), `npm test` (308 tests across 37 files), and `npm run build` (1,635 modules).
+- `npm run tauri build -- --no-bundle` passed and produced the Windows desktop executable.
+- `npm audit --audit-level=low` reported zero vulnerabilities.
+- Backend checks passed in `src-tauri`: `cargo fmt --all -- --check`, `cargo test --locked` (150 unit tests, 3 integration tests; 1 ignored live test), and `cargo check --locked`.
+- `cargo audit --file src-tauri/Cargo.lock` scanned 488 dependencies and reported three allowed warnings: unmaintained `chrono 0.4.45`, unmaintained `proc-macro-error 1.0.4`, and the `glib 0.18.5` iterator soundness advisory.
+- The ignored live Calendar test and the account-based Google Calendar/Tasks release checks still require a connected test account.
+
 ## Current working batch
 
 - The latest local update tightens the Google Tasks toolbar so the group selector, New group, and Add task controls sit together. Calendar event reads now resolve the primary calendar to its concrete ID and detect a saved OAuth grant that is missing `calendar.events.readonly`, prompting a permission refresh instead of repeating a 404.

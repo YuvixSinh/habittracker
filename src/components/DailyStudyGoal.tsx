@@ -1,10 +1,10 @@
 import { type FormEvent, useState } from "react";
+import { formatLocalDate } from "../domain/dates";
 import {
   clearDailyStudyGoal,
   loadDailyStudyGoalMinutes,
   saveDailyStudyGoalMinutes,
 } from "../domain/studyGoal";
-import { formatLocalDate } from "../domain/dates";
 import { type StudySession, studySessionSliceForDate } from "../domain/studySessions";
 import "../styles/weeklyStudyGoal.css";
 

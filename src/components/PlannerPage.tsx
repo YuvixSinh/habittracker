@@ -423,13 +423,17 @@ export function PlannerPage() {
         !requestedWeekEdgeDates.current.has(date),
     );
     if (missingDates.length === 0) return;
-    missingDates.forEach((date) => requestedWeekEdgeDates.current.add(date));
+    missingDates.forEach((date) => {
+      requestedWeekEdgeDates.current.add(date);
+    });
     void Promise.all(missingDates.map(async (date) => [date, await todosApi.list(date)] as const))
       .then((entries) => {
         setTasksByDate((current) => ({ ...current, ...Object.fromEntries(entries) }));
       })
       .catch((cause: unknown) => {
-        missingDates.forEach((date) => requestedWeekEdgeDates.current.delete(date));
+        missingDates.forEach((date) => {
+          requestedWeekEdgeDates.current.delete(date);
+        });
         setError(cause instanceof Error ? cause.message : "Could not load week tasks.");
       });
   }, [days, googleAccountConnected, tasksByDate, view, weekDates]);

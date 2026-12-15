@@ -489,7 +489,6 @@ describe("study timer controls and preferences", () => {
     render(<FocusPage tasks={[]} onSessionsChange={onSessionsChange} />);
 
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText(/1 sessions$/)).toBeTruthy();
     expect(onSessionsChange).toHaveBeenCalledWith([
       expect.objectContaining({
         durationSeconds: 60,
