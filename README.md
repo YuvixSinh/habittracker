@@ -2,7 +2,7 @@
 
 Daymark is a local-first Windows desktop workspace for habits, daily reflection, planning, and study sessions. It keeps personal records on the user's computer and supports optional Google Calendar and Google Tasks connections. Calendar events use a dedicated Daymark calendar; Google Tasks can be viewed and checked off in Daymark; scheduled Daymark tasks can be mirrored as events on the dedicated calendar.
 
-> **Development status:** Daymark v2 is being rebuilt on `main`. The previous app is preserved on the `v1` branch. No signed installer or public release is currently available. Check the release checklist before sharing a build or presenting it as ready for sale.
+> **Development status:** Daymark v2 is being rebuilt on `main`. No signed installer or public release is currently available. Check the release checklist before sharing a build or presenting it as ready for sale.
 
 ## What it includes
 
