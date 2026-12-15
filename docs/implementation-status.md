@@ -8,6 +8,7 @@
 - Backend checks passed in `src-tauri`: `cargo fmt --all -- --check`, `cargo test --locked` (150 unit tests, 3 integration tests; 1 ignored live test), and `cargo check --locked`.
 - `cargo audit --file src-tauri/Cargo.lock` scanned 488 dependencies and reported three allowed warnings: unmaintained `chrono 0.4.45`, unmaintained `proc-macro-error 1.0.4`, and the `glib 0.18.5` iterator soundness advisory.
 - The ignored live Calendar test and the account-based Google Calendar/Tasks release checks still require a connected test account.
+- Branch cleanup removed the stale local `codex/planner-focus-beta` ref; the preserved `v1` branch and 11 open Dependabot PR branches remain.
 
 ## Current working batch
 
