@@ -1,5 +1,7 @@
 # Implementation and release status
 
+These are dated verification records. Some older descriptions reflect earlier implementations. For current Google behavior, see the [learning guide](learning-guide.md) and [Google setup](google-calendar-setup.md).
+
 ## Verification on 15 December 2026
 
 - Frontend checks passed: `npm run check` (TypeScript and Biome; 165 non-failing Biome warnings), `npm test` (308 tests across 37 files), and `npm run build` (1,635 modules).

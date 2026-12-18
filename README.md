@@ -1,6 +1,6 @@
 # Daymark
 
-Daymark is a local-first Windows desktop workspace for habits, daily reflection, planning, and study sessions. It keeps personal records on the user's computer and supports optional Google Calendar and Google Tasks connections. Calendar events use a dedicated Daymark calendar; Google Tasks can be viewed and checked off in Daymark; scheduled Daymark tasks can be mirrored as events on the dedicated calendar.
+Daymark is a local-first Windows desktop workspace for habits, daily reflection, planning, and study sessions. It supports optional Google Calendar and Google Tasks connections. Planner reads primary-calendar events, syncs app-created events to a dedicated Daymark calendar, and can manage Google Tasks.
 
 > **Development status:** Daymark v2 is being rebuilt on `main`. The previous app is preserved on the `v1` branch. No signed installer or public release is currently available. Check the release checklist before sharing a build or presenting it as ready for sale.
 
@@ -15,7 +15,7 @@ Daymark is a local-first Windows desktop workspace for habits, daily reflection,
 - A current-week review combining habits, tasks, mood, energy, and study time with a day-by-day rhythm view.
 - Quick actions for navigating pages and running common actions (`Ctrl+K`).
 - Optional Google Calendar event sync through a dedicated Daymark calendar, including scheduled Daymark tasks.
-- Google Tasks lists and items in the Planner, with completion changes written back to Google Tasks; study sessions remain local.
+- Google Tasks groups and items can be viewed and managed in Planner. Task time blocks can be linked to dedicated-calendar events; study sessions remain local.
 - Dark, light, and system appearance settings, plus local JSON backup and restore.
 
 The feature set on `main` is changing during the v2 rebuild. Verify the exact commit and build before testing or sharing it.
@@ -57,7 +57,7 @@ Build files are written under `src-tauri/target` and are ignored by Git.
 
 ## Data and privacy
 
-Habit, mood, journal, capture, task, and calendar-event records are stored locally in SQLite. Study history and the optional weekly study target are kept in local webview storage; the target is not included in JSON backups. Mood/activity summaries are calculated from local records. OAuth credentials are stored in the current Windows user's Credential Manager. Google Calendar event sync uses only the dedicated Daymark calendar. Google Tasks titles, notes, due dates, and completion status are loaded into the Planner; completion changes are sent back to Google Tasks. A Daymark task with a selected time range is mirrored to the dedicated Daymark calendar, while an unscheduled task stays local. JSON backups are plaintext; store them securely. Backup format v8 includes scheduled task times, Daymark-created calendar events, and optional local study data (sessions and subjects), and excludes Google-imported event data, Google Tasks snapshots, raw account/calendar IDs, OAuth credentials, and sync tokens.
+Habit, mood, journal, capture, task, and calendar-event records are stored locally in SQLite. Study history and the optional weekly study target are kept in local webview storage; the target is not included in JSON backups. Mood/activity summaries are calculated locally. OAuth credentials are stored in the current Windows user's Credential Manager. Google Calendar reads primary events for the visible range and syncs app-created events to the dedicated Daymark calendar. Google Tasks can be managed in Planner. Timed task blocks can be mirrored to the dedicated calendar. JSON backups are plaintext; store them securely. Backup format v8 includes scheduled task times, Daymark-created calendar events, and optional local study data, and excludes imported Google events, Google Tasks snapshots, raw account/calendar IDs, OAuth credentials, and sync tokens.
 
 Read the [privacy overview](docs/privacy.md) for the data inventory and sync details.
 
@@ -76,6 +76,7 @@ See [release readiness](docs/release-checklist.md) for the full Windows, accessi
 
 ## Project documentation
 
+- [Learning guide](docs/learning-guide.md)
 - [Architecture](docs/architecture.md)
 - [Data contracts](docs/data-contracts.md)
 - [Implementation status](docs/implementation-status.md)
