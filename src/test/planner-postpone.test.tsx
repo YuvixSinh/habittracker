@@ -23,6 +23,12 @@ function localTomorrow() {
   return formatLocalDate(shiftLocalDate(new Date(), 1));
 }
 
+function localClockRange(start: Date, end: Date) {
+  const format = (date: Date) =>
+    date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return `${format(start)}–${format(end)}`;
+}
+
 beforeEach(() => {
   isTauriMock.mockReturnValue(false);
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -384,8 +390,8 @@ describe("Planner active study blocks", () => {
 
     expect(blocks).toHaveLength(2);
     expect(Array.from(blocks, (block) => block.getAttribute("aria-label"))).toEqual([
-      expect.stringContaining("10:00–10:10, 10:00"),
-      expect.stringContaining("10:50–11:00, 10:00"),
+      expect.stringContaining(`${localClockRange(firstStart, firstEnd)}, 10:00`),
+      expect.stringContaining(`${localClockRange(secondStart, secondEnd)}, 10:00`),
     ]);
     for (const block of blocks) {
       expect(Number.parseFloat(block.style.height)).toBeCloseTo(0.6944, 3);
@@ -438,10 +444,14 @@ describe("Planner active study blocks", () => {
     fireEvent.click(screen.getByRole("button", { name: "Day" }));
     const accessibleBlocks = screen.getByRole("region", { name: "Daily hourly calendar" });
     const firstBlock = screen.getByRole("button", {
-      name: /Study session: General study, .*10:00–10:10, 10:00/,
+      name: (name) =>
+        name.startsWith("Study session: General study, ") &&
+        name.includes(`${localClockRange(firstStart, firstEnd)}, 10:00`),
     });
     const secondBlock = screen.getByRole("button", {
-      name: /Study session: General study, .*10:50–11:00, 10:00/,
+      name: (name) =>
+        name.startsWith("Study session: General study, ") &&
+        name.includes(`${localClockRange(secondStart, secondEnd)}, 10:00`),
     });
     expect(accessibleBlocks.contains(firstBlock)).toBe(true);
     expect(accessibleBlocks.contains(secondBlock)).toBe(true);
