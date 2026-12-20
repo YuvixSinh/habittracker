@@ -16,6 +16,7 @@ import {
 import { moodAverages } from "../domain/mood";
 import type { MoodEntry } from "../types/models";
 import { ActivityMoodInsight } from "./ActivityMoodInsight";
+import { AnimatedNumber } from "./AnimatedNumber";
 import ChartValueTooltip from "./ChartValueTooltip";
 import { nearestChartHitTarget, nearestChartPoint } from "./chartHitTesting";
 
@@ -152,11 +153,15 @@ export function MonthlyDashboard({
           </div>
           <div>
             <span>Completed entries</span>
-            <strong>{summary.completedEntries}</strong>
+            <strong>
+              <AnimatedNumber value={summary.completedEntries} />
+            </strong>
           </div>
           <div>
             <span>Completion</span>
-            <strong>{summary.percentage === null ? "—" : `${summary.percentage}%`}</strong>
+            <strong>
+              <AnimatedNumber value={summary.percentage} suffix="%" />
+            </strong>
           </div>
           <div>
             <span>Average mood</span>
@@ -279,9 +284,11 @@ export function MonthlyDashboard({
                               <small>{`Target ${habit.target}${habit.unit ? ` ${habit.unit}` : ""}`}</small>
                             )}
                             <small className="habit-month-stat">
-                              {monthly.percentage === null
-                                ? "No check-ins yet"
-                                : `${monthly.percentage}% this month`}
+                              <AnimatedNumber
+                                value={monthly.percentage}
+                                suffix="% this month"
+                                emptyLabel="No check-ins yet"
+                              />
                             </small>
                           </th>
                           {dates.map((date) => {
@@ -422,7 +429,7 @@ export function MonthlyDashboard({
                         <i style={{ backgroundColor: habit.color }} />
                         <span>{habit.name}</span>
                         <strong>
-                          {progress.percentage === null ? "—" : `${progress.percentage}%`}
+                          <AnimatedNumber value={progress.percentage} suffix="%" />
                         </strong>
                       </div>
                       <div

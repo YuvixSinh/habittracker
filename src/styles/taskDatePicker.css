@@ -1,0 +1,130 @@
+.task-date-picker {
+  position: relative;
+  display: inline-block;
+  min-width: 0;
+}
+
+.task-date-trigger,
+.task-date-heading button,
+.task-date-footer button,
+.task-date-grid button {
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.task-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.task-date-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 268px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-raised);
+  box-shadow: 0 12px 32px #0005;
+}
+
+.google-task-modal .task-date-popover {
+  position: static;
+  width: min(268px, 100%);
+  margin-top: 6px;
+}
+
+.google-task-modal .google-task-add-row:has(.task-date-trigger[aria-expanded="true"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.google-task-modal .google-task-add-row .task-date-picker:has(.task-date-popover) {
+  width: min(268px, 100%);
+  justify-self: end;
+}
+
+.task-date-heading,
+.task-date-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.task-date-heading button,
+.task-date-footer button {
+  padding: 6px 9px;
+  border-radius: 7px;
+}
+
+.task-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  margin: 8px 0;
+}
+
+.task-date-weekday {
+  padding: 4px 0;
+  color: var(--ink-muted);
+  text-align: center;
+  font-size: 10px;
+}
+
+.task-date-grid button {
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-date-grid button.outside {
+  color: var(--ink-subtle);
+}
+.task-date-grid button.today {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.task-date-grid button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--surface);
+}
+.task-date-trigger:hover,
+.task-date-heading button:hover,
+.task-date-footer button:hover,
+.task-date-grid button:hover {
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface-raised));
+}
+.task-date-picker button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.planner-panel .planner-add-form .task-date-trigger {
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.planner-panel .planner-add-form .task-date-popover button {
+  border: 0;
+  background: transparent;
+}
+
+.planner-panel .planner-add-form .task-date-popover button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface-raised));
+}
+
+.planner-panel .planner-add-form .task-date-grid button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--surface);
+}

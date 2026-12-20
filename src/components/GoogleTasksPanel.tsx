@@ -3,6 +3,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { calendarEventsApi } from "../api/calendarEvents";
 import { type GoogleTask, type GoogleTaskList, googleTasksApi } from "../api/googleTasks";
 import type { CalendarEvent, TodoItem } from "../types/models";
+import { TaskDatePicker } from "./TaskDatePicker";
 
 type GoogleTasksPanelProps = {
   connected: boolean;
@@ -647,7 +648,11 @@ export function GoogleTasksPanel({
           </div>
 
           {groupFormOpen && (
-            <form className="google-task-add-form" onSubmit={(event) => void createGroup(event)}>
+            <form
+              className="google-task-add-form"
+              autoComplete="off"
+              onSubmit={(event) => void createGroup(event)}
+            >
               <label htmlFor="google-task-group-name">New task group</label>
               <div>
                 <input
@@ -719,12 +724,17 @@ export function GoogleTasksPanel({
                     <X size={17} />
                   </button>
                 </header>
-                <form className="google-task-add-form" onSubmit={(event) => void createTask(event)}>
+                <form
+                  className="google-task-add-form"
+                  autoComplete="off"
+                  onSubmit={(event) => void createTask(event)}
+                >
                   <label htmlFor="google-task-title">Task name</label>
                   <div className="google-task-add-row">
                     <input
                       ref={taskTitleRef}
                       id="google-task-title"
+                      autoComplete="off"
                       value={taskDraft}
                       onChange={(event) => setTaskDraft(event.target.value)}
                       maxLength={160}
@@ -732,14 +742,15 @@ export function GoogleTasksPanel({
                       disabled={!selectedList}
                       required
                     />
-                    <input
-                      type="date"
-                      aria-label="Task due date"
+                    <TaskDatePicker
+                      label="Task due date"
                       value={dueDraft}
-                      onChange={(event) => setDueDraft(event.target.value)}
+                      onChange={setDueDraft}
+                      allowClear
                     />
                   </div>
                   <textarea
+                    autoComplete="off"
                     aria-label="Task details"
                     value={notesDraft}
                     onChange={(event) => setNotesDraft(event.target.value)}
@@ -832,33 +843,35 @@ export function GoogleTasksPanel({
                       {editing ? (
                         <div className="google-task-edit-form">
                           <input
+                            autoComplete="off"
                             aria-label="Task title"
                             value={editTitle}
                             onChange={(event) => setEditTitle(event.target.value)}
                             maxLength={160}
                           />
                           <textarea
+                            autoComplete="off"
                             aria-label="Task details"
                             value={editNotes}
                             onChange={(event) => setEditNotes(event.target.value)}
                             maxLength={2000}
                           />
-                          <input
-                            type="date"
-                            aria-label="Task due date"
+                          <TaskDatePicker
+                            label="Task due date"
                             value={editDue}
-                            onChange={(event) => setEditDue(event.target.value)}
+                            onChange={setEditDue}
+                            allowClear
                           />
                           <div className="google-task-schedule-fields">
-                            <label>
-                              Calendar date
-                              <input
-                                type="date"
-                                aria-label="Task calendar date"
+                            <div>
+                              <span>Calendar date</span>
+                              <TaskDatePicker
+                                label="Task calendar date"
                                 value={editScheduleDate}
-                                onChange={(event) => setEditScheduleDate(event.target.value)}
+                                onChange={setEditScheduleDate}
+                                allowClear
                               />
-                            </label>
+                            </div>
                             <label>
                               Start time
                               <input

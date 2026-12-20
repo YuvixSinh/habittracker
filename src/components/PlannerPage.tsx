@@ -32,6 +32,7 @@ import { DailyStudyGoal } from "./DailyStudyGoal";
 import { FocusPage } from "./FocusPage";
 import { GoogleTasksPanel } from "./GoogleTasksPanel";
 import { PlannerHourlyCalendar } from "./PlannerHourlyCalendar";
+import { TaskDatePicker } from "./TaskDatePicker";
 import { TodoScheduleFields } from "./TodoScheduleFields";
 import { WeeklyStudyGoal } from "./WeeklyStudyGoal";
 
@@ -1501,10 +1502,12 @@ export function PlannerPage() {
             </div>
             <form
               className="todo-add-form planner-add-form todo-scheduled-add-form"
+              autoComplete="off"
               onSubmit={(event) => void addTask(event)}
             >
               <div className="todo-add-main-row">
                 <input
+                  autoComplete="off"
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   maxLength={160}
@@ -1523,6 +1526,7 @@ export function PlannerPage() {
                   <Plus size={16} /> Add
                 </button>
               </div>
+              <TaskDatePicker value={selectedDate} onChange={selectDate} label="New task date" />
               {taskScheduleOpen && (
                 <TodoScheduleFields
                   startTime={taskStartTime}
@@ -1612,6 +1616,7 @@ export function PlannerPage() {
                         <label htmlFor={`title-${task.id}`}>Task name</label>
                         <input
                           id={`title-${task.id}`}
+                          autoComplete="off"
                           maxLength={160}
                           value={detailsTitle}
                           onChange={(event) => setDetailsTitle(event.target.value)}
@@ -1621,17 +1626,18 @@ export function PlannerPage() {
                         </label>
                         <textarea
                           id={`details-${task.id}`}
+                          autoComplete="off"
                           maxLength={2000}
                           value={detailsDraft}
                           onChange={(event) => setDetailsDraft(event.target.value)}
                           placeholder="What would help you get this done?"
                         />
                         <label htmlFor={`date-${task.id}`}>Date</label>
-                        <input
+                        <TaskDatePicker
                           id={`date-${task.id}`}
-                          type="date"
+                          label="Task date"
                           value={detailsDate}
-                          onChange={(event) => setDetailsDate(event.target.value)}
+                          onChange={setDetailsDate}
                         />
                         <TodoScheduleFields
                           startTime={detailsStartTime}

@@ -5078,7 +5078,7 @@ button:not(:disabled):active {
   display: grid;
   width: 100%;
   grid-column: 1 / -1;
-  min-width: max-content;
+  min-width: 0;
 }
 .hourly-calendar-header {
   position: sticky;
@@ -5241,6 +5241,15 @@ button:not(:disabled):active {
   z-index: 2;
   padding: 4px 6px;
   border-left-width: 2px;
+}
+.hourly-calendar-block.is-all-day > span {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hourly-calendar-legend {
   display: flex;

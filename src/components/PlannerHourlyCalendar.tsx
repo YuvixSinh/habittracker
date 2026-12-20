@@ -317,7 +317,7 @@ export function PlannerHourlyCalendar({
               gridTemplateRows: `repeat(${allDayLaneCount}, minmax(28px, auto))`,
             }}
           >
-            <span style={{ gridRow: `1 / ${allDayLaneCount + 1}` }}>All day</span>
+            <span style={{ gridColumn: 1, gridRow: `1 / ${allDayLaneCount + 1}` }}>All day</span>
             {dates.map((date, index) => (
               <span
                 className="hourly-calendar-all-day-cell"
@@ -354,7 +354,7 @@ export function PlannerHourlyCalendar({
                   aria-label={`${item.kind === "task" ? "Task" : "Event"}: ${item.title}, all day, ${item.startDate}${item.endDate > dateAfter(item.startDate) ? ` to ${item.endDate}` : ""}`}
                   title={`${item.title} · All day`}
                 >
-                  {item.title}
+                  <span>{item.title}</span>
                 </button>
               );
             })}
