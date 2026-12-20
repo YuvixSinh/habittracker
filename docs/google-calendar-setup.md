@@ -38,6 +38,8 @@ All-day events use their Google start date and exclusive end date. Recurring cal
 
 ## Use Google Tasks and timed Daymark tasks
 
+The task form uses a themed date picker for due dates. Navigate months with the arrows, select **Today**, or use the keyboard arrow keys to move between days. A Google due date is date-only. Optional start and end times create a linked calendar block. Task entry fields disable browser autocomplete while preserving intentionally saved tasks.
+
 The Google Tasks panel loads visible task lists and items into memory. Completed tasks are included; deleted and hidden tasks are not. You can create a group, create or edit a task, delete it, and check or reopen it. These changes are sent to Google Tasks. A due date is date-only. Optional time blocks are linked calendar events on the dedicated Daymark calendar. Linked event fields can persist in SQLite and backups as Daymark-created events.
 
 Daymark tasks without a time remain local. When a Daymark task has a scheduled time, Daymark mirrors it as an event on the dedicated **Daymark** Google Calendar. Study sessions and their summaries remain local and are not sent to Google Calendar or Google Tasks.

@@ -29,6 +29,14 @@ Activity and mood comparisons describe patterns in recorded dates. They cannot e
 
 Use sample entries when learning on a shared machine. Personal entries are stored on that Windows account.
 
+### Task dates and habit progress
+
+In Planner, use the date button below the new-task field to open the calendar. Choose a day, navigate months with the arrows, or select **Today**. The arrow keys move between dates and `Escape` closes the picker. A task without start and end times appears in the all-day row for its selected date. Several tasks on the same date stack within that date's column. Calendar events with a genuine multi-day range can still span columns.
+
+Task entry fields disable browser autocomplete to reduce saved suggestions. Daymark keeps the tasks you deliberately save. The change does not erase existing browser-profile data. Google Tasks has a similar date picker for due dates and optional calendar blocks.
+
+When you check or uncheck a habit, the monthly completion count and percentages animate to their updated values. If Windows requests reduced motion, the numbers update immediately. The animation changes the display only and does not alter the saved habit records.
+
 ## 2. Where your data goes
 
 - Habits, check-ins, journal entries, captures, Daymark tasks, and calendar records live in the app's SQLite database. On Windows the usual location is `%APPDATA%\app.daymark.local\daymark.sqlite3`.
@@ -147,6 +155,8 @@ Use `git status` to see local changes and the current branch. `git branch` lists
 ## 8. Verification and release status
 
 The recorded local verification on 15 December 2026 passed 308 frontend tests, 150 Rust unit tests and 3 integration tests, plus build and compile checks. One live Calendar test was ignored by default. The Rust dependency audit reported three advisories for review. GitHub [run 79](https://github.com/YuvixSinh/habittracker/actions/runs/49672348660) on `692c492` passed Rust checks but failed the frontend `npm test` step. The exact hosted failure was not established. The frontend build step in that run was skipped. Check newer runs for the current result.
+
+The later failure in run 80 was traced to tests expecting 24-hour labels on a runner using 12-hour labels. Commit `d8889b8` corrected the tests and [run 81](https://github.com/YuvixSinh/habittracker/actions/runs/50409347287) passed both jobs. On 20 December 2026, the task-date and habit-animation change in `7843516` passed 313 frontend tests, 150 Rust unit tests and 3 integration tests locally. One live test was ignored. The production frontend and Windows no-bundle executable also built. See [run 84](https://github.com/YuvixSinh/habittracker/actions/runs/50687137341) for the hosted result.
 
 The separate Windows release workflow runs on version tags or manual dispatch from `main`. It verifies versions and checks, builds an NSIS installer and checksum, runs smoke tests, and can publish draft release assets. A draft is not a signed, approved public release. Live Google consent and sync, clean-machine installer checks, signing, asset rights, privacy notices, and commercial release requirements still need review. Follow the [release checklist](release-checklist.md) on the exact commit and installer before distributing it.
 
