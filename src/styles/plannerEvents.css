@@ -793,16 +793,42 @@
   cursor: pointer;
 }
 .google-task-row input[type="checkbox"] {
+  appearance: none;
+  display: grid;
+  place-content: center;
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
   margin: 0;
-  accent-color: var(--success);
-}
-.google-task-row input[type="checkbox"] {
   min-height: 0;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--ink-subtle);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  cursor: pointer;
+  transition:
+    background-color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease),
+    transform 180ms var(--motion-ease);
+}
+.google-task-row input[type="checkbox"]::before {
+  width: 7px;
+  height: 4px;
+  border: solid var(--accent-ink);
+  border-width: 0 0 2px 2px;
+  content: "";
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform 200ms var(--motion-ease);
+}
+.google-task-row input[type="checkbox"]:checked {
+  border-color: var(--success);
+  background: var(--success);
+}
+.google-task-row input[type="checkbox"]:checked::before {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
+}
+.google-task-row input[type="checkbox"]:active {
+  transform: scale(0.9);
 }
 .google-task-row input:focus-visible {
   outline: 2px solid var(--focus);
@@ -815,11 +841,17 @@
   min-width: 0;
 }
 .google-task-copy strong {
+  justify-self: start;
+  max-width: 100%;
   overflow: hidden;
   color: var(--ink);
   font-size: 12px;
   font-weight: 500;
   text-overflow: ellipsis;
+  background: linear-gradient(currentColor, currentColor) left 55% / 0 1px no-repeat;
+  transition:
+    color 180ms var(--motion-ease),
+    background-size 240ms var(--motion-ease);
 }
 .google-task-copy small {
   overflow: hidden;
@@ -862,7 +894,7 @@
 }
 .google-task-row.completed .google-task-copy strong {
   color: var(--ink-muted);
-  text-decoration: line-through;
+  background-size: 100% 1px;
 }
 
 @media (max-width: 580px) {
@@ -924,6 +956,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .google-task-row input[type="checkbox"],
+  .google-task-row input[type="checkbox"]::before,
+  .google-task-copy strong {
+    transition: none;
+  }
   .google-task-modal-backdrop,
   .google-task-modal {
     animation: none;
@@ -931,5 +968,17 @@
   .google-task-group-toolbar .google-task-add-trigger,
   .google-task-modal-close {
     transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .google-task-row input[type="checkbox"] {
+    appearance: auto;
+  }
+  .google-task-row input[type="checkbox"]::before {
+    content: none;
+  }
+  .google-task-row.completed .google-task-copy strong {
+    text-decoration: line-through;
   }
 }

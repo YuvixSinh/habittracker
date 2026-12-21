@@ -58,6 +58,26 @@ function taskReference(listId: string, taskId: string) {
   return `google:${listId}:${taskId}`;
 }
 
+// Google may reorder tasks when their completion changes. Keep existing rows in
+// place during background refreshes so the completion animation stays visible.
+function keepVisibleTaskOrder(previous: GoogleTaskList[], incoming: GoogleTaskList[]) {
+  const previousLists = new Map(previous.map((list) => [list.id, list]));
+  return incoming.map((list) => {
+    const oldList = previousLists.get(list.id);
+    if (!oldList) return list;
+    const remaining = new Map(list.tasks.map((task) => [task.id, task]));
+    const tasks: GoogleTask[] = [];
+    for (const oldTask of oldList.tasks) {
+      const task = remaining.get(oldTask.id);
+      if (task) {
+        tasks.push(task);
+        remaining.delete(oldTask.id);
+      }
+    }
+    return { ...list, tasks: [...tasks, ...remaining.values()] };
+  });
+}
+
 function scheduledTimeLabel(event: CalendarEvent) {
   const formatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   return `${formatter.format(new Date(event.startAt))}–${formatter.format(new Date(event.endAt))}`;
@@ -301,7 +321,9 @@ export function GoogleTasksPanel({
           nextScheduledEvents[taskReference(list.id, task.id)] = currentEvent;
         }
         setScheduledEvents(nextScheduledEvents);
-        setTaskLists(nextLists);
+        setTaskLists((previous) =>
+          showLoading ? nextLists : keepVisibleTaskOrder(previous, nextLists),
+        );
         setSelectedListId((current) =>
           nextLists.some((list) => list.id === current) ? current : (nextLists[0]?.id ?? ""),
         );
@@ -427,10 +449,26 @@ export function GoogleTasksPanel({
     const key = `${list.id}:${task.id}`;
     setBusyTaskKey(key);
     setError("");
+    function setCompletion(completed: boolean) {
+      setTaskLists((lists) =>
+        lists.map((entry) =>
+          entry.id === list.id
+            ? {
+                ...entry,
+                tasks: entry.tasks.map((item) =>
+                  item.id === task.id ? { ...item, completed } : item,
+                ),
+              }
+            : entry,
+        ),
+      );
+    }
+    setCompletion(!task.completed);
     try {
       await googleTasksApi.setCompleted(list.id, task.id, !task.completed);
       await loadTasks(false);
     } catch (cause) {
+      setCompletion(task.completed);
       setError(errorText(cause));
     } finally {
       setBusyTaskKey(null);
@@ -541,7 +579,7 @@ export function GoogleTasksPanel({
         <p className="google-tasks-status" role="status">
           Loading tasks…
         </p>
-      ) : error ? (
+      ) : error && taskLists.length === 0 ? (
         <div className="google-tasks-error" role="alert">
           <p>{error}</p>
           <button type="button" onClick={() => void loadTasks()}>
@@ -550,6 +588,14 @@ export function GoogleTasksPanel({
         </div>
       ) : (
         <>
+          {error && (
+            <div className="google-tasks-error" role="alert">
+              <p>{error}</p>
+              <button type="button" onClick={() => void loadTasks()}>
+                Try again
+              </button>
+            </div>
+          )}
           <div className="google-task-group-toolbar">
             <div className="google-task-group-picker" ref={groupPickerRef}>
               <span className="google-task-group-label" id="google-task-group-label">

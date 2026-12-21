@@ -74,6 +74,57 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("GoogleTasksPanel", () => {
+  it("keeps a task in place when Google reorders completed tasks", async () => {
+    groups[0].tasks = [
+      { id: "first", title: "First task", notes: null, completed: false },
+      { id: "second", title: "Second task", notes: null, completed: false },
+    ];
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      const result = await original(command, args);
+      if (command === "google_task_set_completed") groups[0].tasks.reverse();
+      return result;
+    });
+    render(<GoogleTasksPanel connected selectedDate="2026-12-13" onTasksChange={tasksChanged} />);
+    const second = await screen.findByRole("checkbox", { name: "Complete Second task" });
+    fireEvent.click(second);
+    await screen.findByRole("checkbox", { name: "Reopen Second task" });
+    await waitFor(() => expect((second as HTMLInputElement).disabled).toBe(false));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("google_task_set_completed", {
+        taskListId: "inbox",
+        taskId: "second",
+        completed: true,
+      }),
+    );
+    expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
+      "Complete First task",
+      "Reopen Second task",
+    ]);
+    expect(screen.getByRole("checkbox", { name: "Reopen Second task" })).toBe(second);
+    fireEvent.click(second);
+    await waitFor(() => expect((second as HTMLInputElement).disabled).toBe(false));
+    expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
+      "Complete First task",
+      "Complete Second task",
+    ]);
+  });
+
+  it("restores the checkbox if saving completion fails", async () => {
+    groups[0].tasks = [{ id: "first", title: "First task", notes: null, completed: false }];
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "google_task_set_completed") throw new Error("Save failed");
+      return original(command, args);
+    });
+    render(<GoogleTasksPanel connected selectedDate="2026-12-13" onTasksChange={tasksChanged} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Complete First task" }));
+    await screen.findByText("Save failed");
+    expect(
+      (screen.getByRole("checkbox", { name: "Complete First task" }) as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
   it("uses one connected task group view to create groups, dated tasks, and completion updates", async () => {
     render(
       <GoogleTasksPanel
