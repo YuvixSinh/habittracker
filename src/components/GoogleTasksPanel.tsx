@@ -884,6 +884,11 @@ export function GoogleTasksPanel({
                         onChange={() => void toggleTask(selectedList, task)}
                         aria-label={`${task.completed ? "Reopen" : "Complete"} ${task.title}`}
                       />
+                      <span className="google-task-check-visual" aria-hidden="true">
+                        <svg viewBox="0 0 20 20" fill="none" focusable="false" aria-hidden="true">
+                          <path d="M4.5 10.2 8.3 14 15.8 6.2" pathLength="1" />
+                        </svg>
+                      </span>
                     </label>
                     <div className="google-task-copy">
                       {editing ? (

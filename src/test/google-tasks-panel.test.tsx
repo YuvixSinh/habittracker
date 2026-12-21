@@ -104,6 +104,13 @@ describe("GoogleTasksPanel", () => {
     expect(screen.getByRole("checkbox", { name: "Reopen Second task" })).toBe(second);
     fireEvent.click(second);
     await waitFor(() => expect((second as HTMLInputElement).disabled).toBe(false));
+    expect(invokeMock).toHaveBeenCalledWith("google_task_set_completed", {
+      taskListId: "inbox",
+      taskId: "second",
+      completed: false,
+    });
+    expect(screen.getByRole("checkbox", { name: "Complete Second task" })).toBe(second);
+    expect(second.nextElementSibling?.querySelector("svg path")).toBeTruthy();
     expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
       "Complete First task",
       "Complete Second task",
