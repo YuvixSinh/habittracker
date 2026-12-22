@@ -933,6 +933,14 @@
 }
 
 @media (max-width: 580px) {
+  .google-task-edit-form > .google-task-schedule-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .google-task-edit-form .task-date-popover {
+    position: static;
+    width: min(268px, 100%);
+    margin-top: 6px;
+  }
   .google-task-group-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
   }
