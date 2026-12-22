@@ -936,6 +936,9 @@
   .google-task-edit-form > .google-task-schedule-fields {
     grid-template-columns: minmax(0, 1fr);
   }
+  .google-task-edit-form .task-date-picker {
+    display: block;
+  }
   .google-task-edit-form .task-date-popover {
     position: static;
     width: min(268px, 100%);

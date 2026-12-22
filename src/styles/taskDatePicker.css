@@ -180,7 +180,10 @@
   background: transparent;
 }
 
-.planner-panel .planner-add-form .task-date-popover button:hover:not(:disabled):not([aria-pressed="true"]) {
+.planner-panel
+  .planner-add-form
+  .task-date-popover
+  button:hover:not(:disabled):not([aria-pressed="true"]) {
   background: color-mix(in srgb, var(--accent) 15%, var(--surface-raised));
 }
 
