@@ -19,6 +19,7 @@ import { ActivityMoodInsight } from "./ActivityMoodInsight";
 import { AnimatedNumber } from "./AnimatedNumber";
 import ChartValueTooltip from "./ChartValueTooltip";
 import { nearestChartHitTarget, nearestChartPoint } from "./chartHitTesting";
+import "../styles/dashboardMotion.css";
 
 type Props = {
   month: Date;
@@ -313,7 +314,9 @@ export function MonthlyDashboard({
                                     aria-pressed={done}
                                     title={`${habit.name} · ${dateLabel(date)}${done ? " · complete" : " · not logged"}`}
                                   >
-                                    {done ? "✓" : ""}
+                                    <span className="habit-check-mark" aria-hidden="true">
+                                      ✓
+                                    </span>
                                   </button>
                                 </td>
                               );

@@ -1,0 +1,56 @@
+/* Shared feedback for controls that do not have a feature-specific transition. */
+:root {
+  --interaction-fast: 140ms;
+  --interaction-normal: 220ms;
+  --interaction-enter: 260ms;
+}
+
+:where(button, a[href], summary, [role="button"], [role="tab"], [role="switch"]) {
+  transition:
+    color var(--interaction-fast) var(--motion-ease),
+    background-color var(--interaction-fast) var(--motion-ease),
+    border-color var(--interaction-fast) var(--motion-ease),
+    box-shadow var(--interaction-fast) var(--motion-ease),
+    opacity var(--interaction-fast) var(--motion-ease),
+    scale var(--interaction-fast) var(--motion-ease);
+}
+
+:where(button:not([class]):not(:disabled):hover, summary:hover) {
+  color: var(--ink);
+  background-color: var(--surface-hover);
+}
+
+:where(button:not([class]):not(:disabled):not([aria-disabled="true"]):active, summary:active) {
+  scale: 0.97;
+}
+
+:where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  transition:
+    border-color var(--interaction-fast) var(--motion-ease),
+    background-color var(--interaction-fast) var(--motion-ease),
+    box-shadow var(--interaction-fast) var(--motion-ease);
+}
+
+:where([role="menu"], [role="listbox"], dialog[open]) {
+  animation: interaction-enter var(--interaction-enter) var(--motion-ease) both;
+}
+
+@keyframes interaction-enter {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(button, a[href], summary, [role="button"], [role="tab"], [role="switch"]):active {
+    scale: none;
+  }
+  :where([role="menu"], [role="listbox"], dialog[open]) {
+    animation: none;
+  }
+}

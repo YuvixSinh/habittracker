@@ -122,6 +122,12 @@ export function GoogleTasksPanel({
   onFailureChange = noop,
 }: GoogleTasksPanelProps) {
   const [taskLists, setTaskLists] = useState<GoogleTaskList[]>([]);
+  const [enteringTaskKey, setEnteringTaskKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enteringTaskKey) return;
+    const timeout = window.setTimeout(() => setEnteringTaskKey(null), 650);
+    return () => window.clearTimeout(timeout);
+  }, [enteringTaskKey]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyTaskKey, setBusyTaskKey] = useState<string | null>(null);
@@ -272,7 +278,7 @@ export function GoogleTasksPanel({
   }
 
   const loadTasks = useCallback(
-    async (showLoading = true) => {
+    async (showLoading = true, enteringKey?: string) => {
       if (showLoading) {
         setLoading(true);
         setError("");
@@ -321,6 +327,7 @@ export function GoogleTasksPanel({
           nextScheduledEvents[taskReference(list.id, task.id)] = currentEvent;
         }
         setScheduledEvents(nextScheduledEvents);
+        if (enteringKey) setEnteringTaskKey(enteringKey);
         setTaskLists((previous) =>
           showLoading ? nextLists : keepVisibleTaskOrder(previous, nextLists),
         );
@@ -431,13 +438,13 @@ export function GoogleTasksPanel({
           scheduleEnd,
         );
       } catch (cause) {
-        await loadTasks(false);
+        await loadTasks(false, taskReference(selectedList.id, created.id));
         setError(
           `Task saved to Google Tasks, but its calendar time was not saved. ${errorText(cause)}`,
         );
         return;
       }
-      await loadTasks(false);
+      await loadTasks(false, taskReference(selectedList.id, created.id));
     } catch (cause) {
       setTaskFormError(errorText(cause));
     } finally {
@@ -873,7 +880,7 @@ export function GoogleTasksPanel({
                 return (
                   <li
                     id={`google-task-${task.id}`}
-                    className={`google-task-row${task.completed ? " completed" : ""}`}
+                    className={`google-task-row${task.completed ? " completed" : ""}${enteringTaskKey === taskReference(selectedList.id, task.id) ? " task-entering" : ""}`}
                     key={task.id}
                   >
                     <label className="google-task-check">

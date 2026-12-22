@@ -1,0 +1,92 @@
+/* Keep the mark mounted so its transition also runs when a habit is cleared. */
+.dashboard-view .habit-check-cell,
+.dashboard-view .habit-check-cell.is-done {
+  animation: none;
+  transition:
+    background-color 240ms var(--motion-ease),
+    border-color 240ms var(--motion-ease),
+    transform 180ms var(--motion-ease);
+}
+.habit-check-mark {
+  display: inline-block;
+  opacity: 0;
+  transform: scale(0.55);
+  transition:
+    opacity 220ms var(--motion-ease),
+    transform 260ms var(--motion-ease);
+}
+.habit-check-cell.is-done .habit-check-mark {
+  opacity: 1;
+  transform: scale(1);
+}
+.dashboard-view .habit-check-cell:active:not(:disabled),
+.dashboard-view .day-header-button:active:not(:disabled),
+.dashboard-view .habit-edit-trigger:active:not(:disabled),
+.focus-page .focus-modes button:active:not(:disabled),
+.mood-panel .mood-hour:active:not(:disabled),
+.mood-score-chip:active:not(:disabled),
+.mood-activity-chip:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.dashboard-view .day-header-button,
+.dashboard-view .habit-edit-trigger,
+.dashboard-view .numeric-cell,
+.dashboard-view .summary-view-switch button,
+.focus-page .focus-modes button,
+.focus-page .study-add-subject,
+.focus-page .pomodoro-duration-control button,
+.mood-panel .mood-hour,
+.mood-score-chip,
+.mood-activity-chip {
+  transition:
+    color 180ms var(--motion-ease),
+    background-color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease),
+    transform 180ms var(--motion-ease);
+}
+.dashboard-view .numeric-cell:focus-visible,
+.dashboard-view .habit-check-cell:focus-visible,
+.dashboard-view .day-header-button:focus-visible,
+.dashboard-view .habit-edit-trigger:focus-visible,
+.focus-page .focus-modes button:focus-visible,
+.mood-panel .mood-hour:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .focus-page .focus-modes button:hover:not(:disabled),
+  .dashboard-view .summary-view-switch button:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-view .habit-check-cell,
+  .dashboard-view .habit-check-cell.is-done,
+  .habit-check-mark,
+  .dashboard-view .day-header-button,
+  .dashboard-view .habit-edit-trigger,
+  .dashboard-view .numeric-cell,
+  .dashboard-view .summary-view-switch button,
+  .focus-page .focus-modes button,
+  .focus-page .study-add-subject,
+  .focus-page .pomodoro-duration-control button,
+  .mood-panel .mood-hour,
+  .mood-score-chip,
+  .mood-activity-chip,
+  .mood-score-chip.selected,
+  .mood-activity-chip.selected,
+  .dashboard-view .habit-check-cell:active:not(:disabled),
+  .dashboard-view .day-header-button:active:not(:disabled),
+  .dashboard-view .habit-edit-trigger:active:not(:disabled),
+  .focus-page .focus-modes button:active:not(:disabled),
+  .mood-panel .mood-hour:active:not(:disabled),
+  .mood-score-chip:active:not(:disabled),
+  .mood-activity-chip:active:not(:disabled) {
+    transition: none;
+    transform: none;
+  }
+}

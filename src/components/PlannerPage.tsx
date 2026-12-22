@@ -230,6 +230,12 @@ export function PlannerPage() {
   const [month, setMonth] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(() => formatLocalDate(new Date()));
   const [tasksByDate, setTasksByDate] = useState<Record<string, TodoItem[]>>({});
+  const [enteringTaskId, setEnteringTaskId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enteringTaskId) return;
+    const timeout = window.setTimeout(() => setEnteringTaskId(null), 650);
+    return () => window.clearTimeout(timeout);
+  }, [enteringTaskId]);
   const [googleAccountConnected, setGoogleAccountConnected] = useState(false);
   const [googleConnectionReady, setGoogleConnectionReady] = useState(!desktopAvailable);
   const [googleTasks, setGoogleTasks] = useState<TodoItem[]>([]);
@@ -371,26 +377,30 @@ export function PlannerPage() {
     selectDate(formatLocalDate(next));
   }
 
-  const loadMonth = useCallback(async () => {
-    const revision = ++taskLoadRevision.current;
-    setTasksLoading(true);
-    try {
-      const entries = await Promise.all(
-        days.map(async (date) => [date, await todosApi.list(date)] as const),
-      );
-      if (revision !== taskLoadRevision.current) return;
-      setTasksByDate((current) => ({ ...current, ...Object.fromEntries(entries) }));
-      setTaskLoadFailed(false);
-      setError("");
-    } catch (cause) {
-      if (revision === taskLoadRevision.current) {
-        setTaskLoadFailed(true);
-        setError(cause instanceof Error ? cause.message : "Could not load tasks.");
+  const loadMonth = useCallback(
+    async (newTaskId?: string) => {
+      const revision = ++taskLoadRevision.current;
+      setTasksLoading(true);
+      try {
+        const entries = await Promise.all(
+          days.map(async (date) => [date, await todosApi.list(date)] as const),
+        );
+        if (revision !== taskLoadRevision.current) return;
+        if (newTaskId) setEnteringTaskId(newTaskId);
+        setTasksByDate((current) => ({ ...current, ...Object.fromEntries(entries) }));
+        setTaskLoadFailed(false);
+        setError("");
+      } catch (cause) {
+        if (revision === taskLoadRevision.current) {
+          setTaskLoadFailed(true);
+          setError(cause instanceof Error ? cause.message : "Could not load tasks.");
+        }
+      } finally {
+        if (revision === taskLoadRevision.current) setTasksLoading(false);
       }
-    } finally {
-      if (revision === taskLoadRevision.current) setTasksLoading(false);
-    }
-  }, [days]);
+    },
+    [days],
+  );
   async function refreshTaskDates(dates: string[]) {
     const revision = ++taskLoadRevision.current;
     setTasksLoading(true);
@@ -633,12 +643,12 @@ export function PlannerPage() {
         taskStartTime && taskEndTime
           ? { startTime: taskStartTime, endTime: taskEndTime }
           : undefined;
-      await todosApi.create(selectedDate, draft, undefined, schedule);
+      const created = await todosApi.create(selectedDate, draft, undefined, schedule);
       setDraft("");
       setTaskStartTime("");
       setTaskEndTime("");
       setTaskScheduleOpen(false);
-      await loadMonth();
+      await loadMonth(created?.id);
       if (schedule) await syncScheduledTaskCalendar();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not add task.");
@@ -1563,7 +1573,7 @@ export function PlannerPage() {
                   <li
                     id={`planner-task-${task.id}`}
                     key={task.id}
-                    className="todo-item planner-task-item"
+                    className={`todo-item planner-task-item${enteringTaskId === task.id ? " task-entering" : ""}`}
                   >
                     <div className="planner-task-row planner-task-row-with-actions">
                       <label className="planner-check">

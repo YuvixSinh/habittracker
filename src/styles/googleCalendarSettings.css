@@ -22,6 +22,15 @@
   color: var(--ink-muted);
   font-size: 11px;
   white-space: nowrap;
+  transition:
+    color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease),
+    background-color 180ms var(--motion-ease);
+}
+.google-calendar-status.is-connected {
+  border-color: color-mix(in srgb, var(--success) 60%, var(--border));
+  background: color-mix(in srgb, var(--success) 12%, var(--surface));
+  color: var(--success);
 }
 .google-calendar-copy {
   max-width: 68ch;
@@ -50,5 +59,10 @@
     align-items: start;
     flex-direction: column;
     gap: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .google-calendar-status {
+    transition: none;
   }
 }

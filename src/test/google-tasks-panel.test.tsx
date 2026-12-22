@@ -87,6 +87,7 @@ describe("GoogleTasksPanel", () => {
     });
     render(<GoogleTasksPanel connected selectedDate="2026-12-13" onTasksChange={tasksChanged} />);
     const second = await screen.findByRole("checkbox", { name: "Complete Second task" });
+    expect(second.closest("li")?.classList.contains("task-entering")).toBe(false);
     fireEvent.click(second);
     await screen.findByRole("checkbox", { name: "Reopen Second task" });
     await waitFor(() => expect((second as HTMLInputElement).disabled).toBe(false));
@@ -167,6 +168,11 @@ describe("GoogleTasksPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create task" }));
 
     await waitFor(() => expect(screen.getByText("Write essay")).toBeTruthy());
+    await waitFor(() =>
+      expect(
+        screen.getByText("Write essay").closest("li")?.classList.contains("task-entering"),
+      ).toBe(true),
+    );
     expect(invokeMock).toHaveBeenCalledWith("google_task_create", {
       taskListId: "university",
       title: "Write essay",

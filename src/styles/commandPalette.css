@@ -77,6 +77,16 @@
   background: transparent;
   color: var(--ink-muted);
   cursor: pointer;
+  transition:
+    color 160ms var(--motion-ease),
+    border-color 160ms var(--motion-ease),
+    background-color 160ms var(--motion-ease),
+    transform 160ms var(--motion-ease);
+}
+
+.command-palette-header > button:active,
+.command-palette-trigger:active:not(:disabled) {
+  transform: scale(0.96);
 }
 .command-palette-header > button:hover {
   border-color: var(--border);
@@ -190,7 +200,7 @@
   text-align: left;
   user-select: none;
   cursor: pointer;
-  animation: command-palette-item-in 300ms var(--motion-ease) both;
+  animation: command-palette-item-in 220ms var(--motion-ease) backwards;
   transition:
     color 150ms var(--motion-ease),
     border-color 150ms var(--motion-ease),
@@ -481,6 +491,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .command-palette-header > button,
+  .command-palette-trigger,
+  .command-palette-search {
+    transition: none;
+  }
+  .command-palette-header > button:active,
+  .command-palette-trigger:active:not(:disabled) {
+    transform: none;
+  }
   .command-palette-backdrop,
   .command-palette {
     animation: none;

@@ -24,7 +24,18 @@
   background: var(--surface-raised);
   color: var(--ink);
   font: inherit;
-  color-scheme: dark;
+  color-scheme: inherit;
+  transition:
+    border-color 160ms var(--motion-ease),
+    background-color 160ms var(--motion-ease),
+    box-shadow 160ms var(--motion-ease);
+}
+.timer-sound-row select:hover {
+  border-color: var(--border-strong);
+}
+.timer-sound-row select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .timer-sound-row .secondary-button {
   min-width: 86px;
@@ -39,5 +50,10 @@
   .timer-sound-row {
     align-items: stretch;
     flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .timer-sound-row select {
+    transition: none;
   }
 }

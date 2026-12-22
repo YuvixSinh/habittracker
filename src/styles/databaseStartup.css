@@ -3,16 +3,16 @@
   min-height: 100vh;
   place-items: center;
   padding: clamp(24px, 6vw, 72px);
-  background: var(--page-bg, #080909);
-  color: var(--text-primary, #f3f3f0);
+  background: var(--canvas);
+  color: var(--ink);
 }
 
 .database-recovery-card {
   width: min(100%, 680px);
   padding: clamp(24px, 5vw, 42px);
-  border: 1px solid var(--border-subtle, #333);
+  border: 1px solid var(--border);
   border-radius: 24px;
-  background: var(--surface, #111212);
+  background: var(--surface);
   box-shadow: 0 24px 80px rgb(0 0 0 / 28%);
 }
 
@@ -23,33 +23,42 @@
 }
 
 .database-recovery-card p {
-  color: var(--text-secondary, #b7b8b5);
+  color: var(--ink-muted);
   line-height: 1.65;
 }
 
 .database-recovery-card .database-recovery-problem {
-  color: var(--text-primary, #f3f3f0);
+  color: var(--ink);
   font-size: 1.06rem;
 }
 
 .database-recovery-details {
   margin-top: 22px;
   padding: 16px;
-  border: 1px solid var(--border-subtle, #333);
+  border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--surface-raised, #171818);
+  background: var(--surface-raised);
 }
 
 .database-recovery-details summary {
   cursor: pointer;
-  color: var(--text-primary, #f3f3f0);
+  color: var(--ink);
   font-weight: 600;
+  transition: color 160ms var(--motion-ease);
+}
+.database-recovery-details summary:hover {
+  color: var(--accent);
+}
+.database-recovery-details summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 3px;
 }
 
 .database-recovery-details pre {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  color: var(--text-secondary, #b7b8b5);
+  color: var(--ink-muted);
   font:
     0.86rem / 1.55 ui-monospace,
     Consolas,
@@ -65,5 +74,10 @@
 
 .database-recovery-copy-status,
 .database-recovery-checking {
-  color: var(--text-secondary, #b7b8b5);
+  color: var(--ink-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .database-recovery-details summary {
+    transition: none;
+  }
 }

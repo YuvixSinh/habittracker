@@ -786,6 +786,26 @@
   padding: 7px 4px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
 }
+.planner-task-item.task-entering,
+.google-task-row.task-entering {
+  animation: task-list-entry 340ms var(--motion-ease) both;
+}
+@keyframes task-list-entry {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .planner-task-item.task-entering,
+  .google-task-row.task-entering {
+    animation: none;
+  }
+}
 .google-task-check {
   display: grid;
   flex: 0 0 auto;
@@ -996,5 +1016,41 @@
   }
   .google-task-row.completed .google-task-copy strong {
     text-decoration: line-through;
+  }
+}
+
+/* Calendar and task controls share the same interaction timing as the date picker. */
+.planner-panel :is(.planner-day, .planner-week-day, .planner-view-switch button),
+.planner-panel :is(.planner-month-nav button, .planner-task-main, .planner-task-postpone),
+.planner-panel :is(.planner-event-row button, .planner-event-form button),
+.google-tasks-panel :is(.google-task-actions button, .google-task-group-select) {
+  transition:
+    background-color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease),
+    color 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease),
+    transform 180ms var(--motion-ease);
+}
+.planner-panel :is(.planner-day, .planner-week-day, .planner-view-switch button):focus-visible,
+.planner-panel
+  :is(.planner-month-nav button, .planner-task-main, .planner-task-postpone):focus-visible,
+.google-tasks-panel :is(.google-task-actions button, .google-task-group-select):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.planner-panel
+  :is(.planner-day, .planner-week-day, .planner-view-switch button):active:not(:disabled),
+.planner-panel :is(.planner-month-nav button, .planner-task-postpone):active:not(:disabled),
+.google-tasks-panel
+  :is(.google-task-actions button, .google-task-group-select):active:not(:disabled) {
+  transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .planner-panel :is(.planner-day, .planner-week-day, .planner-view-switch button),
+  .planner-panel :is(.planner-month-nav button, .planner-task-main, .planner-task-postpone),
+  .planner-panel :is(.planner-event-row button, .planner-event-form button),
+  .google-tasks-panel :is(.google-task-actions button, .google-task-group-select) {
+    transition: none;
+    transform: none;
   }
 }

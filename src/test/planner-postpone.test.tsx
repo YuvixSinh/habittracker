@@ -74,6 +74,43 @@ afterEach(() => {
 });
 
 describe("Planner task postponing", () => {
+  it("animates newly created tasks without animating loaded tasks", async () => {
+    const original = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(
+      (command: string, args?: { date?: string; input?: Partial<TodoItem> }) => {
+        if (command !== "todo_item_create") return original(command, args);
+        const date = args?.input?.date ?? localToday();
+        const task: TodoItem = {
+          id: "new-task",
+          date,
+          title: args?.input?.title ?? "New task",
+          details: null,
+          completed: false,
+          createdAt: `${date}T09:00:00.000Z`,
+          updatedAt: `${date}T09:00:00.000Z`,
+        };
+        tasks.push(task);
+        return Promise.resolve(task);
+      },
+    );
+    render(<PlannerPage />);
+    const existing = await screen.findByRole("button", {
+      name: "View or edit details for Finish notes",
+    });
+    expect(existing.closest("li")?.classList.contains("task-entering")).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: "Add a task" }), {
+      target: { value: "New task" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    const created = await screen.findByRole("button", {
+      name: "View or edit details for New task",
+    });
+    await waitFor(() =>
+      expect(created.closest("li")?.classList.contains("task-entering")).toBe(true),
+    );
+    expect(existing.closest("li")?.classList.contains("task-entering")).toBe(false);
+  });
+
   it("saves expanded task details and reloads the saved note", async () => {
     const firstRender = render(<PlannerPage />);
     const detailsToggle = await screen.findByRole("button", {

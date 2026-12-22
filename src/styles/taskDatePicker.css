@@ -110,6 +110,62 @@
   outline-offset: 1px;
 }
 
+/* Keep date controls consistent with the other planner controls. */
+.task-date-picker button {
+  transition:
+    background-color 180ms var(--motion-ease),
+    color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease),
+    transform 180ms var(--motion-ease);
+}
+.task-date-picker button:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.task-date-trigger[aria-expanded="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.task-date-trigger svg {
+  transition:
+    color 180ms var(--motion-ease),
+    transform 220ms var(--motion-ease);
+}
+.task-date-trigger[aria-expanded="true"] svg {
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+.task-date-popover {
+  transform-origin: top left;
+  animation: task-date-popover-in 200ms var(--motion-ease) both;
+}
+.task-date-grid button[aria-pressed="true"] {
+  color: var(--accent-ink);
+}
+@keyframes task-date-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-date-picker button,
+  .task-date-trigger svg {
+    transition: none;
+  }
+  .task-date-picker button:active:not(:disabled),
+  .task-date-trigger[aria-expanded="true"] svg {
+    transform: none;
+  }
+  .task-date-popover {
+    animation: none;
+  }
+}
+
 .planner-panel .planner-add-form .task-date-trigger {
   border: 1px solid var(--border);
   background: var(--surface);
@@ -126,5 +182,5 @@
 
 .planner-panel .planner-add-form .task-date-grid button[aria-pressed="true"] {
   background: var(--accent);
-  color: var(--surface);
+  color: var(--accent-ink);
 }
