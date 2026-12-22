@@ -37,6 +37,12 @@ Task entry fields disable browser autocomplete to reduce saved suggestions. Daym
 
 When you check or uncheck a habit, the monthly completion count and percentages animate to their updated values. If Windows requests reduced motion, the numbers update immediately. The animation changes the display only and does not alter the saved habit records.
 
+### Visual feedback and motion
+
+Buttons and other controls give visual feedback when you hover, press, or move keyboard focus to them. A visible focus outline helps you see which control will respond when you press `Enter` or `Space`. The task date picker and menus appear with a short transition. Newly added Planner and Google Tasks rows fade and move into place. Checking and unchecking a Google task draws or retracts its checkmark while keeping the row in place.
+
+Windows has an animation setting under **Settings → Accessibility → Visual effects**. When reduced motion is requested, Daymark suppresses or shortens interface motion and still shows the updated state. Native Windows dialogs and some system menus use Windows' own appearance and behavior. These visual effects do not change how task or habit data is saved.
+
 ## 2. Where your data goes
 
 - Habits, check-ins, journal entries, captures, Daymark tasks, and calendar records live in the app's SQLite database. On Windows the usual location is `%APPDATA%\app.daymark.local\daymark.sqlite3`.
