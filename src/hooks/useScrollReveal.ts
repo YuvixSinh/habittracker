@@ -1,11 +1,11 @@
 import { useEffect } from "react";
 
 const REVEAL_TARGETS = [
-  "main.main-content .panel:not(.habit-form):not(.mood-form):not(.delete-confirm-dialog):not(.study-session-details)",
-  "main.main-content .dashboard-heading",
-  "main.main-content .quick-journal",
-  "main.main-content .dashboard-welcome",
-  "main.main-content .daily-progress-strip",
+  ".panel:not(.habit-form):not(.mood-form):not(.delete-confirm-dialog):not(.study-session-details)",
+  ".dashboard-heading",
+  ".quick-journal",
+  ".dashboard-welcome",
+  ".daily-progress-strip",
   "[data-scroll-reveal]",
 ].join(",");
 
